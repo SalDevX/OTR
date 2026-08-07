@@ -35,3 +35,6 @@ manifest_nogui.ttl
 
 # Logs
 *.log
+
+# Standalone JACK host binary (built from standalone/wavelab-jack.c)
+wavelab-jack

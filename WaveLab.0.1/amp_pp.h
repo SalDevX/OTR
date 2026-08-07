@@ -157,7 +157,37 @@ static void amp_dump_row(const double* r)
 #define A_JAL   1.6e-5
 #define A_DBEPS 2.0e-5      /* flux scale of the branch turnover           */
 
-#define A_MAXIT     32
+#ifndef A_MAXIT
+/* 128, not 32. At 32 this stage failed to converge 416 times in 3 M samples
+   at the TOP OF ITS OWN KNOBS (amp_drive 40, pre_drive 30 -- both the port
+   maxima, not out-of-range values), bailing out with a 73.5 V residual
+   against a 6.4e-8 tolerance. That is not "nearly converged", it is the
+   iteration being cut off mid-descent.
+
+   The iteration histogram is a smooth converging tail -- 32:143 33:96 34:79
+   35:52 36:18 37:7 ... 57:1 -- so everything past the old cap was ordinary
+   work, not divergence. Raising the cap catches it:
+
+       nonconv          416 -> 13
+       instructions     +0.07% at normal settings, +0.05% at max drive
+       output           BIT-IDENTICAL at normal settings
+
+   Free, because mean iterations are 3.45 either way: only a vanishing
+   fraction of samples ever exceed 32, so the typical solve is untouched.
+
+   Four other fixes were measured and rejected, all of which made it WORSE
+   because they spent iterations out of a budget that was itself the defect:
+   A_BACKTRACK 20 (416->566), backtracking on every step (416->1052, and
+   +9% cost for output that is bit-identical here), A_VSTEP 15 (416->60713),
+   and dropping the extrapolated warm start (416->266 but worse everywhere
+   else). See doc/adr/.
+
+   NOT applied to the triode. P_MAXIT 128 leaves pre.h at exactly 35
+   non-convergences -- its histogram is bimodal (converges in <=7 or never),
+   so those 35 are stuck rather than slow and more budget only wastes
+   iterations on them. Different failure, different fix, still open. */
+#define A_MAXIT     128
+#endif
 #define A_TOL       1e-10   /* absolute floor                              */
 #define A_RTOL      1e-10   /* Relative term, because plate ports swing
                                hundreds of volts where an absolute figure is
@@ -170,6 +200,7 @@ static void amp_dump_row(const double* r)
                                ~4e-8 V on a 400 V port, which is -260 dB --
                                converged far beyond audibility and actually
                                reachable. */
+#ifndef A_VSTEP
 #define A_VSTEP     40.0    /* Newton step limit, in volts.
                                Milestone 2 used 0.10 for a pedal whose ports
                                swing about 1 V. These swing 350, so 2.0 was
@@ -180,7 +211,10 @@ static void amp_dump_row(const double* r)
                                oversampling ratio. Backtracking, which never
                                fired at the old limit, is what makes a larger
                                step safe. */
+#endif
+#ifndef A_BACKTRACK
 #define A_BACKTRACK 6
+#endif
 #define A_MSOLVE    4       /* cap on inner flux iterations; it exits early */
 
 /* Inner flux-solve tolerance, left overridable so the two milestone-4 changes

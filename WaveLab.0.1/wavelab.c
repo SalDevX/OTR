@@ -302,6 +302,15 @@ typedef struct {
     float        nc_rate;           /* last published value, held between  */
 #ifdef OTR_ITERSTATS
     float        nc_peak;           /* diagnostic: worst second seen       */
+    /* PER-BLOCK iteration totals. Session totals and mean iterations are
+       averages, and an average cannot see the thing that causes an xrun:
+       one block that costs far more than the others. Raising A_MAXIT barely
+       moves the mean while multiplying what the WORST block can cost, which
+       is exactly the trap this array exists to catch. Deterministic, so
+       unlike cycle counts it is immune to what else is on the machine. */
+    long         blk_it[32768];
+    int          blk_n;
+    long         amp_mark, pre_mark;
 #endif
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
@@ -744,6 +753,10 @@ static void run(LV2_Handle h, uint32_t n)
     const unsigned mxcsr = _mm_getcsr();
     _mm_setcsr(mxcsr | 0x8040u);
 #endif
+#ifdef OTR_ITERSTATS
+    p->amp_mark = p->amp.it_total;
+    p->pre_mark = p->pre.it_total;
+#endif
 
     const float t  = p->treble ? *p->treble : 0.5f;
     const float b  = p->bass   ? *p->bass   : 0.5f;
@@ -1185,6 +1198,11 @@ static void run(LV2_Handle h, uint32_t n)
 #ifdef OTR_HAVE_MXCSR
     _mm_setcsr(mxcsr);
 #endif
+#ifdef OTR_ITERSTATS
+    if (p->blk_n < (int)(sizeof p->blk_it / sizeof p->blk_it[0]))
+        p->blk_it[p->blk_n++] = (p->amp.it_total - p->amp_mark)
+                              + (p->pre.it_total - p->pre_mark);
+#endif
 }
 
 static void cleanup(LV2_Handle h)
@@ -1212,6 +1230,25 @@ static void cleanup(LV2_Handle h)
         for (int k = 0; k <= A_MAXIT + 1; k++)
             if (a->it_hist[k]) fprintf(stderr, "  %d:%ld", k, a->it_hist[k]);
         fprintf(stderr, "\n"); }
+      /* The number that actually decides whether this is playable. */
+      { OTR* q = (OTR*)h;
+        if (q->blk_n > 1) {
+            long* b = (long*)malloc(sizeof(long) * (size_t)q->blk_n);
+            memcpy(b, q->blk_it, sizeof(long) * (size_t)q->blk_n);
+            for (int i = 1; i < q->blk_n; i++) {   /* insertion sort, offline */
+                long k = b[i]; int j = i - 1;
+                while (j >= 0 && b[j] > k) { b[j+1] = b[j]; j--; }
+                b[j+1] = k;
+            }
+            const int n = q->blk_n;
+            const long p50 = b[n/2], p99 = b[(int)(n*0.99)],
+                       p999 = b[(int)(n*0.999)], mx = b[n-1];
+            fprintf(stderr, "  PER-BLOCK iterations (amp+pre), %d blocks:\n", n);
+            fprintf(stderr, "    p50 %ld   p99 %ld   p99.9 %ld   MAX %ld"
+                            "   max/p50 %.2fx\n",
+                    p50, p99, p999, mx, p50 ? (double)mx/p50 : 0.0);
+            free(b);
+        } }
       fprintf(stderr, "  iterations histogram:");
       for (int k = 0; k <= P_MAXIT + 1; k++)
           if (s->it_hist[k]) fprintf(stderr, "  %d:%ld", k, s->it_hist[k]);

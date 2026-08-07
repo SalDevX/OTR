@@ -51,7 +51,7 @@ static jack_client_t*        g_client;
 static jack_port_t          *g_in, *g_out;
 static const LV2_Descriptor* g_desc;
 static LV2_Handle            g_h;
-static float                 g_ctrl[N_PORTDEF];
+static float                 g_ctrl[N_PORTDEFS];
 static uint8_t               g_atom[ATOM_CAP];
 
 static Rec           g_ring[RING];
@@ -66,7 +66,7 @@ static time_t        g_conf_mtime;
 /* control values staged by the reader thread, picked up by the RT callback.
    Plain float stores: a torn read is impossible for float on x86-64 and the
    worst case is one block with a stale value. */
-static float g_stage[N_PORTDEF];
+static float g_stage[N_PORTDEFS];
 static volatile int g_stage_dirty;
 
 /* ---- GUI -------------------------------------------------------------
@@ -104,7 +104,7 @@ static void ui_write(LV2UI_Controller c, uint32_t port, uint32_t size,
 {
     (void)c;
     if (proto != 0 || size != sizeof(float)) return;   /* control ports only */
-    if (port >= (uint32_t)N_PORTDEF) return;
+    if (port >= (uint32_t)N_PORTDEFS) return;
     g_stage[port] = *(const float*)buf;
     __atomic_store_n(&g_stage_dirty, 1, __ATOMIC_RELEASE);
 }
@@ -114,7 +114,7 @@ static double now(void)
   return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 
 static int port_by_name(const char* s)
-{ for (int i = 0; i < N_PORTDEF; i++) if (!strcmp(PORTS[i].sym, s)) return i;
+{ for (int i = 0; i < N_PORTDEFS; i++) if (!strcmp(PORTS[i].sym, s)) return i;
   return -1; }
 
 /* ---- realtime ---------------------------------------------------------- */
@@ -157,7 +157,7 @@ static void load_conf(int announce)
 {
     FILE* f = fopen(g_conf, "r");
     if (!f) return;
-    float tmp[N_PORTDEF];
+    float tmp[N_PORTDEFS];
     memcpy(tmp, g_stage, sizeof tmp);
     char line[256]; int nset = 0;
     while (fgets(line, sizeof line, f)) {
@@ -287,7 +287,7 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
 
     /* Push the current values in so the knobs show where the DSP actually is. */
     if (g_ui->port_event)
-        for (int i = 0; i < N_PORTDEF; i++) {
+        for (int i = 0; i < N_PORTDEFS; i++) {
             if (i == 0 || i == 1 || i == 31) continue;
             g_ui->port_event(g_uih, (uint32_t)i, sizeof(float), 0, &g_ctrl[i]);
         }
@@ -410,14 +410,14 @@ int main(int argc, char** argv)
     g_h = g_desc->instantiate(g_desc, sr, "/", NULL);
     if (!g_h) { fprintf(stderr, "instantiate failed\n"); return 1; }
 
-    for (int i = 0; i < N_PORTDEF; i++) g_ctrl[i] = PORTS[i].def;
+    for (int i = 0; i < N_PORTDEFS; i++) g_ctrl[i] = PORTS[i].def;
     memcpy(g_stage, g_ctrl, sizeof g_stage);
     if (g_conf[0]) {
         struct stat s2; if (stat(g_conf, &s2) == 0) g_conf_mtime = s2.st_mtime;
         load_conf(1);
         memcpy(g_ctrl, g_stage, sizeof g_ctrl);
     }
-    for (int i = 0; i < N_PORTDEF; i++) {
+    for (int i = 0; i < N_PORTDEFS; i++) {
         if (i == 0 || i == 1) continue;              /* audio, bound per block */
         if (i == 31) { g_desc->connect_port(g_h, 31, g_atom); continue; }
         g_desc->connect_port(g_h, i, &g_ctrl[i]);

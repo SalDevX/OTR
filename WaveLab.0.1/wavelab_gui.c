@@ -2380,10 +2380,12 @@ static void draw(UI* u)
     /* Derived from the cap, not a fixed 22: the bottom-left protector now
        sits CAP_M in from the edge and runs CAP_L along it, so a hardcoded
        inset would sit underneath it. */
-    cairo_move_to(cr, CAP_M + CAP_L + 12, fy);
-    cairo_show_text(cr, "drag a knob  \xe2\x80\xa2  double-click to type a value  "
-                        "\xe2\x80\xa2  Shift drags fine  \xe2\x80\xa2  wheel steps  "
-                        "\xe2\x80\xa2  right-click resets");
+    /* The hint text is drawn LAST and only if the diagnostic line leaves room
+       for it -- see below. Prepending SOLVER to that line made it wide enough
+       to run back into the hint, and the two overprinted into an unreadable
+       smear exactly where the number you need to read lives. The diagnostic
+       wins: it is the one thing here you cannot get anywhere else. */
+    const double hint_x = CAP_M + CAP_L + 12;
     {
         /* SOLVER is the DSP's own health, not the UI's: non-convergences per
            second across the clipper, triode and power stage. Zero is healthy.
@@ -2407,6 +2409,28 @@ static void draw(UI* u)
         const double sx = WIN_W - GP_X - 22 - COPY_W - 10 - be.width - be.x_bearing;
         cairo_move_to(cr, sx, fy + 4);
         cairo_show_text(cr, stamp);
+
+        /* Hint text last, and only where it cannot collide. */
+        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_NORMAL);
+        cairo_set_font_size(cr, 9.5);
+        cairo_set_source_rgba(cr, 0.32, 0.31, 0.27, 0.9);
+        const char* hint_full =
+            "drag a knob  \xe2\x80\xa2  double-click to type a value  "
+            "\xe2\x80\xa2  Shift drags fine  \xe2\x80\xa2  wheel steps  "
+            "\xe2\x80\xa2  right-click resets";
+        const char* hint_short = "drag  \xe2\x80\xa2  dbl-click to type  "
+                                 "\xe2\x80\xa2  right-click resets";
+        cairo_text_extents_t he;
+        cairo_text_extents(cr, hint_full, &he);
+        const char* hint = NULL;
+        if (hint_x + he.width < sx - 16) {
+            hint = hint_full;
+        } else {
+            cairo_text_extents(cr, hint_short, &he);
+            if (hint_x + he.width < sx - 16) hint = hint_short;
+        }
+        if (hint) { cairo_move_to(cr, hint_x, fy); cairo_show_text(cr, hint); }
 
         /* COPY button: puts the same line on the X clipboard */
         const double bx = WIN_W - GP_X - 22 - COPY_W, by = fy + 4 - COPY_H + 4;

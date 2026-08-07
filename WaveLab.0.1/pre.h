@@ -89,7 +89,9 @@
 #define P_TXI   1.314
 #define P_TCG   11.99
 
+#ifndef P_MAXIT
 #define P_MAXIT     32
+#endif
 #define P_TOL       1e-10
 #define P_RTOL      1e-10   /* relative: the plate sits at ~170 V, so an
                                absolute floor alone is meaningless here for
