@@ -1,0 +1,270 @@
+@prefix pprop: <http://lv2plug.in/ns/ext/port-props#> .
+@prefix ui:     <http://lv2plug.in/ns/extensions/ui#> .
+@prefix atom:  <http://lv2plug.in/ns/ext/atom#> .
+@prefix urid:  <http://lv2plug.in/ns/ext/urid#> .
+@prefix lv2:    <http://lv2plug.in/ns/lv2core#> .
+@prefix doap:   <http://usefulinc.com/ns/doap#> .
+@prefix rdf:    <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix units:  <http://lv2plug.in/ns/extensions/units#> .
+
+<urn:saldev:ontheroad_v0#gui>
+    a ui:X11UI ;
+    ui:binary <OnTheRoad_v0_gui.so> ;
+    lv2:requiredFeature urid:map , ui:idleInterface ;
+    lv2:extensionData ui:idleInterface ;
+    ui:portNotification [
+        ui:plugin <urn:saldev:ontheroad_v0> ;
+        lv2:symbol "notify" ;
+        ui:notifyType atom:Object
+    ] .
+
+<urn:saldev:ontheroad_v0>
+    ui:ui <urn:saldev:ontheroad_v0#gui> ;
+    lv2:optionalFeature urid:map ;
+    a lv2:Plugin , lv2:EQPlugin ;
+    lv2:binary <OnTheRoad_v0.so> ;
+    doap:name "OnTheRoad (v0) — Fender Tone Stack" ;
+    doap:license <http://opensource.org/licenses/ISC> ;
+    lv2:optionalFeature lv2:hardRTCapable ;
+    lv2:minorVersion 0 ;
+    lv2:microVersion 1 ;
+    rdfs:label "OnTheRoad Tone Stack" ;
+    rdfs:comment "Fender FMV tone stack solved as a circuit by the nodal DK method: modified nodal analysis, trapezoidal discretisation, one linear solve per sample. Matches ngspice on the same netlist to 0.072 dB. The three controls interact the way the real passive network does." ;
+
+lv2:port
+[
+    a lv2:InputPort , lv2:AudioPort ;
+    lv2:index 0 ; lv2:symbol "in" ; lv2:name "Input"
+] ,
+[
+    a lv2:OutputPort , lv2:AudioPort ;
+    lv2:index 1 ; lv2:symbol "out" ; lv2:name "Output"
+] ,
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 2 ; lv2:symbol "treble" ; lv2:name "Treble" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+] ,
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 3 ; lv2:symbol "bass" ; lv2:name "Bass" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+] ,
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 4 ; lv2:symbol "mid" ; lv2:name "Mid" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+] ,
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 5 ; lv2:symbol "level" ; lv2:name "Level" ;
+    lv2:default 12.0 ; lv2:minimum -24.0 ; lv2:maximum 24.0 ;
+    units:unit units:db ;
+    rdfs:comment "Makeup gain. The stack is passive and loses about 6 dB wide open and over 20 dB in the mids, exactly as the real circuit does."
+] ,
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 6 ; lv2:symbol "mid_pot" ; lv2:name "Wide Mid" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Swaps the stock 10k mid pot for a 25k one, the usual modification. Widens the mid control from about 12 dB to a more useful range."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 7 ; lv2:symbol "drive" ; lv2:name "Drive" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "TS-808 drive pot, 500k in series with the 51k feedback resistor. Small-signal gain runs 21 dB to 41 dB above the 720 Hz corner."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 8 ; lv2:symbol "clip_on" ; lv2:name "Clipper" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Engages the TS-808 clipping stage ahead of the tone stack: an op-amp with antiparallel diodes in the feedback loop, solved by Newton-Raphson at 4x oversampling. Off leaves the pure tone stack."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 9 ; lv2:symbol "real_opamp" ; lv2:name "Real Op-Amp" ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "JRC4558 macromodel: 100 dB open-loop gain, 3 MHz gain-bandwidth, 1 V/us slew rate from a current-limited input stage, and a 9 V supply clamping the output at about +/-3.5 V. Both limits sit inside the feedback loop. Off swaps in a true nullor and refactors the matrix, so it is genuinely cheaper. Measured difference is concentrated above 6 kHz; in the 100-1500 Hz band where a guitar lives the two settings differ by under 0.03 dB, because the diodes clamp at +/-0.7 V, five times below the rails."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 10 ; lv2:symbol "rf_k" ; lv2:name "R6 Feedback (kohm)" ;
+    lv2:default 51 ; lv2:minimum 1 ; lv2:maximum 1000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Fixed part of the feedback resistor. Sets the gain floor with the drive pot at zero."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 11 ; lv2:symbol "rdrv_k" ; lv2:name "VR1 Drive pot (kohm)" ;
+    lv2:default 500 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Full-scale value of the drive pot in series with R6."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 12 ; lv2:symbol "r4_k" ; lv2:name "R5 to ground (kohm)" ;
+    lv2:default 4.7 ; lv2:minimum 0.01 ; lv2:maximum 1000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "With C3 sets the 720 Hz corner and, with R6, the peak gain."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 13 ; lv2:symbol "c3_nf" ; lv2:name "C3 to ground (nF)" ;
+    lv2:default 47 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "The Tube Screamer's defining part: 1/(2*pi*R5*C3) is the corner below which the stage does not amplify, so bass never reaches the diodes."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 14 ; lv2:symbol "c4_pf" ; lv2:name "C4 feedback (pF)" ;
+    lv2:default 51 ; lv2:minimum 0.1 ; lv2:maximum 100000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Across the feedback resistor. Rolls the stage off above 1/(2*pi*Rf*C4)."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 15 ; lv2:symbol "r8_k" ; lv2:name "R8 post-clip (kohm)" ;
+    lv2:default 1 ; lv2:minimum 0.001 ; lv2:maximum 1000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "With C5, the first-order stand-in for the TS tone/level section. Raising the corner brings back the harshness this was added to remove."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 16 ; lv2:symbol "c5_nf" ; lv2:name "C5 post-clip (nF)" ;
+    lv2:default 47 ; lv2:minimum 0.001 ; lv2:maximum 10000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "See R8. Stock pair corners at 3.4 kHz."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 17 ; lv2:symbol "d_is_na" ; lv2:name "D1/D2 sat current (nA)" ;
+    lv2:default 2.52 ; lv2:minimum 1e-06 ; lv2:maximum 100000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Diode saturation current. 2.52 nA is a 1N4148; larger values clip earlier and softer, smaller ones later and harder. Try 20 for germanium or 0.01 for a LED-ish knee."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 18 ; lv2:symbol "d_n" ; lv2:name "D1/D2 emission" ;
+    lv2:default 1.752 ; lv2:minimum 0.5 ; lv2:maximum 5 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Diode emission coefficient. Sets how gradual the knee is: n*Vt is the volts per e-fold of current."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 19 ; lv2:symbol "op_gbw_mhz" ; lv2:name "IC1 gain-bandwidth (MHz)" ;
+    lv2:default 3 ; lv2:minimum 0.01 ; lv2:maximum 100 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Op-amp gain-bandwidth product. 3 MHz is a JRC4558. Only has an effect while Real Op-Amp is on."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 20 ; lv2:symbol "op_slew" ; lv2:name "IC1 slew rate" ;
+    lv2:default 1 ; lv2:minimum 0.001 ; lv2:maximum 1000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Volts per microsecond, emerging from the input stage's current limit into the compensation cap. 1 V/us is a JRC4558. At 176 kHz one sample is 5.7 us, so stock slew can never engage; drop it near 0.05 to hear it."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 21 ; lv2:symbol "op_rail" ; lv2:name "IC1 rail (V)" ;
+    lv2:default 3.5 ; lv2:minimum 0.05 ; lv2:maximum 20 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Usable output swing. 3.5 V corresponds to a 9 V battery. The diodes clamp near 0.7 V so this is unreachable at stock; take it below about 0.6 V and the op-amp, not the diodes, becomes the clipper."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 22 ; lv2:symbol "rt_k" ; lv2:name "Treble pot (kohm)" ;
+    lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Fender FMV treble pot."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 23 ; lv2:symbol "rb_k" ; lv2:name "Bass pot (kohm)" ;
+    lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Fender FMV bass pot."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 24 ; lv2:symbol "rm_k" ; lv2:name "Mid pot (kohm)" ;
+    lv2:default 10 ; lv2:minimum 0.1 ; lv2:maximum 1000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Fender FMV mid pot. The Wide Mid switch multiplies this by 2.5."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 25 ; lv2:symbol "rs_k" ; lv2:name "Slope resistor (kohm)" ;
+    lv2:default 100 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Sets how the treble branch loads the rest of the stack. The single most character-defining resistor in a Fender stack."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 26 ; lv2:symbol "c1_pf" ; lv2:name "Treble cap (pF)" ;
+    lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 100000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Blackface uses 250 pF. Larger drops the treble corner and thickens everything."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 27 ; lv2:symbol "c2_nf" ; lv2:name "Bass cap (nF)" ;
+    lv2:default 100 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Blackface uses 0.1 uF."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 28 ; lv2:symbol "c3f_nf" ; lv2:name "Mid cap (nF)" ;
+    lv2:default 47 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Blackface uses 0.047 uF."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 29 ; lv2:symbol "scope_time" ; lv2:name "Scope Time" ;
+    lv2:default 4 ; lv2:minimum 1 ; lv2:maximum 64 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Scope time base, as samples per displayed point. Each point is the largest-magnitude sample in its bucket, so clipped corners survive decimation."
+] ,
+
+[
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 30 ; lv2:symbol "scope_src" ; lv2:name "Scope Source" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "0 shows the plugin output, 1 shows its input, for comparing what the circuit did to the signal."
+] ,
+
+[
+    a lv2:OutputPort , atom:AtomPort ;
+    lv2:index 31 ; lv2:symbol "notify" ; lv2:name "Notify" ;
+    atom:bufferType atom:Sequence ;
+    rdfs:comment "Carries scope frames to the UI: peak, rms and a 256-point trace, about 25 times a second."
+] .

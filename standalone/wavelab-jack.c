@@ -1,0 +1,498 @@
+/* wavelab-jack — standalone JACK host for the Wave Lab LV2, built for live
+ * debugging rather than for playing through.
+ *
+ * Why this exists: every measurement of this plugin so far has been either an
+ * offline harness (which never reproduced the real problem) or the PROF build
+ * inside REAPER (which works, but where REAPER's own threads, GUI and FX
+ * workers are mixed into every number). This runs the SAME plugin binary with
+ * nothing else in the process, so a block time is the plugin's block time.
+ *
+ * What it gives:
+ *   - loads any bundle (shipping / PROF / framework) by path + URI
+ *   - control ports by NAME, hot-reloaded from a text file while you play
+ *   - per-block timing and per-stage non-convergence, logged lock-free
+ *   - a status line on SIGUSR1
+ *
+ * Realtime discipline, learned the hard way earlier today: the process
+ * callback does two CLOCK_MONOTONIC reads (vDSO, no syscall) and one store
+ * into a preallocated ring. No malloc, no lock, no file I/O. A writer thread
+ * at nice 19 drains it.
+ */
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <jack/jack.h>
+#include <lv2/core/lv2.h>
+#include <lv2/urid/urid.h>
+#include <lv2/ui/ui.h>
+#include <lv2/atom/atom.h>
+#include <math.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+#include <sched.h>
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+
+#include "ports.inc"
+
+#define RING     32768                 /* power of two */
+#define ATOM_CAP 8192
+
+typedef struct { double t, ms; uint32_t n; } Rec;
+
+static jack_client_t*        g_client;
+static jack_port_t          *g_in, *g_out;
+static const LV2_Descriptor* g_desc;
+static LV2_Handle            g_h;
+static float                 g_ctrl[N_PORTDEF];
+static uint8_t               g_atom[ATOM_CAP];
+
+static Rec           g_ring[RING];
+static unsigned long g_w, g_r, g_drop;
+static volatile int  g_go = 1;
+static double        g_t0;
+static const char*   g_log = NULL;
+static volatile sig_atomic_t g_status = 0;
+static char          g_conf[512];
+static time_t        g_conf_mtime;
+
+/* control values staged by the reader thread, picked up by the RT callback.
+   Plain float stores: a torn read is impossible for float on x86-64 and the
+   worst case is one block with a stale value. */
+static float g_stage[N_PORTDEF];
+static volatile int g_stage_dirty;
+
+/* ---- GUI -------------------------------------------------------------
+   The LV2 UI is X11UI and already opens its own display, creates its own
+   top-level window when given no parent, maps it, and pumps its own X
+   events from ui_idle(). So "standalone" needs nothing more than a URID
+   map, an instantiate, and a timer calling ui_idle. No toolkit, no JUCE. */
+static void*                 g_uilib;
+static const LV2UI_Descriptor* g_ui;
+static LV2UI_Handle          g_uih;
+static const LV2UI_Idle_Interface* g_uiidle;
+
+/* Minimal URID map. The UI refuses to instantiate without one. */
+#define URID_MAX 256
+static char*    g_urimap[URID_MAX];
+static uint32_t g_nurid = 1;            /* 0 is reserved as "invalid" */
+static pthread_mutex_t g_uridlock = PTHREAD_MUTEX_INITIALIZER;
+
+static LV2_URID urid_map(LV2_URID_Map_Handle h, const char* uri)
+{
+    (void)h;
+    pthread_mutex_lock(&g_uridlock);
+    for (uint32_t i = 1; i < g_nurid; i++)
+        if (!strcmp(g_urimap[i], uri)) { pthread_mutex_unlock(&g_uridlock); return i; }
+    LV2_URID id = 0;
+    if (g_nurid < URID_MAX) { g_urimap[g_nurid] = strdup(uri); id = g_nurid++; }
+    pthread_mutex_unlock(&g_uridlock);
+    return id;
+}
+
+/* The UI calls this when a knob moves. Control ports are plain floats, so
+   staging it and letting the RT callback pick it up is enough. */
+static void ui_write(LV2UI_Controller c, uint32_t port, uint32_t size,
+                     uint32_t proto, const void* buf)
+{
+    (void)c;
+    if (proto != 0 || size != sizeof(float)) return;   /* control ports only */
+    if (port >= (uint32_t)N_PORTDEF) return;
+    g_stage[port] = *(const float*)buf;
+    __atomic_store_n(&g_stage_dirty, 1, __ATOMIC_RELEASE);
+}
+
+static double now(void)
+{ struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
+
+static int port_by_name(const char* s)
+{ for (int i = 0; i < N_PORTDEF; i++) if (!strcmp(PORTS[i].sym, s)) return i;
+  return -1; }
+
+/* ---- realtime ---------------------------------------------------------- */
+static int process(jack_nframes_t n, void* arg)
+{
+    (void)arg;
+    const double t0 = now();
+
+    if (g_stage_dirty) {                 /* one memcpy, no allocation */
+        memcpy(g_ctrl, g_stage, sizeof g_ctrl);
+        g_stage_dirty = 0;
+    }
+
+    float* in  = (float*)jack_port_get_buffer(g_in,  n);
+    float* out = (float*)jack_port_get_buffer(g_out, n);
+    g_desc->connect_port(g_h, 0, in);
+    g_desc->connect_port(g_h, 1, out);
+
+    memset(g_atom, 0, 8);
+    ((uint32_t*)g_atom)[0] = ATOM_CAP - 8;
+    g_desc->run(g_h, n);
+
+    const double t1 = now();
+    const unsigned long w = g_w;
+    if (w - __atomic_load_n(&g_r, __ATOMIC_RELAXED) >= RING) {
+        __atomic_fetch_add(&g_drop, 1, __ATOMIC_RELAXED);
+    } else {
+        Rec* r = &g_ring[w & (RING - 1)];
+        if (g_t0 == 0.0) g_t0 = t0;
+        r->t = t0 - g_t0; r->ms = (t1 - t0) * 1e3; r->n = n;
+        __atomic_store_n(&g_w, w + 1, __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+
+static int on_xrun(void* a) { (void)a; fprintf(stderr, "XRUN\n"); return 0; }
+
+/* ---- config file ------------------------------------------------------- */
+static void load_conf(int announce)
+{
+    FILE* f = fopen(g_conf, "r");
+    if (!f) return;
+    float tmp[N_PORTDEF];
+    memcpy(tmp, g_stage, sizeof tmp);
+    char line[256]; int nset = 0;
+    while (fgets(line, sizeof line, f)) {
+        char* h = strchr(line, '#'); if (h) *h = 0;
+        char name[64]; double val;
+        if (sscanf(line, " %63[a-z_0-9] = %lf", name, &val) != 2) continue;
+        int p = port_by_name(name);
+        if (p < 0) { fprintf(stderr, "  unknown port '%s'\n", name); continue; }
+        if (p == 0 || p == 1 || p == 31) continue;   /* audio / atom */
+        tmp[p] = (float)val; nset++;
+    }
+    fclose(f);
+    memcpy(g_stage, tmp, sizeof tmp);
+    __atomic_store_n(&g_stage_dirty, 1, __ATOMIC_RELEASE);
+    if (announce) fprintf(stderr, "config: %d values from %s\n", nset, g_conf);
+}
+
+/* ---- writer / supervisor thread ---------------------------------------- */
+static void* writer(void* a)
+{
+    (void)a;
+    FILE* fp = g_log ? fopen(g_log, "w") : NULL;
+    if (fp) {
+        fprintf(fp, "# wavelab-jack: one line per process() call\n");
+        fprintf(fp, "#%9s %9s %7s %9s %7s\n", "t_s", "block_ms", "frames",
+                "budget_ms", "pct");
+        fflush(fp);
+    }
+    double worst = 0, worst_t = 0, sum = 0;
+    unsigned long nb = 0, over = 0;
+    double next = 5.0, last = 0;
+
+    while (__atomic_load_n(&g_go, __ATOMIC_ACQUIRE)) {
+        unsigned long w = __atomic_load_n(&g_w, __ATOMIC_ACQUIRE);
+        while (g_r != w) {
+            Rec r = g_ring[g_r & (RING - 1)];
+            __atomic_store_n(&g_r, g_r + 1, __ATOMIC_RELEASE);
+            double sr = (double)jack_get_sample_rate(g_client);
+            double budget = 1000.0 * r.n / sr;
+            if (fp) fprintf(fp, "%10.3f %9.3f %7u %9.3f %6.1f%%%s\n",
+                            r.t, r.ms, r.n, budget, 100.0 * r.ms / budget,
+                            r.ms > budget ? "  OVER" : "");
+            nb++; sum += r.ms; last = r.t;
+            if (r.ms > budget) over++;
+            if (r.ms > worst) { worst = r.ms; worst_t = r.t; }
+        }
+        if (fp && last >= next && nb) {
+            fprintf(fp, "SUMMARY t=%.0fs blocks=%lu mean=%.3fms worst=%.3fms@%.1fs "
+                    "over=%lu(%.2f%%) dropped=%lu\n", last, nb, sum / nb, worst,
+                    worst_t, over, 100.0 * over / nb,
+                    __atomic_load_n(&g_drop, __ATOMIC_RELAXED));
+            fflush(fp);
+            next = last + 5.0;
+        }
+        if (g_status) {
+            g_status = 0;
+            fprintf(stderr,
+                "\n  blocks=%lu  mean=%.3f ms  worst=%.3f ms @%.1fs  over=%lu (%.2f%%)\n",
+                nb, nb ? sum / nb : 0.0, worst, worst_t, over,
+                nb ? 100.0 * over / nb : 0.0);
+        }
+        struct stat st;
+        if (g_conf[0] && stat(g_conf, &st) == 0 && st.st_mtime != g_conf_mtime) {
+            g_conf_mtime = st.st_mtime;
+            load_conf(1);
+        }
+        usleep(200000);
+    }
+    if (fp) {
+        if (nb) fprintf(fp, "FINAL blocks=%lu mean=%.3fms worst=%.3fms@%.1fs "
+                        "over=%lu(%.2f%%) dropped=%lu\n", nb, sum / nb, worst,
+                        worst_t, over, 100.0 * over / nb, g_drop);
+        fclose(fp);
+    }
+    return NULL;
+}
+
+static void on_sig(int s) { if (s == SIGUSR1) g_status = 1; else g_go = 0; }
+
+static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
+{
+    g_uilib = dlopen(uiso, RTLD_NOW);
+    if (!g_uilib) { fprintf(stderr, "dlopen %s: %s\n", uiso, dlerror()); return 0; }
+    /* UIs export lv2ui_descriptor, NOT lv2_descriptor -- getting this wrong
+       is a segfault, which is exactly how an earlier attempt at inspecting
+       the GUI died. */
+    const LV2UI_Descriptor* (*df)(uint32_t) = dlsym(g_uilib, "lv2ui_descriptor");
+    if (!df) { fprintf(stderr, "no lv2ui_descriptor in %s\n", uiso); return 0; }
+    for (uint32_t i = 0; ; i++) {
+        const LV2UI_Descriptor* d = df(i);
+        if (!d) break;
+        if (!uiuri || !strcmp(d->URI, uiuri)) { g_ui = d; break; }
+    }
+    if (!g_ui) { fprintf(stderr, "UI URI not found in %s\n", uiso); return 0; }
+
+    static LV2_URID_Map map; map.handle = NULL; map.map = urid_map;
+    static LV2_Feature f_map;
+    f_map.URI = LV2_URID__map; f_map.data = &map;
+    /* No parent feature: the UI then parents to the root window, i.e. it
+       becomes a normal top-level application window and maps itself. */
+    const LV2_Feature* feats[] = { &f_map, NULL };
+
+    LV2UI_Widget widget = NULL;
+    g_uih = g_ui->instantiate(g_ui, plugin_uri, "", ui_write, NULL, &widget, feats);
+    if (!g_uih) { fprintf(stderr, "UI instantiate failed\n"); return 0; }
+    if (g_ui->extension_data)
+        g_uiidle = (const LV2UI_Idle_Interface*)
+                   g_ui->extension_data(LV2_UI__idleInterface);
+
+    /* The UI never names its own window -- inside a host the host owns the
+       frame. Standing alone it needs a title, or it shows up as "N/A" in the
+       task list. Its own display connection is private to it, so use a
+       separate one purely to set the property. */
+    if (widget) {
+        Display* d = XOpenDisplay(NULL);
+        if (d) {
+            Window w = (Window)(uintptr_t)widget;
+            XStoreName(d, w, "On The Road Wave Lab");
+            XSetIconName(d, w, "Wave Lab");
+            XClassHint* ch = XAllocClassHint();
+            if (ch) { ch->res_name = (char*)"wavelab"; ch->res_class = (char*)"WaveLab";
+                      XSetClassHint(d, w, ch); XFree(ch); }
+            XFlush(d);
+            XCloseDisplay(d);
+        }
+    }
+
+    /* Push the current values in so the knobs show where the DSP actually is. */
+    if (g_ui->port_event)
+        for (int i = 0; i < N_PORTDEF; i++) {
+            if (i == 0 || i == 1 || i == 31) continue;
+            g_ui->port_event(g_uih, (uint32_t)i, sizeof(float), 0, &g_ctrl[i]);
+        }
+    return 1;
+}
+
+static void gui_close(void)
+{
+    if (g_uih && g_ui && g_ui->cleanup) g_ui->cleanup(g_uih);
+    if (g_uilib) dlclose(g_uilib);
+    g_uih = NULL; g_uilib = NULL;
+}
+
+/* isolcpus removes the reserved cores from EVERY process's default mask, so
+   a freshly launched client lands on the crowded half while the cores set
+   aside for audio sit idle -- measured here as the JACK thread on cpu 0,1,4,5
+   with jackd alone on 2,3,6,7, and it xruns. Pin before jack_activate so the
+   JACK-created RT thread inherits the mask. */
+static int parse_cpus(const char* list, cpu_set_t* set)
+{
+    CPU_ZERO(set);
+    int n = 0; const char* p = list;
+    while (*p) {
+        char* end; long a = strtol(p, &end, 10);
+        if (end == p) break;
+        long b = a;
+        if (*end == '-') { p = end + 1; b = strtol(p, &end, 10); }
+        for (long c = a; c <= b && c < CPU_SETSIZE; c++) { CPU_SET(c, set); n++; }
+        p = (*end == ',') ? end + 1 : end;
+        if (!*end) break;
+    }
+    return n;
+}
+
+static void pin_to(const char* list, const char* why)
+{
+    cpu_set_t set;
+    if (parse_cpus(list, &set) <= 0) return;
+    if (sched_setaffinity(0, sizeof set, &set) == 0)
+        fprintf(stderr, "  cpus   : %s   (%s)\n", list, why);
+    else
+        fprintf(stderr, "  cpus   : FAILED to pin to %s: %s\n", list, strerror(errno));
+}
+
+static void usage(const char* a0)
+{
+    fprintf(stderr,
+      "usage: %s [options]\n"
+      "  --so PATH       plugin binary   (default: installed WaveLab_v1.so)\n"
+      "  --uri URI       plugin URI      (default: urn:saldev:otrwavelab_v1)\n"
+      "  --conf PATH     control file, hot-reloaded (key=value per line)\n"
+      "  --log PATH      per-block timing log\n"
+      "  --connect       auto-connect to system capture/playback\n"
+      "  --gui           open the plugin's own window (standalone app)\n"
+      "  --cpus LIST     pin to these CPUs (default: the kernel-isolated set)\n"
+      "  --no-pin        do not pin at all\n"
+      "  --uiso PATH     UI binary (default: alongside --so, *_gui.so)\n"
+      "  --name NAME     JACK client name (default wavelab)\n"
+      "\nSIGUSR1 prints a status line. Port names are the LV2 symbols,\n"
+      "e.g.  clip_on=1  pre_on=1  amp_on=1  pre_drive=12  tone_stage=1\n", a0);
+}
+
+int main(int argc, char** argv)
+{
+    const char* so   = "/home/reaper/.lv2/OnTheRoadWaveLab_v1.lv2/WaveLab_v1.so";
+    const char* uri  = "urn:saldev:otrwavelab_v1";
+    const char* name = "wavelab";
+    const char* uiso = NULL;
+    const char* cpus = NULL;
+    int autoconnect = 0, want_gui = 0, nopin = 0;
+    g_conf[0] = 0;
+
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--so")   && i + 1 < argc) so   = argv[++i];
+        else if (!strcmp(argv[i], "--uri")  && i + 1 < argc) uri  = argv[++i];
+        else if (!strcmp(argv[i], "--name") && i + 1 < argc) name = argv[++i];
+        else if (!strcmp(argv[i], "--log")  && i + 1 < argc) g_log = argv[++i];
+        else if (!strcmp(argv[i], "--conf") && i + 1 < argc)
+            snprintf(g_conf, sizeof g_conf, "%s", argv[++i]);
+        else if (!strcmp(argv[i], "--uiso") && i + 1 < argc) uiso = argv[++i];
+        else if (!strcmp(argv[i], "--connect")) autoconnect = 1;
+        else if (!strcmp(argv[i], "--gui")) want_gui = 1;
+        else if (!strcmp(argv[i], "--cpus") && i + 1 < argc) cpus = argv[++i];
+        else if (!strcmp(argv[i], "--no-pin")) nopin = 1;
+        else { usage(argv[0]); return 2; }
+    }
+
+    void* lib = dlopen(so, RTLD_NOW);
+    if (!lib) { fprintf(stderr, "dlopen %s: %s\n", so, dlerror()); return 1; }
+    const LV2_Descriptor* (*df)(uint32_t) = dlsym(lib, "lv2_descriptor");
+    if (!df) { fprintf(stderr, "no lv2_descriptor in %s\n", so); return 1; }
+    for (uint32_t i = 0; ; i++) {
+        const LV2_Descriptor* d = df(i);
+        if (!d) break;
+        if (!strcmp(d->URI, uri)) { g_desc = d; break; }
+    }
+    if (!g_desc) { fprintf(stderr, "URI %s not in %s\n", uri, so); return 1; }
+
+    char isobuf[128] = {0};
+    if (!nopin) {
+        if (!cpus) {
+            FILE* f = fopen("/sys/devices/system/cpu/isolated", "r");
+            if (f) {
+                if (fgets(isobuf, sizeof isobuf, f)) {
+                    isobuf[strcspn(isobuf, "\n")] = 0;
+                    if (isobuf[0]) cpus = isobuf;
+                }
+                fclose(f);
+            }
+        }
+        if (cpus) pin_to(cpus, cpus == isobuf ? "kernel-isolated set" : "requested");
+        else fprintf(stderr, "  cpus   : no isolated cores; leaving affinity alone\n");
+    }
+
+    jack_status_t st;
+    g_client = jack_client_open(name, JackNoStartServer, &st);
+    if (!g_client) { fprintf(stderr, "cannot connect to JACK\n"); return 1; }
+    const double sr = jack_get_sample_rate(g_client);
+
+    g_h = g_desc->instantiate(g_desc, sr, "/", NULL);
+    if (!g_h) { fprintf(stderr, "instantiate failed\n"); return 1; }
+
+    for (int i = 0; i < N_PORTDEF; i++) g_ctrl[i] = PORTS[i].def;
+    memcpy(g_stage, g_ctrl, sizeof g_stage);
+    if (g_conf[0]) {
+        struct stat s2; if (stat(g_conf, &s2) == 0) g_conf_mtime = s2.st_mtime;
+        load_conf(1);
+        memcpy(g_ctrl, g_stage, sizeof g_ctrl);
+    }
+    for (int i = 0; i < N_PORTDEF; i++) {
+        if (i == 0 || i == 1) continue;              /* audio, bound per block */
+        if (i == 31) { g_desc->connect_port(g_h, 31, g_atom); continue; }
+        g_desc->connect_port(g_h, i, &g_ctrl[i]);
+    }
+
+    g_in  = jack_port_register(g_client, "in",  JACK_DEFAULT_AUDIO_TYPE,
+                               JackPortIsInput, 0);
+    g_out = jack_port_register(g_client, "out", JACK_DEFAULT_AUDIO_TYPE,
+                               JackPortIsOutput, 0);
+    jack_set_process_callback(g_client, process, NULL);
+    jack_set_xrun_callback(g_client, on_xrun, NULL);
+
+    pthread_t th;
+    pthread_create(&th, NULL, writer, NULL);
+    { struct sched_param sp; sp.sched_priority = 0;
+      pthread_setschedparam(th, SCHED_OTHER, &sp); }
+
+    if (g_desc->activate) g_desc->activate(g_h);
+    if (jack_activate(g_client)) { fprintf(stderr, "jack_activate failed\n"); return 1; }
+
+    if (autoconnect) {
+        const char** cap = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
+                                          JackPortIsPhysical | JackPortIsOutput);
+        if (cap && cap[0]) jack_connect(g_client, cap[0], jack_port_name(g_in));
+        if (cap) jack_free(cap);
+        const char** pb = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
+                                         JackPortIsPhysical | JackPortIsInput);
+        if (pb && pb[0]) jack_connect(g_client, jack_port_name(g_out), pb[0]);
+        if (pb && pb[1]) jack_connect(g_client, jack_port_name(g_out), pb[1]);
+        if (pb) jack_free(pb);
+    }
+
+    signal(SIGINT, on_sig); signal(SIGTERM, on_sig); signal(SIGUSR1, on_sig);
+    fprintf(stderr,
+        "wavelab-jack running\n  plugin : %s\n  uri    : %s\n"
+        "  rate   : %.0f Hz   buffer %u frames (%.2f ms)\n"
+        "  conf   : %s\n  log    : %s\n"
+        "  ports  : %s:in / %s:out\n"
+        "SIGUSR1 for status, Ctrl-C to stop.\n",
+        so, uri, sr, jack_get_buffer_size(g_client),
+        1000.0 * jack_get_buffer_size(g_client) / sr,
+        g_conf[0] ? g_conf : "(none)", g_log ? g_log : "(none)", name, name);
+
+    char uibuf[600];
+    if (want_gui) {
+        if (!uiso) {                       /* default: WaveLab_v1_gui.so beside the DSP */
+            snprintf(uibuf, sizeof uibuf, "%s", so);
+            char* dot = strstr(uibuf, ".so");
+            if (dot) { strcpy(dot, "_gui.so"); uiso = uibuf; }
+        }
+        char uiuri[600];
+        snprintf(uiuri, sizeof uiuri, "%s#gui", uri);
+        if (gui_open(uiso, uiuri, uri))
+            fprintf(stderr, "  gui    : %s\n", uiso);
+        else
+            fprintf(stderr, "  gui    : FAILED to open, running headless\n");
+    }
+
+    /* ~60 Hz is what a host would give an idleInterface UI. The DSP is on
+       JACK's thread, so this loop only draws. */
+    while (g_go) {
+        if (g_uiidle && g_uiidle->idle && g_uih) {
+            if (g_uiidle->idle(g_uih) != 0) break;   /* window closed */
+        }
+        usleep(g_uih ? 16000 : 200000);
+    }
+    gui_close();
+
+    __atomic_store_n(&g_go, 0, __ATOMIC_RELEASE);
+    pthread_join(th, NULL);
+    jack_deactivate(g_client);
+    if (g_desc->deactivate) g_desc->deactivate(g_h);
+    g_desc->cleanup(g_h);
+    jack_client_close(g_client);
+    dlclose(lib);
+    fprintf(stderr, "stopped.\n");
+    return 0;
+}

@@ -1,0 +1,1142 @@
+/* OnTheRoad — power tube stage into a hysteretic output transformer.
+ *
+ * Milestone 3. A push-pull PAIR into the transformer. Five nonlinear ports:
+ *
+ *   0  (g1,k)   grid 1, Ig1    Dempwolf-Zoelzer triode, a genuine two-port
+ *   1  (p1,k)   plate 1, Ip1   so d(Ip)/d(Vgk) is the transconductance
+ *   2  (g2,k)   grid 2, Ig2
+ *   3  (p2,k)   plate 2, Ip2
+ *   4  (p1,p2)  magnetising    Jiles-Atherton core, flux driven
+ *
+ *                     B+ (centre tap)
+ *                       |
+ *              +--------+--------+
+ *           Rpri/2            Rpri/2
+ *              |                 |
+ *             p1                p2
+ *              |                 |
+ *           Rpri/2            Rpri/2      winding resistance, in each leg
+ *              |                 |
+ *             a1 ---[ Lmag ]--- a2       magnetising branch and reflected
+ *                  [ Rload ]             load across the FULL primary,
+ *                                        with the centre tap tied to a1/a2
+ *                                        by an MNA constraint row
+ *            tube1             tube2
+ *              |                 |
+ *              +--------+--------+
+ *                       |
+ *                     Rk || Ck
+ *
+ * The pair is not decoration. A single tube's 45 mA of standing current
+ * magnetises the core with nothing opposing it: the first version measured
+ * -2.02 T at idle against a 2.14 T saturation, 94% saturated before any
+ * signal arrived, and every drive level then pinned peak flux at ~2.0 T. In
+ * push-pull both tubes sit at the same plate voltage, so the flux port sees
+ * zero volts at idle and the DC cancels because it physically does. Only the
+ * differential swing magnetises the core.
+ *
+ * The primary is its DC resistance in SERIES with the load, not parallel to
+ * it -- stamping both from plate to B+ ties the plate to the rail through
+ * 59 ohm and kills the signal. That was the first version too.
+ *
+ * Why three ports and not thirteen: measured on the target machine, the full
+ * six-triode preamp chain plus core costs 80 387 cycles/sample at 4x, and the
+ * user's live rig could not run it. One tube plus the core is 26 036 and does
+ * run. The brief named the power stage and transformer saturation as the
+ * primary goal, so that is what this is; the preamp chain is not here and is
+ * not pretended to be.
+ *
+ * Interstage loading inside this stage is fully coupled -- one simultaneous
+ * solve over all three ports, so the plate genuinely loads the transformer
+ * primary and grid conduction genuinely loads the drive.
+ */
+
+#ifndef OTR_AMPPP_H
+#define OTR_AMPPP_H
+
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "spk.h"
+#include "tube_tbl.h"
+#include "trajdump.h"
+
+#ifdef OTR_DUMP_P
+/* Milestone 7 §2.1: dump the actual (p, state) trajectory so its effective
+   rank can be measured before a table grid is chosen. Compile-gated -- the
+   shipping build never sees it. OTR_DUMP_P_FILE names the output, and
+   OTR_DUMP_P_EVERY subsamples for the SVD while min/max still track every
+   sample. */
+#include <stdio.h>
+#include <stdlib.h>
+static FILE*  amp_dump_f = NULL;
+static long   amp_dump_n = 0, amp_dump_every = 16;
+static double amp_dump_lo[8], amp_dump_hi[8];
+static int    amp_dump_init = 0;
+static const char* AMP_DUMP_NAME[8] = {
+    "p0 (g1,k)", "p1 (p1,k)", "p2 (g2,k)", "p3 (p2,k)", "p4 (flux)",
+    "vm_prev", "M_prev", "dir"
+};
+static void amp_dump_close(void)
+{
+    if (amp_dump_f) { fclose(amp_dump_f); amp_dump_f = NULL; }
+    fprintf(stderr, "  trajectory: %ld samples, range actually visited\n",
+            amp_dump_n);
+    for (int i = 0; i < 8; i++)
+        fprintf(stderr, "    %-10s %14.6g .. %14.6g   (span %.6g)\n",
+                AMP_DUMP_NAME[i], amp_dump_lo[i], amp_dump_hi[i],
+                amp_dump_hi[i] - amp_dump_lo[i]);
+}
+static void amp_dump_row(const double* r)
+{
+    if (!amp_dump_init) {
+        const char* path = getenv("OTR_DUMP_P_FILE");
+        const char* ev   = getenv("OTR_DUMP_P_EVERY");
+        if (ev) amp_dump_every = atol(ev);
+        if (amp_dump_every < 1) amp_dump_every = 1;
+        if (path) amp_dump_f = fopen(path, "wb");
+        for (int i = 0; i < 8; i++) { amp_dump_lo[i] = 1e300; amp_dump_hi[i] = -1e300; }
+        amp_dump_init = 1;
+        atexit(amp_dump_close);
+    }
+    for (int i = 0; i < 8; i++) {
+        if (r[i] < amp_dump_lo[i]) amp_dump_lo[i] = r[i];
+        if (r[i] > amp_dump_hi[i]) amp_dump_hi[i] = r[i];
+    }
+    if (amp_dump_f && (amp_dump_n % amp_dump_every) == 0) {
+        float f[8];
+        for (int i = 0; i < 8; i++) f[i] = (float)r[i];
+        fwrite(f, sizeof f, 1, amp_dump_f);
+    }
+    amp_dump_n++;
+}
+#endif
+
+#define AN       16
+#define A_IN     0      /* drive, positive phase                         */
+#define A_INN    1      /* drive, inverted phase (from a phase inverter) */
+#define A_G1     2
+#define A_G2     3
+#define A_K      4      /* shared cathode                                */
+#define A_P1     5
+#define A_P2     6
+#define A_A1     7      /* primary, past the winding resistance          */
+#define A_A2     8
+#define A_VPP    9      /* centre tap                                    */
+#define A_ROWV   10
+#define A_ROWVN  11
+#define A_ROWB   12
+#define A_ROWT   13     /* transformer common-mode current               */
+#define A_S1     14     /* speaker: past the voice coil resistance       */
+#define A_S2     15     /* speaker: past the voice coil inductance       */
+
+#define A_NP     5          /* nonlinear ports */
+#define A_NTUBE  2
+/* The block-diagonal Jacobian in amp_step assumes the port layout is
+   A_NTUBE triodes of two ports each, then one magnetising port last. */
+#if A_NP != 2 * A_NTUBE + 1
+#  error "port layout changed -- revisit the block-diagonal Jacobian in amp_step"
+#endif
+
+/* Dempwolf-Zoelzer functional form, with the parameters moved to a triode-
+   connected 6V6 rather than the published ECC83 fit. mu 9.8 and G chosen so
+   the tube draws 45 mA at Vg -12.5 / Vp 250, which is its published operating
+   point. Leaving the 12AX7 numbers in gave a stage with 2 mA and no output --
+   the form is right for a power tube, the parameters were not.
+   A proper pentode model with a screen port is future work, stated rather
+   than implied. */
+#define A_TG    1.775e-3
+#define A_TMU   9.8
+#define A_TGAM  1.26
+#define A_TC    3.40
+#define A_TGG   6.177e-4
+#define A_TXI   1.314
+#define A_TCG   11.99
+
+/* Jiles-Atherton, soft transformer steel */
+#define A_MU0   (4.0 * M_PI * 1e-7)
+#define A_JMS   1.70e6
+#define A_JA    44.4
+#define A_JK    47.7
+#define A_JC    0.09
+#define A_JAL   1.6e-5
+#define A_DBEPS 2.0e-5      /* flux scale of the branch turnover           */
+
+#define A_MAXIT     32
+#define A_TOL       1e-10   /* absolute floor                              */
+#define A_RTOL      1e-10   /* Relative term, because plate ports swing
+                               hundreds of volts where an absolute figure is
+                               meaningless. 1e-12 was still too tight: the
+                               residual is accumulated from hundreds of
+                               operations on ~400 V quantities, so its floor
+                               is a few times 1e-9 no matter how converged the
+                               solve is. That reported arithmetic noise as
+                               non-convergence. At 1e-10 the threshold is
+                               ~4e-8 V on a 400 V port, which is -260 dB --
+                               converged far beyond audibility and actually
+                               reachable. */
+#define A_VSTEP     40.0    /* Newton step limit, in volts.
+                               Milestone 2 used 0.10 for a pedal whose ports
+                               swing about 1 V. These swing 350, so 2.0 was
+                               ~175x too tight and the solve could not follow
+                               the plate: 32 iterations x 2 V is 64 V of travel
+                               against up to 92 V of movement per sample at 1x.
+                               That produced non-convergences at every
+                               oversampling ratio. Backtracking, which never
+                               fired at the old limit, is what makes a larger
+                               step safe. */
+#define A_BACKTRACK 6
+#define A_MSOLVE    4       /* cap on inner flux iterations; it exits early */
+
+/* Inner flux-solve tolerance, left overridable so the two milestone-4 changes
+   can be measured apart rather than as a bundle. See amp_solve_M.
+ *
+ * amp3.h uses 1e-6 and measured -143.7 dB. That did NOT transfer: five ports
+ * accumulate more, and at 1e-6 the push-pull residual is -137.0 dB at drive
+ * +34, which misses the -140 dB gate milestone5-plan fixed in advance.
+ * Measured across the tolerance instead of relaxing the gate --
+ * cycles/sample at drive +34, residual worst case over +6/+20/+34:
+ *
+ *     1e-6    9453   -137.0 dB     misses the gate
+ *     1e-7   10012   -160.3 dB     <- taken
+ *     1e-8   10637   -180.2 dB
+ *     1e-10  11151   -203.8 dB     warm start alone
+ *     m3     12915        ref
+ *
+ * 1e-7 costs 5.9% more than 1e-6 and buys 23 dB. The warm start is the change
+ * that is nearly free and nearly exact; the flux tolerance is the one that
+ * trades, so it is set where the trade is still obviously worth it. */
+#ifndef A_MTOL
+#define A_MTOL      1e-7
+#endif
+
+typedef struct {
+    double rg, rk, ck;              /* grid stopper, cathode bias + bypass  */
+    double balance;                 /* drive imbalance between the halves   */
+    double rpri, rload, vpp;        /* primary DCR, reflected load, B+      */
+    double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
+    double ms, ja, jk, jc, jal;                 /* core material            */
+    double turns, area, path, dbeps;            /* core geometry            */
+    SpkParts spk;                   /* reactive load; see spk.h             */
+    int      spk_on;                /* 0 = the old fixed rload resistor     */
+} AmpParts;
+
+/* twoC is 2*fs*C. This network has exactly ONE capacitor -- the cathode
+   bypass -- so two of the 196 entries are non-zero and the per-sample loops
+   were doing 392 multiplies by zero. Skipping a zero is bit-identical for
+   finite state (x + 0.0*v == x), and the non-zeros are visited in the same
+   row-major order, so the accumulation order is unchanged too. */
+typedef struct {
+    double Ainv[AN][AN];
+    double twoC[AN][AN];
+    struct { int r, c; double v; } cnz[AN * AN];
+    int    ncnz;
+    /* Inductors. Trapezoidal companion, same derivation as the capacitors
+       above but the history current LEAVES node a rather than entering it:
+           i(n+1) = GL v(n+1) + [ i(n) + GL v(n) ]      GL = 1/(2 fs L)
+       so the bracket is subtracted at a and added at b. There are exactly
+       two -- the voice coil and the motional tank -- and both live in the
+       speaker, so the list is empty when the load is the old resistor. */
+    struct { int a, b; double gl; } lnz[2];
+    int    nlnz;
+    double iL[2];
+    double x[AN], w[AN];
+
+    /* ---- structural sparsity of the per-sample linear algebra ----------
+     * The 16x16 `Ainv.rhs` this replaces was multiplying guaranteed zeros:
+     * rhs can only be nonzero where a capacitor history, an inductor branch
+     * or one of the three source rows stamps it -- 7 of 16 rows with the
+     * speaker in, 4 without. And of the 16 node voltages it produced, only
+     * the 5 the history reads back are ever used.
+     *
+     * This is NOT the rank-3 collapse measured in doc §2.1-RESULT-D. That
+     * one is a property of the DATA and is exact only while `balance == 1`
+     * (see the note in amp_build); this one is a property of the STAMP
+     * PATTERN and is exact for every input. */
+    int    nrz, rz[AN];             /* rhs rows that can be nonzero        */
+    int    nxr, xr[AN];             /* node rows the history reads back    */
+    double Rp[A_NP][AN];            /* Nv.Ainv, packed to the rz columns   */
+    double Tx[AN][AN];              /* Ainv rows for xr, packed likewise   */
+    double Bx[AN][A_NP];            /* Ainv[r][ra]-Ainv[r][rb] for xr      */
+
+    double K[A_NP][A_NP];
+    double v[A_NP];                 /* warm start                           */
+    double v2[A_NP];                /* the one before, for extrapolation    */
+    double fs;
+    AmpParts p;
+
+    double kB, Gm;                  /* flux-per-volt, magnetising conductance */
+    double B_prev, M_prev, g_prev, vm_prev, B_hist;
+    /* last flux solve, so the commit does not repeat what the final Newton
+       evaluation already computed -- that was one of every four solves */
+    double c_v, c_B, c_M, c_g;
+    int    c_valid;
+
+    TubeTbl tube;                   /* the 6V6 as two 1-D tables            */
+    int  spk_was;                   /* topology of the last build, -1 = none */
+    long nonconv, nsat;
+#ifdef OTR_BLOCKLOG
+    long iters, miters;
+#endif
+    int  nclamp;                    /* fields the last rebuild had to clamp */
+} AmpStage;
+
+static void amp_defaults(AmpParts* q)
+{
+    q->rg = 5.6e3;  q->rk = 139.0; q->ck = 100e-6;   /* shared: half of 278 */
+    q->balance = 1.0;
+    q->rpri = 60.0; q->rload = 4200.0; q->vpp = 350.0;
+    q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
+    q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
+    q->ms = A_JMS; q->ja = A_JA; q->jk = A_JK; q->jc = A_JC; q->jal = A_JAL;
+    q->turns = 3000.0; q->area = 6e-4; q->path = 0.30; q->dbeps = A_DBEPS;
+    spk_defaults(&q->spk); q->spk_on = 1;
+}
+
+/* The mean-field denominator 1 - alpha*S is singular at alpha*S = 1, and S is
+   largest when the irreversible term is. Every one of these is a control port,
+   so it is checked rather than assumed: a set at 3.14 by this measure diverged
+   to 1.92*Ms during development. */
+static double amp_ja_stability(const AmpParts* q)
+{
+    return q->jal * (1.0 - q->jc) * q->ms / q->jk;
+}
+
+/* ---- validated operating box --------------------------------------
+ *
+ * The same guard amp3.h carries, minus the gap: a push-pull primary is not
+ * gapped, because the two halves' DC magnetomotive force cancels and there is
+ * nothing to keep out of saturation. Every other field is still a control
+ * port, so rebuild is the only path that installs parameters and it clamps
+ * on the way through. The count is reported rather than the clamp being
+ * silent -- a setting that was not honoured should be visible.
+ */
+#define A_AREA_MIN  0.25e-4
+#define A_AREA_MAX  20.0e-4
+#define A_JSTAB_MAX 0.90        /* keep clear of the alpha*S = 1 singularity */
+
+static double amp_clampd(double v, double lo, double hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static int amp_clamp_parts(AmpParts* q)
+{
+    const AmpParts in = *q;
+    int n = 0;
+
+    q->area  = amp_clampd(q->area,  A_AREA_MIN, A_AREA_MAX);
+    q->turns = amp_clampd(q->turns, 100.0, 20000.0);
+    q->path  = amp_clampd(q->path,  0.02, 2.0);
+
+    /* strictly positive, and away from zero: each is a divisor in rebuild */
+    q->rg    = amp_clampd(q->rg,    1.0,   1e7);
+    q->rk    = amp_clampd(q->rk,    1.0,   1e6);
+    q->ck    = amp_clampd(q->ck,    1e-12, 1e-1);
+    q->rpri  = amp_clampd(q->rpri,  0.1,   1e5);
+    q->rload = amp_clampd(q->rload, 1.0,   1e6);
+    q->vpp   = amp_clampd(q->vpp,   1.0,   1000.0);
+
+    /* the phase inverter's balance: 0 would leave one half undriven, and a
+       negative value would drive both halves in phase, which is a common-mode
+       excitation the centre tap carries and the core cannot see */
+    q->balance = amp_clampd(q->balance, 0.05, 20.0);
+
+    /* J-A material. jc -> 1 removes the irreversible term entirely and is a
+       0/0 in mirr; ms/ja/jk are divisors. */
+    q->ms  = amp_clampd(q->ms,  1e3,   1e8);
+    q->ja  = amp_clampd(q->ja,  1e-3,  1e6);
+    q->jk  = amp_clampd(q->jk,  1e-3,  1e6);
+    q->jc  = amp_clampd(q->jc,  0.0,   0.999);
+    q->jal = amp_clampd(q->jal, 0.0,   1e-2);
+    q->dbeps = amp_clampd(q->dbeps, 1e-9, 1e-1);
+
+    /* milestone3 s3.2: this one cannot be expressed as a per-field range,
+       because it couples four ports. Enforce it by raising jk, the divisor of
+       the irreversible term, which is the field that makes S large. */
+    if (amp_ja_stability(q) > A_JSTAB_MAX)
+        q->jk = q->jal * (1.0 - q->jc) * q->ms / A_JSTAB_MAX;
+
+    if (q->area != in.area)   n++;
+    if (q->turns != in.turns) n++;
+    if (q->path != in.path)   n++;
+    if (q->rg != in.rg)       n++;
+    if (q->rk != in.rk)       n++;
+    if (q->ck != in.ck)       n++;
+    if (q->rpri != in.rpri)   n++;
+    if (q->rload != in.rload) n++;
+    if (q->vpp != in.vpp)     n++;
+    if (q->balance != in.balance) n++;
+    if (q->ms != in.ms)       n++;
+    if (q->ja != in.ja)       n++;
+    if (q->jk != in.jk)       n++;
+    if (q->jc != in.jc)       n++;
+    if (q->jal != in.jal)     n++;
+    if (q->dbeps != in.dbeps) n++;
+    n += spk_clamp_parts(&q->spk);
+    return n;
+}
+
+/* ---- linear assembly ---------------------------------------------- */
+
+static void amp_stamp(double M[AN][AN], int a, int b, double g)
+{
+    if (a >= 0) M[a][a] += g;
+    if (b >= 0) M[b][b] += g;
+    if (a >= 0 && b >= 0) { M[a][b] -= g; M[b][a] -= g; }
+}
+
+static int amp_invert(double src[AN][AN], double dst[AN][AN])
+{
+    double a[AN][2 * AN];
+    for (int i = 0; i < AN; i++) {
+        for (int j = 0; j < AN; j++) { a[i][j] = src[i][j]; a[i][AN + j] = 0.0; }
+        a[i][AN + i] = 1.0;
+    }
+    for (int c = 0; c < AN; c++) {
+        int piv = c;
+        for (int r = c + 1; r < AN; r++)
+            if (fabs(a[r][c]) > fabs(a[piv][c])) piv = r;
+        if (fabs(a[piv][c]) < 1e-20) return 0;
+        if (piv != c)
+            for (int j = 0; j < 2 * AN; j++) {
+                const double t = a[c][j]; a[c][j] = a[piv][j]; a[piv][j] = t;
+            }
+        const double iv = 1.0 / a[c][c];
+        for (int j = 0; j < 2 * AN; j++) a[c][j] *= iv;
+        for (int r = 0; r < AN; r++) {
+            if (r == c) continue;
+            const double f = a[r][c];
+            if (f == 0.0) continue;
+            for (int j = 0; j < 2 * AN; j++) a[r][j] -= f * a[c][j];
+        }
+    }
+    for (int i = 0; i < AN; i++)
+        for (int j = 0; j < AN; j++) dst[i][j] = a[i][AN + j];
+    return 1;
+}
+
+static void amp_rebuild(AmpStage* s)
+{
+    double G[AN][AN] = {{0}}, Cm[AN][AN] = {{0}}, A[AN][AN];
+    /* Clamp here rather than in a setter: rebuild is the only path that
+       installs parameters, so there is no way for a caller to reach the solver
+       with values outside the validated box. */
+    s->nclamp = amp_clamp_parts(&s->p);
+    const AmpParts* q = &s->p;
+
+    amp_stamp(G,  A_IN,  A_G1, 1.0 / q->rg);
+    amp_stamp(G,  A_INN, A_G2, 1.0 / q->rg);
+    amp_stamp(G,  A_K,  -1,    1.0 / q->rk);
+    amp_stamp(Cm, A_K,  -1,    q->ck);
+    /* winding resistance in each leg */
+    amp_stamp(G,  A_P1, A_A1, 2.0 / q->rpri);
+    amp_stamp(G,  A_P2, A_A2, 2.0 / q->rpri);
+    /* ---- reflected speaker across the full primary --------------------
+     *
+     * OFF is the original single resistor, kept bit-exact so the pre-speaker
+     * voice is always one switch away and A/B is honest. ON is the lumped
+     * driver from spk.h, which is linear and therefore costs no Newton port:
+     *
+     *   A1 -[Re]- S1 -[Le||Rle]- S2 -[Res || Les || Ces]- A2
+     *
+     * The two inductors are the only ones in this network; they go on the
+     * lnz list with their trapezoidal conductance and are given their
+     * history in amp_step. Nodes S1/S2 are dangling when the speaker is off,
+     * which would make A singular, so they are tied down with a large
+     * conductance in that branch -- cheaper than assembling a smaller matrix
+     * and it never touches the signal, since nothing else connects to them.
+     */
+    s->nlnz = 0;
+    if (q->spk_on) {
+        SpkElem e;
+        spk_elements(&q->spk, SPK_REFLECT(q->rload), &e);
+
+        amp_stamp(G, A_A1, A_S1, 1.0 / e.re);       /* voice coil DCR       */
+        amp_stamp(G, A_S1, A_S2, 1.0 / e.rle);      /* shunt across Le      */
+        amp_stamp(G, A_S2, A_A2, 1.0 / e.res);      /* motional losses      */
+        amp_stamp(Cm, A_S2, A_A2, e.ces);           /* moving mass          */
+
+        /* Le between S1 and S2, Les between S2 and A2. */
+        const double gle  = 1.0 / (2.0 * s->fs * e.le);
+        const double gles = 1.0 / (2.0 * s->fs * e.les);
+        amp_stamp(G, A_S1, A_S2, gle);
+        amp_stamp(G, A_S2, A_A2, gles);
+        s->lnz[s->nlnz].a = A_S1; s->lnz[s->nlnz].b = A_S2;
+        s->lnz[s->nlnz].gl = gle;  s->nlnz++;
+        s->lnz[s->nlnz].a = A_S2; s->lnz[s->nlnz].b = A_A2;
+        s->lnz[s->nlnz].gl = gles; s->nlnz++;
+    } else {
+        amp_stamp(G,  A_A1, A_A2, 1.0 / q->rload);
+        amp_stamp(G,  A_S1, -1, 1.0);               /* park the dead nodes  */
+        amp_stamp(G,  A_S2, -1, 1.0);
+    }
+
+    G[A_ROWV][A_IN]   += 1.0; G[A_IN][A_ROWV]   += 1.0;
+    G[A_ROWVN][A_INN] += 1.0; G[A_INN][A_ROWVN] += 1.0;
+    G[A_ROWB][A_VPP]  += 1.0; G[A_VPP][A_ROWB]  += 1.0;
+
+    /* Centre-tapped primary: equal turns on one shared flux, so
+           v(a1) + v(a2) - 2 v(ct) = 0
+       with the associated current j leaving a1 and a2 and entering the tap.
+       That is the common mode, whose MMFs cancel so the core does not oppose
+       it -- which is how the bias current reaches the plates. The constraint
+       is symmetric, so a differential swing satisfies it identically and j
+       carries none of it. Stamping the winding as two resistors to B+ instead
+       let 60 ohm shunt the signal straight to the rail: measured gain 0.136
+       where the load line says 3.3, matching mu*R/(R+2rp) for R = 59 ohm to
+       three figures. */
+    G[A_ROWT][A_A1] += 1.0; G[A_A1][A_ROWT] += 1.0;
+    G[A_ROWT][A_A2] += 1.0; G[A_A2][A_ROWT] += 1.0;
+    G[A_ROWT][A_VPP] -= 2.0; G[A_VPP][A_ROWT] -= 2.0;
+
+    /* The magnetising branch discretises to a constant conductance plus a
+       history source: i = G_m*v + (le/N)(B_hist/mu0 - M). Only M is nonlinear,
+       so G_m belongs in the linear stamp and the port carries the rest. */
+    s->kB = 1.0 / (2.0 * s->fs * q->turns * q->area);
+    s->Gm = q->path * s->kB / (q->turns * A_MU0);
+
+    s->ncnz = 0;
+    for (int i = 0; i < AN; i++)
+        for (int j = 0; j < AN; j++) {
+            s->twoC[i][j] = 2.0 * s->fs * Cm[i][j];
+            A[i][j] = G[i][j] + s->twoC[i][j];
+            if (s->twoC[i][j] != 0.0) {
+                s->cnz[s->ncnz].r = i; s->cnz[s->ncnz].c = j;
+                s->cnz[s->ncnz].v = s->twoC[i][j]; s->ncnz++;
+            }
+        }
+    /* ---- stale state after a topology change --------------------------
+     *
+     * Switching the reactive load out and back in produced a 6.5x output
+     * spike, big enough to trip a DAW's master limiter. Two causes, both
+     * state that outlived the network it belonged to:
+     *
+     *  1. The inductor currents. With the speaker off nlnz is 0, so iL is
+     *     never updated -- it FREEZES at whatever it held. Re-engaging
+     *     injects that stale current as a history source into a network
+     *     whose node voltages have moved on.
+     *
+     *  2. Capacitor history on rows whose capacitor has gone. The update is
+     *     w[r] = -w[r] plus the cnz terms, so a row with no capacitor keeps
+     *     its value at full magnitude and merely flips sign every sample --
+     *     a Nyquist-rate current source injected forever into a node that
+     *     should have none.
+     *
+     * Element VALUES changing is different: the inductor current is then
+     * still physical and must be carried, exactly as pre_set_rate carries
+     * state across a sample-rate change. So this resets on a change of
+     * TOPOLOGY only.
+     */
+    if (s->spk_was != (q->spk_on ? 1 : 0)) {
+        /* Bring the branch in carrying NO energy, which means every element
+           in it at the same potential and no current anywhere -- not at
+           zero volts. A1 and A2 idle at the B+ rail, so zeroing S1/S2 puts
+           350 V across the voice coil resistance and is exactly the 6.5x
+           spike this is meant to remove. */
+        const double cm = 0.5 * (s->x[A_A1] + s->x[A_A2]);
+        memset(s->iL, 0, sizeof s->iL);
+        s->x[A_S1] = s->x[A_S2] = cm;
+        s->w[A_S1] = s->w[A_S2] = 0.0;
+        s->w[A_A2] = 0.0;           /* Ces history lived here too */
+        s->spk_was = q->spk_on ? 1 : 0;
+    }
+    {   /* no capacitor on this row => no history current on it */
+        int has_c[AN];
+        for (int r = 0; r < AN; r++) has_c[r] = 0;
+        for (int k = 0; k < s->ncnz; k++) has_c[s->cnz[k].r] = 1;
+        for (int r = 0; r < AN; r++) if (!has_c[r]) s->w[r] = 0.0;
+    }
+
+    amp_invert(A, s->Ainv);
+
+    /* K = -Nv A^-1 Nv'. Injection matches the controlling pair for every
+       port, so Nc == Nv. */
+    const double (*M)[AN] = (const double (*)[AN])s->Ainv;
+    const int ra[A_NP] = { A_G1, A_P1, A_G2, A_P2, A_A1 };
+    const int rb[A_NP] = { A_K,  A_K,  A_K,  A_K,  A_A2 };
+    for (int r = 0; r < A_NP; r++)
+        for (int c = 0; c < A_NP; c++)
+            s->K[r][c] = -(M[ra[r]][ra[c]] - M[ra[r]][rb[c]]
+                         - M[rb[r]][ra[c]] + M[rb[r]][rb[c]]);
+
+    /* ---- pack the per-sample matvecs to the rows that can matter -------
+     *
+     * `rhs` is built from the capacitor history w[], the cnz terms, the two
+     * inductor branches, and the three source rows. Nothing else can ever
+     * write it, so every other column of Ainv was multiplying a zero: 7 of
+     * 16 rows survive with the speaker in, 4 with it out.
+     *
+     * A tempting alternative was the rank-3 collapse of `p` measured in doc
+     * §2.1-RESULT-D, which promised p4 = p1-p3 and a second identity worth
+     * more still. Both were checked against the assembled matrix and are
+     * NOT matrix identities: R4-(R1-R3) peaks at 30 against |R| 6.6e+03,
+     * and the second reduces to `-u + balance*u + 2*Vpp`, i.e. it holds
+     * only while balance == 1.0. They are true of the DATA because the
+     * columns carrying the discrepancy are exactly the rhs rows that are
+     * structurally zero. Shipping them would have put a signal-dependent
+     * error into every non-default phase-inverter balance. The sparsity
+     * below gets more (5x7 = 35 FMA against a rank-3 route's 63) and is
+     * exact for every input, so the identities are not used. */
+    {   int nz[AN], need[AN];
+        for (int r = 0; r < AN; r++) nz[r] = need[r] = 0;
+        for (int k = 0; k < s->ncnz; k++) { nz[s->cnz[k].r] = 1; need[s->cnz[k].c] = 1; }
+        for (int k = 0; k < s->nlnz; k++) {
+            nz[s->lnz[k].a]   = nz[s->lnz[k].b]   = 1;
+            need[s->lnz[k].a] = need[s->lnz[k].b] = 1;
+        }
+        nz[A_ROWV] = nz[A_ROWVN] = nz[A_ROWB] = 1;
+        /* amp_step's topology-change reset reads these four directly */
+        need[A_A1] = need[A_A2] = need[A_S1] = need[A_S2] = 1;
+
+        s->nrz = s->nxr = 0;
+        for (int r = 0; r < AN; r++) if (nz[r])   s->rz[s->nrz++] = r;
+        for (int r = 0; r < AN; r++) if (need[r]) s->xr[s->nxr++] = r;
+
+        for (int k = 0; k < A_NP; k++)
+            for (int j = 0; j < s->nrz; j++)
+                s->Rp[k][j] = M[ra[k]][s->rz[j]] - M[rb[k]][s->rz[j]];
+
+        for (int i2 = 0; i2 < s->nxr; i2++) {
+            const int r = s->xr[i2];
+            for (int j = 0; j < s->nrz; j++) s->Tx[i2][j] = M[r][s->rz[j]];
+            for (int c = 0; c < A_NP; c++)
+                s->Bx[i2][c] = M[r][ra[c]] - M[r][rb[c]];
+        }
+    }
+
+#ifdef OTR_PROBE_ROWS
+    {   /* Which xn rows does the history actually read back, and are the two
+           §2.1-RESULT-D identities matrix identities or only data identities? */
+        int need[AN]; for (int r = 0; r < AN; r++) need[r] = 0;
+        for (int k = 0; k < s->ncnz; k++) need[s->cnz[k].c] = 1;
+        for (int k = 0; k < s->nlnz; k++) { need[s->lnz[k].a] = 1; need[s->lnz[k].b] = 1; }
+        need[A_A1] = need[A_A2] = need[A_S1] = need[A_S2] = 1;
+        int n = 0; fprintf(stderr, "PROBE xn rows needed:");
+        for (int r = 0; r < AN; r++) if (need[r]) { fprintf(stderr, " %d", r); n++; }
+        fprintf(stderr, "   (%d of %d)\n", n, AN);
+
+        double R[A_NP][AN], nrm = 0.0;
+        for (int k = 0; k < A_NP; k++)
+            for (int c = 0; c < AN; c++) {
+                R[k][c] = M[ra[k]][c] - M[rb[k]][c];
+                if (fabs(R[k][c]) > nrm) nrm = fabs(R[k][c]);
+            }
+        double e1 = 0.0;
+        for (int c = 0; c < AN; c++) {
+            const double d = R[4][c] - (R[1][c] - R[3][c]);
+            if (fabs(d) > e1) e1 = fabs(d);
+        }
+        fprintf(stderr, "PROBE identity 1  R4 == R1-R3      : max err %.3e  (|R|max %.3e)\n", e1, nrm);
+        fprintf(stderr, "PROBE identity 2  R1-R0+R3-R2 = d  : d =");
+        for (int c = 0; c < AN; c++) {
+            const double d = R[1][c] - R[0][c] + R[3][c] - R[2][c];
+            if (fabs(d) > 1e-9 * nrm) fprintf(stderr, " [%d]=%.6g", c, d);
+        }
+        fprintf(stderr, "\n");
+
+        /* Which rhs rows can EVER be nonzero? This is structural -- it comes
+           from the stamp pattern, not from the signal -- so a matvec
+           restricted to it is exact for every input, which the rank-3 data
+           identities are not. */
+        {   int nz[AN]; for (int r = 0; r < AN; r++) nz[r] = 0;
+            for (int r = 0; r < AN; r++) if (s->w[r] != 0.0) nz[r] = 1;
+            for (int k = 0; k < s->ncnz; k++) nz[s->cnz[k].r] = 1;
+            for (int k = 0; k < s->nlnz; k++) { nz[s->lnz[k].a] = 1; nz[s->lnz[k].b] = 1; }
+            nz[A_ROWV] = nz[A_ROWVN] = nz[A_ROWB] = 1;
+            int n = 0; fprintf(stderr, "PROBE rhs rows possibly nonzero:");
+            for (int r = 0; r < AN; r++) if (nz[r]) { fprintf(stderr, " %d", r); n++; }
+            fprintf(stderr, "   (%d of %d)\n", n, AN);
+            fprintf(stderr, "PROBE   => p costs %d x %d = %d FMA (now 256)\n",
+                    A_NP, n, A_NP * n);
+        }
+    }
+#endif
+}
+
+/* defined after amp_tube, called from amp_init above it */
+static void amp_tube_tbl_build(AmpStage* s);
+
+static void amp_reset(AmpStage* s)
+{
+    memset(s->x, 0, sizeof s->x);
+    memset(s->w, 0, sizeof s->w);
+    memset(s->v, 0, sizeof s->v);
+    memset(s->v2, 0, sizeof s->v2);
+    s->B_prev = s->M_prev = s->vm_prev = s->B_hist = 0.0;
+    memset(s->iL, 0, sizeof s->iL);
+    s->c_valid = 0;
+    s->g_prev = 1.0 / A_MU0;      /* unmagnetised: all flux change is M */
+    s->nonconv = 0;
+    s->nsat = 0;
+}
+
+static void amp_init(AmpStage* s, double fs)
+{
+    memset(s, 0, sizeof *s);
+    s->spk_was = -1;                /* force the reset path on the first build */
+    s->fs = fs;
+    amp_defaults(&s->p);
+    amp_tube_tbl_build(s);          /* tube params are constants: built once */
+    amp_rebuild(s);
+    amp_reset(s);
+}
+
+/* ---- devices ------------------------------------------------------ */
+
+static inline double amp_softplus(double z, double c, double* e)
+{
+    *e = exp(-fabs(z));
+    return ((z > 0.0 ? z : 0.0) + log1p(*e)) / c;
+}
+
+/* L(a) = coth(a) - 1/a and its derivative 1/a^2 - csch^2(a).
+   Both follow from a single exp: with t = e^a,
+       coth = (t + 1/t)/(t - 1/t),   sinh = (t - 1/t)/2.
+   That replaces a sinh and a tanh with one exp and is exact, not an
+   approximation. This is called 64 times per audio sample. */
+/* Langevin L(a) = coth(a) - 1/a, with its derivative.
+ *
+ * The series branch used to cut over at |a| < 1e-3, which meant 92.6% of
+ * calls took the exp() path -- measured over 18M calls on a real DI take,
+ * where `a` never left -0.059 .. +0.059. It is called from amp_chi, inside
+ * amp_solve_M, inside amp_devices, i.e. inside the power stage's Newton
+ * loop, so that exp() was being paid several times a sample for nothing.
+ *
+ * Two more terms and a cutoff at 0.5 covers the whole operating range with
+ * room to spare. Relative error of this series against the exact form:
+ *
+ *      |a|=0.05  -228 dB      |a|=0.25  -160 dB
+ *      |a|=0.11  -216 dB      |a|=0.50  -104 dB
+ *
+ * so at the levels this stage actually sees it is exact to nearly the
+ * double-precision floor, and 0.5 is 8.5x beyond anything observed. Past
+ * that the exact form still runs, so no drive setting can walk off the end
+ * of the approximation. */
+static inline double amp_langevin(double a, double* dL)
+{
+    if (fabs(a) < 0.5) {
+        const double a2 = a * a;
+        *dL = 1.0 / 3.0 + a2 * (-1.0 / 15.0 + a2 * (2.0 / 189.0 + a2 * (-1.0 / 675.0)));
+        return a * (1.0 / 3.0 + a2 * (-1.0 / 45.0 + a2 * (2.0 / 945.0 + a2 * (-1.0 / 4725.0))));
+    }
+    const double t = exp(a > 350.0 ? 350.0 : (a < -350.0 ? -350.0 : a));
+    const double ti = 1.0 / t;
+    const double sh = 0.5 * (t - ti);
+    const double ch = 0.5 * (t + ti);
+    *dL = 1.0 / (a * a) - 1.0 / (sh * sh);
+    return ch / sh - 1.0 / a;
+}
+
+/* pow with a fixed non-integer exponent, via exp2/log2 with polynomial
+   kernels. Measured 2.3x faster than libm pow at a worst relative error of
+   8.3e-6 over the operating range -- 100 dB below anything audible. */
+static inline double amp_log2(double x)
+{
+    union { double d; uint64_t u; } v = { x };
+    const int e = (int)((v.u >> 52) & 0x7ff) - 1023;
+    v.u = (v.u & 0x800fffffffffffffULL) | 0x3ff0000000000000ULL;
+    const double m = v.d, t = (m - 1.0) / (m + 1.0), t2 = t * t;
+    return e + 2.885390081777927 * t
+             * (1.0 + t2 * (1.0 / 3.0 + t2 * (0.2 + t2 * (1.0 / 7.0 + t2 / 9.0))));
+}
+
+static inline double amp_exp2(double x)
+{
+    const double xf = floor(x), f = x - xf;
+    const double p = 1.0 + f * (0.6931471805599453 + f * (0.2402265069591007
+                   + f * (0.0555041086648216 + f * (0.0096181291076285
+                   + f * (0.0013333558146428 + f * 0.0001540353039338)))));
+    union { double d; uint64_t u; } v;
+    int e = (int)xf + 1023;
+    if (e < 1) e = 1; else if (e > 2046) e = 2046;
+    v.u = (uint64_t)e << 52;
+    return p * v.d;
+}
+
+static inline double amp_pow(double s, double p)
+{
+    return s > 0.0 ? amp_exp2(p * amp_log2(s)) : 0.0;
+}
+
+/* dM/dH. delta is smooth in [-1,1]: a bare sign(dB) makes the irreversible
+   term jump by |Man-Mirr|/k the instant the flux turns over, and that
+   discontinuity measured 14 dB of rate-independent non-harmonic content
+   against the same circuit with hysteresis disabled. */
+static double amp_chi(const AmpStage* s, double h, double m, double delta)
+{
+    const AmpParts* q = &s->p;
+    const double he = h + q->jal * m;
+    double dL;
+    const double L = amp_langevin(he / q->ja, &dL);
+    const double man = q->ms * L;
+    const double dman = (q->ms / q->ja) * dL;
+    /* c == 1 is fully reversible: M = Man exactly, no irreversible term. It
+       has to be taken as a limit rather than substituted, because Mirr is
+       (M - c*Man)/(1 - c) and that denominator vanishes. Feeding c = 1 in
+       directly produced a NaN that showed up as exactly zero flux. */
+    double S;
+    if (q->jc >= 1.0 - 1e-9) {
+        S = dman;
+    } else {
+        const double mirr = (m - q->jc * man) / (1.0 - q->jc);
+        const double diff = man - mirr;
+        const double sd = delta * diff;
+        const double dmirr = (sd > 0.0 ? sd : 0.0) / q->jk;
+        S = q->jc * dman + (1.0 - q->jc) * dmirr;
+    }
+    const double den = 1.0 - q->jal * S;
+    return S / (den > 1e-6 ? den : 1e-6);
+}
+
+/* dM/dB, bounded by 1/mu0 for chi >= 0 -- this is what makes flux driving
+   safe. Driving H instead diverged: chi reaches ~5e4 near the coercive point,
+   so one step moved M by 1.07*Ms and overshot past saturation. */
+static double amp_dmdb(const AmpStage* s, double h, double m, double delta)
+{
+    const double c = amp_chi(s, h, m, delta);
+    return c / (A_MU0 * (1.0 + c));
+}
+
+static double amp_solve_M(const AmpStage* s, double B, double* g_out)
+{
+    const double dB = B - s->B_prev;
+    const double d = tanh(dB / s->p.dbeps);
+    double M = s->M_prev + s->g_prev * dB;
+    double g = s->g_prev;
+    /* Warm started from the previous sample's slope, so this converges in one
+       or two passes; running a fixed three cost a chi call per subsample for
+       nothing. The tolerance is relative to the step, not to M. */
+    for (int k = 0; k < A_MSOLVE; k++) {
+#ifdef OTR_BLOCKLOG
+        ((AmpStage*)s)->miters++;
+#endif
+        g = amp_dmdb(s, B / A_MU0 - M, M, d);
+        const double Mn = s->M_prev + 0.5 * (s->g_prev + g) * dB;
+        const double dm = Mn - M;
+        M = Mn;
+        /* 1e-10 was three orders tighter than anything audible. M feeds the
+           port current through le/N = 1e-4, so an error dM shows up attenuated
+           by that much again; measured on the single-ended stage, loosening
+           this to 1e-6 moved the output by -143.7 dB and cut the inner loop
+           from 2.7 passes per solve to 1.02. The push-pull residual is
+           re-measured in doc/milestone5.md rather than assumed to transfer. */
+        if (fabs(dm) <= A_MTOL * (fabs(dB) * 0.5 / A_MU0 + 1.0)) break;
+    }
+    /* |M| cannot exceed saturation. Every core parameter is a control port, and
+       the single-ended stage measured 765% of saturation with a small enough
+       gap. Push-pull has no gap and the DC cancels, so this should never fire
+       here -- which is exactly why it is counted rather than trusted. */
+    const double lim = s->p.ms;
+    if (M > lim)  { M =  lim; ((AmpStage*)s)->nsat++; }
+    if (M < -lim) { M = -lim; ((AmpStage*)s)->nsat++; }
+    *g_out = g;
+    return M;
+}
+
+/* Currents and the full derivative matrix di[m][c] = d(i_m)/d(v_c). Each
+   tube fills a genuine 2x2 block -- a diagonal Jacobian cannot express
+   d(Ip)/d(Vgk), which is the transconductance and the whole point of the
+   device. */
+static void amp_tube(const AmpParts* q, double vgk, double vpk,
+                     double* ig, double* ip, double d[2][2])
+{
+    double eg, ek;
+    const double zg = q->tcg * vgk;
+    const double sg = amp_softplus(zg, q->tcg, &eg);
+    const double sig_g = zg >= 0.0 ? 1.0 / (1.0 + eg) : eg / (1.0 + eg);
+
+    const double u = vgk + vpk / q->tmu;
+    const double zk = q->tc * u;
+    const double sk = amp_softplus(zk, q->tc, &ek);
+    const double sig_k = zk >= 0.0 ? 1.0 / (1.0 + ek) : ek / (1.0 + ek);
+
+    /* pow(s,X) = s*pow(s,X-1): one pow serves the current and its derivative */
+    const double pg = amp_pow(sg, q->txi - 1.0);
+    const double pk = amp_pow(sk, q->tgam - 1.0);
+
+    *ig = q->tgg * (sg * pg);
+    const double ik = q->tg * (sk * pk);
+    *ip = ik - *ig;
+
+    const double dg = q->tgg * q->txi * pg * sig_g;
+    const double dk = q->tg * q->tgam * pk * sig_k;
+    d[0][0] = dg;      d[0][1] = 0.0;
+    d[1][0] = dk - dg; d[1][1] = dk / q->tmu;
+}
+
+/* Adapter so tube_tbl.h can build from the exact evaluator without knowing
+   what an AmpParts is. */
+static void amp_tube_ev(const void* q, double vgk, double vpk,
+                        double* ig, double* ip, double d[2][2])
+{ amp_tube((const AmpParts*)q, vgk, vpk, ig, ip, d); }
+
+/* Range: generous around what the amp actually visits (measured vgk
+   -33.5..1.5, u 9.1..36.4 at hot drive), widened so a different B+ or bias
+   stays inside. Anything outside falls back to the exact function and is
+   counted. */
+static void amp_tube_tbl_build(AmpStage* s)
+{
+    tube_tbl_build(&s->tube, &s->p, amp_tube_ev, s->p.tmu,
+                   -60.0, 15.0,     /* vgk */
+                   -30.0, 60.0);    /* u = vgk + vpk/mu */
+}
+
+static void amp_devices(const AmpStage* s, const double v[A_NP],
+                        double i[A_NP], double di[A_NP][A_NP])
+{
+    const AmpParts* q = &s->p;
+
+    /* di is BLOCK-DIAGONAL by construction and is deliberately NOT cleared.
+     * The Dempwolf-Zoelzer triode is separable (doc §2.1-RESULT-C), so each
+     * tube couples only its own (grid, plate) pair, and the magnetising
+     * branch couples only itself:
+     *
+     *     [ A . . ]   A = d(i0,i1)/d(v0,v1)   tube 1
+     *     [ . B . ]   B = d(i2,i3)/d(v2,v3)   tube 2
+     *     [ . . c ]   c = d(i4)/d(v4)         flux
+     *
+     * Exactly 9 of the 25 entries are written below, and the Jacobian in
+     * amp_step reads exactly those 9. The off-block entries are UNDEFINED
+     * and must not be read -- clearing them cost 25 stores per call and the
+     * dense Jacobian then spent 80 of its 125 products multiplying them. */
+#ifdef OTR_DEBUG_DI
+    for (int m = 0; m < A_NP; m++)
+        for (int c = 0; c < A_NP; c++) di[m][c] = (double)(0.0 / 0.0);
+#endif
+
+    for (int t = 0; t < A_NTUBE; t++) {
+        const int b0 = 2 * t;
+        double ig, ip, d[2][2];
+        /* Two lerps instead of two softplus, two pow and the exponentials
+           behind them. Falls back to the exact function outside the table. */
+        if (!tube_tbl_eval((TubeTbl*)&s->tube, v[b0], v[b0 + 1], &ig, &ip, d))
+            amp_tube(q, v[b0], v[b0 + 1], &ig, &ip, d);
+        i[b0]     = ig;
+        i[b0 + 1] = ip;
+        di[b0][b0]         = d[0][0];  di[b0][b0 + 1]     = d[0][1];
+        di[b0 + 1][b0]     = d[1][0];  di[b0 + 1][b0 + 1] = d[1][1];
+    }
+
+    /* magnetising branch, driven by the DIFFERENTIAL plate voltage */
+    const int m = A_NP - 1;
+    const double B = s->B_hist + s->kB * v[m];
+    double g;
+    const double M = amp_solve_M(s, B, &g);
+    {   /* remember it for the commit */
+        AmpStage* w = (AmpStage*)s;
+        w->c_v = v[m]; w->c_B = B; w->c_M = M; w->c_g = g; w->c_valid = 1;
+    }
+    i[m] = (B / A_MU0 - M) * q->path / q->turns;
+    di[m][m] = q->path * s->kB / q->turns * (1.0 / A_MU0 - g);
+}
+
+/* Dense LU with partial pivoting. Cramer's rule served the 3-port stage; at
+   five ports it is neither shorter nor better conditioned. */
+static int amp_lu(double A[A_NP][A_NP], double b[A_NP])
+{
+    for (int c = 0; c < A_NP; c++) {
+        int piv = c;
+        for (int r = c + 1; r < A_NP; r++)
+            if (fabs(A[r][c]) > fabs(A[piv][c])) piv = r;
+        if (fabs(A[piv][c]) < 1e-30) return 0;
+        if (piv != c) {
+            for (int j = 0; j < A_NP; j++) {
+                const double t = A[c][j]; A[c][j] = A[piv][j]; A[piv][j] = t;
+            }
+            const double t = b[c]; b[c] = b[piv]; b[piv] = t;
+        }
+        const double inv = 1.0 / A[c][c];
+        for (int r = c + 1; r < A_NP; r++) {
+            const double f = A[r][c] * inv;
+            if (f == 0.0) continue;
+            for (int j = c; j < A_NP; j++) A[r][j] -= f * A[c][j];
+            b[r] -= f * b[c];
+        }
+    }
+    for (int r = A_NP - 1; r >= 0; r--) {
+        double acc = b[r];
+        for (int j = r + 1; j < A_NP; j++) acc -= A[r][j] * b[j];
+        b[r] = acc / A[r][r];
+    }
+    return 1;
+}
+
+/* ---- per-sample solve --------------------------------------------- */
+
+static inline double amp_step(AmpStage* s, double u)
+{
+    double rhs[AN];
+
+    s->B_hist = s->B_prev + s->kB * s->vm_prev;
+
+    for (int r = 0; r < AN; r++) rhs[r] = s->w[r];
+    for (int k = 0; k < s->ncnz; k++)
+        rhs[s->cnz[k].r] += s->cnz[k].v * s->x[s->cnz[k].c];
+    /* inductor history: leaves a, enters b -- the opposite sign to the
+       capacitors above, because i = GL v + hist rather than GL v - hist */
+    double hL[2];
+    for (int k = 0; k < s->nlnz; k++) {
+        const int a = s->lnz[k].a, b = s->lnz[k].b;
+        hL[k] = s->iL[k] + s->lnz[k].gl * (s->x[a] - s->x[b]);
+        rhs[a] -= hL[k];
+        rhs[b] += hL[k];
+    }
+    rhs[A_ROWV]  += u;
+    rhs[A_ROWVN] += -s->p.balance * u;      /* the other phase */
+    rhs[A_ROWB]  += s->p.vpp;
+
+    /* Gather rhs onto the rows that can be nonzero, once, then every matvec
+       below works in that packed space. 7 columns instead of 16 with the
+       speaker in; the rest were multiplying structural zeros. */
+    double rr[AN];
+    for (int j = 0; j < s->nrz; j++) rr[j] = rhs[s->rz[j]];
+
+    double p[A_NP];
+    for (int k = 0; k < A_NP; k++) {
+        double acc = 0.0;
+        for (int j = 0; j < s->nrz; j++) acc += s->Rp[k][j] * rr[j];
+        p[k] = acc;
+    }
+#ifdef OTR_DUMP_P
+    const double dump_vm = s->vm_prev, dump_M = s->M_prev;
+#endif
+
+    /* Warm start by extrapolating the port trajectory instead of repeating the
+       previous solution. The ports move smoothly at audio rates, so
+       v + (v - v_prev) lands close enough that Newton usually converges on its
+       FIRST evaluation. The step is clamped to A_VSTEP so a transient cannot
+       throw the start further than the limiter would have allowed anyway. */
+    double v[A_NP];
+    for (int r = 0; r < A_NP; r++) {
+        double d = s->v[r] - s->v2[r];
+        if (d >  A_VSTEP) d =  A_VSTEP;
+        if (d < -A_VSTEP) d = -A_VSTEP;
+        v[r] = s->v[r] + d;
+    }
+    memcpy(s->v2, s->v, sizeof s->v2);
+    double i[A_NP], di[A_NP][A_NP];
+    int it;
+    for (it = 0; it < A_MAXIT; it++) {
+#ifdef OTR_BLOCKLOG
+        s->iters++;
+#endif
+        amp_devices(s, v, i, di);
+
+        double F[A_NP], J[A_NP][A_NP], worst = 0.0, scale = 0.0;
+        for (int r = 0; r < A_NP; r++) {
+            double f = v[r] - p[r];
+            for (int c = 0; c < A_NP; c++) f -= s->K[r][c] * i[c];
+            F[r] = f;
+            if (fabs(f) > worst) worst = fabs(f);
+            if (fabs(v[r]) > scale) scale = fabs(v[r]);
+            if (fabs(p[r]) > scale) scale = fabs(p[r]);
+            /* J = I - K.di. di is block-diagonal (see amp_devices), so this
+               mirrors the structure amp_devices writes rather than walking
+               all 25 entries: 9 products per row instead of 25. */
+            const double* Kr = s->K[r];
+            for (int t = 0; t < A_NTUBE; t++) {
+                const int b = 2 * t;
+                J[r][b]     = -(Kr[b] * di[b][b]     + Kr[b + 1] * di[b + 1][b]);
+                J[r][b + 1] = -(Kr[b] * di[b][b + 1] + Kr[b + 1] * di[b + 1][b + 1]);
+            }
+            J[r][A_NP - 1] = -(Kr[A_NP - 1] * di[A_NP - 1][A_NP - 1]);
+            J[r][r] += 1.0;
+        }
+        if (worst < A_TOL + A_RTOL * scale) break;
+
+        double dv[A_NP];
+        for (int r = 0; r < A_NP; r++) dv[r] = -F[r];
+        if (!amp_lu(J, dv)) break;
+
+        double big = 0.0;
+        for (int r = 0; r < A_NP; r++) if (fabs(dv[r]) > big) big = fabs(dv[r]);
+        double sc = (big > A_VSTEP) ? A_VSTEP / big : 1.0;
+
+        /* Backtrack only on clamped steps: an unclamped Newton step means the
+           quadratic region, where the iteration cannot walk into the
+           exponential. Milestone 2 measured this as the difference between
+           8172 non-convergences and none, at 1.5% cost instead of 27%. */
+        double vt[A_NP], it2[A_NP], dt2[A_NP][A_NP];
+        for (int b = 0; big > A_VSTEP && b < A_BACKTRACK; b++) {
+            for (int r = 0; r < A_NP; r++) vt[r] = v[r] + dv[r] * sc;
+            amp_devices(s, vt, it2, dt2);
+            double w2 = 0.0;
+            for (int r = 0; r < A_NP; r++) {
+                double f2 = vt[r] - p[r];
+                for (int c = 0; c < A_NP; c++) f2 -= s->K[r][c] * it2[c];
+                if (fabs(f2) > w2) w2 = fabs(f2);
+            }
+            if (w2 < worst || b == A_BACKTRACK - 1) break;
+            sc *= 0.5;
+        }
+        for (int r = 0; r < A_NP; r++) v[r] += dv[r] * sc;
+    }
+    if (it >= A_MAXIT) { s->nonconv++; amp_devices(s, v, i, di); }
+
+    int ok = 1;
+    for (int r = 0; r < A_NP; r++) if (!isfinite(v[r])) ok = 0;
+    if (!ok) {
+        s->nonconv++;
+        memcpy(v, s->v, sizeof v);
+        amp_devices(s, v, i, di);
+    } else {
+        memcpy(s->v, v, sizeof v);
+    }
+#ifdef OTR_TRAJ
+    /* Terminal voltages of the power triode, both halves into one channel:
+       a device table must cover the union of what either tube visits. */
+    { static TrajCh ch = { "tube6v6", 2, NULL, 0, {0}, {0}, 0 };
+      const double a[2] = { v[0], v[1] }, b[2] = { v[2], v[3] };
+      traj_row(&ch, a); traj_row(&ch, b); }
+#endif
+
+    /* commit the hysteresis state now the port voltages are final */
+    {
+        if (s->c_valid && s->c_v == v[A_NP - 1]) {
+            s->B_prev = s->c_B; s->M_prev = s->c_M; s->g_prev = s->c_g;
+        } else {
+            double g;
+            const double B = s->B_hist + s->kB * v[A_NP - 1];
+            s->M_prev = amp_solve_M(s, B, &g);
+            s->B_prev = B; s->g_prev = g;
+        }
+        s->vm_prev = v[A_NP - 1];
+        s->c_valid = 0;
+    }
+#ifdef OTR_DUMP_P
+    {
+        /* dB = kB (vm_prev + v[4]) -- B_prev cancels, so the direction bit
+           is a function of the previous flux-port voltage and this one */
+        const double dB = s->kB * (dump_vm + v[A_NP - 1]);
+        const double row[8] = { p[0], p[1], p[2], p[3], p[4],
+                                dump_vm, dump_M, dB >= 0.0 ? 1.0 : -1.0 };
+        amp_dump_row(row);
+    }
+#endif
+
+    /* x = A^-1 (rhs - Nv' i), evaluated only at the nodes the history reads
+       back -- 5 of 16. The other 11 were computed and then overwritten
+       unread on the next sample. s->x keeps its previous value there, which
+       is why the loops below index through xr rather than memcpy'ing. */
+    double xn[AN];
+    for (int i2 = 0; i2 < s->nxr; i2++) {
+        double acc = 0.0;
+        for (int j = 0; j < s->nrz; j++) acc += s->Tx[i2][j] * rr[j];
+        for (int c = 0; c < A_NP; c++) acc -= s->Bx[i2][c] * i[c];
+        xn[s->xr[i2]] = acc;
+    }
+
+    for (int r = 0; r < AN; r++) s->w[r] = -s->w[r];
+    for (int k = 0; k < s->ncnz; k++)
+        s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
+    for (int k = 0; k < s->nlnz; k++)
+        s->iL[k] = s->lnz[k].gl * (xn[s->lnz[k].a] - xn[s->lnz[k].b]) + hL[k];
+    for (int i2 = 0; i2 < s->nxr; i2++) s->x[s->xr[i2]] = xn[s->xr[i2]];
+
+    /* differential primary voltage; the secondary is this over the ratio */
+    return xn[A_A1] - xn[A_A2];
+}
+
+#endif /* OTR_AMPPP_H */

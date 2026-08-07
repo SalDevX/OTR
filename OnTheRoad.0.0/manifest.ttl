@@ -1,0 +1,13 @@
+@prefix ui:   <http://lv2plug.in/ns/extensions/ui#> .
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<urn:saldev:ontheroad_v0>
+    a lv2:Plugin ;
+    lv2:binary <OnTheRoad_v0.so> ;
+    rdfs:seeAlso <OnTheRoad_v0.ttl> .
+
+<urn:saldev:ontheroad_v0#gui>
+    a ui:X11UI ;
+    ui:binary <OnTheRoad_v0_gui.so> ;
+    rdfs:seeAlso <OnTheRoad_v0.ttl> .

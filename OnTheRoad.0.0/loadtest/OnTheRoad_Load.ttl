@@ -1,0 +1,70 @@
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+
+<urn:saldev:ontheroad_load>
+    a lv2:Plugin , lv2:UtilityPlugin ;
+    doap:name "OnTheRoad Amp Load Test" ;
+    lv2:optionalFeature lv2:hardRTCapable ;
+    rdfs:comment "Runs the inner loop of the milestone-3 amp stage at the real shapes, with audio passing through, so its cost can be measured in place. Not the amp." ;
+    lv2:port [
+    a lv2:InputPort , lv2:AudioPort ;
+    lv2:index 0 ; lv2:symbol "in" ; lv2:name "Input"
+] , [
+    a lv2:OutputPort , lv2:AudioPort ;
+    lv2:index 1 ; lv2:symbol "out" ; lv2:name "Output"
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 2 ; lv2:symbol "enable" ; lv2:name "Load On" ;
+    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Off passes audio through and does no work, for an A/B against the host's own meter."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 3 ; lv2:symbol "os" ; lv2:name "Oversampling" ;
+    lv2:default 4 ; lv2:minimum 1 ; lv2:maximum 8 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Subsamples per audio sample. Use 1, 2, 4 or 8; cost is very nearly linear in this."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 4 ; lv2:symbol "ports" ; lv2:name "Nonlinear Ports" ;
+    lv2:default 13 ; lv2:minimum 3 ; lv2:maximum 14 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "13 is the full Deluxe Reverb chain: six two-port tubes (V1a, V1b, two LTP, two power) plus the transformer core. Lower values stand for a partitioned or reduced circuit."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 5 ; lv2:symbol "iters" ; lv2:name "Newton Iterations" ;
+    lv2:default 4 ; lv2:minimum 1 ; lv2:maximum 12 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Fixed iteration count. The real solver converges adaptively; 4 is the figure milestone 2 measured for a comparable stage."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 6 ; lv2:symbol "solver" ; lv2:name "Block Solver" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Off is a dense LU. On is block-Jacobi, an inexact Newton that keeps the full coupled residual, so interstage loading stays exact and only the step direction is approximated."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 7 ; lv2:symbol "cpu_mean" ; lv2:name "CPU mean" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 400 ;
+    units:unit units:pc ;
+    rdfs:comment "Mean share of the available block time, in percent. 100 means this plugin alone consumes one core."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 8 ; lv2:symbol "cpu_peak" ; lv2:name "CPU peak" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 400 ;
+    units:unit units:pc ;
+    rdfs:comment "Worst block since the last reset. This is the figure that predicts xruns, not the mean."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 9 ; lv2:symbol "ns_samp" ; lv2:name "ns per sample" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 100000 ;
+    rdfs:comment "Nanoseconds of DSP per audio sample, independent of block size and sample rate."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 10 ; lv2:symbol "partition" ; lv2:name "Partitioned" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Off solves all 13 ports simultaneously with one 25-node MNA. On solves five stages separately (V1a, V1b, LTP, power, core) against per-sample linear equivalents of their neighbours. The linear solve is O(n^3), so this is much cheaper -- at the cost of interstage loading becoming linear rather than fully coupled, an error that must be measured rather than assumed away."
+] .

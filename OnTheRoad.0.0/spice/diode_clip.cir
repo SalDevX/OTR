@@ -1,0 +1,16 @@
+* Diode clipper: series R, antiparallel diode pair + cap to ground
+.model DMOD D(IS=2.52e-9 N=1.752 RS=0 CJO=0 TT=0)
+Vin  in  0  SIN(0 2 1000)
+R1   in  d  10k
+D1   d   0  DMOD
+D2   0   d  DMOD
+C1   d   0  10n
+.options method=trap reltol=1e-6 abstol=1e-14 vntol=1e-9
+.tran 10.41666667u 5m 0 10.41666667u UIC
+.control
+run
+set filetype=ascii
+wrdata /home/reaper/audio_plugins/OnTheRoad/OnTheRoad.0.0/spice/tran.txt v(d)
+quit
+.endc
+.end

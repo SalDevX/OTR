@@ -1,0 +1,18 @@
+* Fender FMV tone stack - all controls at 50%
+Vin  in  0   AC 1
+C1   in  t   250p
+Rs   in  s   100k
+RT1  t   out 125k
+RT2  out b   125k
+C2   s   b   100n
+RB   b   m   125k
+C3   s   m   47n
+RM   m   0   5k
+.ac dec 200 10 20000
+.control
+run
+set filetype=ascii
+wrdata /home/reaper/audio_plugins/OnTheRoad/OnTheRoad.0.0/spice/ac.txt vdb(out)
+quit
+.endc
+.end

@@ -1,0 +1,127 @@
+@prefix lv2:   <http://lv2plug.in/ns/lv2core#> .
+@prefix doap:  <http://usefulinc.com/ns/doap#> .
+@prefix rdfs:  <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+
+<urn:saldev:ontheroad_amp>
+    a lv2:Plugin , lv2:AmplifierPlugin ;
+    doap:name "OnTheRoad Power Amp" ;
+    lv2:optionalFeature lv2:hardRTCapable ;
+    rdfs:comment "Single-ended power tube into an output transformer with a Jiles-Atherton hysteretic core. Three nonlinear ports solved simultaneously; 9.8% of a core at 1x, measured -42.6 dB peak against the same circuit rendered at 8x. The core is gapped so the standing plate current does not saturate it -- at the default it idles at 42% of saturation and peaks at 82% on a real DI." ;
+    lv2:port [
+    a lv2:InputPort , lv2:AudioPort ;
+    lv2:index 0 ; lv2:symbol "in" ; lv2:name "Input"
+] , [
+    a lv2:OutputPort , lv2:AudioPort ;
+    lv2:index 1 ; lv2:symbol "out" ; lv2:name "Output"
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 2 ; lv2:symbol "drive" ; lv2:name "Drive (dB)" ;
+    lv2:default 34 ; lv2:minimum -20 ; lv2:maximum 60 ;
+    rdfs:comment "Gain into the grids. A guitar is ~0.1 V and the tubes bias at -17 V, so this has a lot of work to do."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 3 ; lv2:symbol "level" ; lv2:name "Level (dB)" ;
+    lv2:default -46 ; lv2:minimum -90 ; lv2:maximum 0 ;
+    rdfs:comment "Output trim. The primary swings hundreds of volts, so this is large and negative by nature."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 4 ; lv2:symbol "bplus" ; lv2:name "B+ (V)" ;
+    lv2:default 350 ; lv2:minimum 150 ; lv2:maximum 500 ;
+    rdfs:comment "Supply. Lower sags the whole stage and saturates the core sooner."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 5 ; lv2:symbol "rk" ; lv2:name "Cathode R (ohm)" ;
+    lv2:default 139 ; lv2:minimum 20 ; lv2:maximum 1000 ;
+    rdfs:comment "Shared cathode bias resistor for the pair. Sets the operating point."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 6 ; lv2:symbol "rload" ; lv2:name "Reflected load (ohm)" ;
+    lv2:default 4200 ; lv2:minimum 500 ; lv2:maximum 12000 ;
+    rdfs:comment "Speaker impedance seen plate to plate through the turns ratio."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 7 ; lv2:symbol "rpri" ; lv2:name "Primary DCR (ohm)" ;
+    lv2:default 60 ; lv2:minimum 1 ; lv2:maximum 500 ;
+    rdfs:comment "Winding resistance, in series with each half."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 8 ; lv2:symbol "turns" ; lv2:name "Primary turns" ;
+    lv2:default 3000 ; lv2:minimum 300 ; lv2:maximum 8000 ;
+    rdfs:comment "Fewer turns means more flux per volt, so the core saturates earlier."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 9 ; lv2:symbol "core_area" ; lv2:name "Core area (cm2)" ;
+    lv2:default 0.25 ; lv2:minimum 0.1 ; lv2:maximum 20 ;
+    rdfs:comment "Cross-section. Small core, early saturation -- the cheapest route to hearing this."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 10 ; lv2:symbol "core_path" ; lv2:name "Magnetic path (cm)" ;
+    lv2:default 30 ; lv2:minimum 5 ; lv2:maximum 80 ;
+    rdfs:comment "Mean path length around the core."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 11 ; lv2:symbol "ja_ms" ; lv2:name "Ms (kA/m)" ;
+    lv2:default 1700 ; lv2:minimum 300 ; lv2:maximum 3000 ;
+    rdfs:comment "Saturation magnetisation. Bs = mu0*Ms, so 1700 kA/m is 2.14 T."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 12 ; lv2:symbol "ja_k" ; lv2:name "k (A/m)" ;
+    lv2:default 47.7 ; lv2:minimum 1 ; lv2:maximum 400 ;
+    rdfs:comment "Pins the coercivity: Hc approaches k(1-c) as the loop opens."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 13 ; lv2:symbol "ja_c" ; lv2:name "c" ;
+    lv2:default 0.09 ; lv2:minimum 0 ; lv2:maximum 0.5 ;
+    rdfs:comment "Reversible fraction. Higher is a softer, more lossless loop."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 14 ; lv2:symbol "ja_alpha" ; lv2:name "alpha (x1e-6)" ;
+    lv2:default 16 ; lv2:minimum 0.1 ; lv2:maximum 200 ;
+    rdfs:comment "Mean field coupling. Clamped internally so alpha(1-c)Ms/k stays below 0.9 -- above 1 the model is singular and the magnetisation runs away past saturation."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 15 ; lv2:symbol "core_gap" ; lv2:name "Core gap (mm)" ;
+    lv2:default 0.25 ; lv2:minimum 0.2 ; lv2:maximum 2.0 ;
+    rdfs:comment "Air gap in the magnetic path. This is what makes a single-ended stage possible: the gap dominates the reluctance, so the standing plate current sits lower on the B-H curve. Measured on a real DI at drive 52 -- 1.0 mm idles at 11% of saturation and peaks at 27% (barely uses the core), 0.5 mm gives 22/49, the 0.25 mm default gives 42/82. The minimum is 0.2 mm because below about 0.12 mm the idle point is high enough that a transient drives the magnetisation past Ms and it does not come back; that was measured at 765% of saturation."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 16 ; lv2:symbol "tube_mu" ; lv2:name "Tube mu" ;
+    lv2:default 9.8 ; lv2:minimum 3 ; lv2:maximum 40 ;
+    rdfs:comment "Amplification factor. 9.8 is a triode-connected 6V6."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 17 ; lv2:symbol "tube_g" ; lv2:name "Tube gain (x)" ;
+    lv2:default 1 ; lv2:minimum 0.2 ; lv2:maximum 4 ;
+    rdfs:comment "Scales the plate current. 1.0 draws 45 mA at Vg -12.5 / Vp 250."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 18 ; lv2:symbol "hysteresis" ; lv2:name "Hysteresis" ;
+    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Off collapses the core onto its single-valued anhysteretic curve: same saturation, no memory. This is the A/B that isolates what the hysteresis itself contributes."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 19 ; lv2:symbol "bypass" ; lv2:name "Bypass" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Passes audio through untouched and does no work."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 20 ; lv2:symbol "flux_pct" ; lv2:name "Core flux" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 200 ;
+    units:unit units:pc ;
+    rdfs:comment "Peak flux density as a percentage of saturation. This is the number to watch: the behaviour this stage exists for happens as it approaches 100."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 21 ; lv2:symbol "clip_pct" ; lv2:name "Output peak" ;
+    lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 400 ;
+    units:unit units:pc ;
+    rdfs:comment "Peak output as a percentage of full scale. Over 100 is clipping the DAW, not the amp."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 22 ; lv2:symbol "oversampling" ; lv2:name "Oversampling" ;
+    lv2:default 1 ; lv2:minimum 1 ; lv2:maximum 2 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Defaults to 1x because 1x was measured against the SAME circuit rendered at 8x and came out at -42.6 dB peak, -60.3 dB rms, correlation 1.000000, with identical peak flux. 2x is offered anyway and costs roughly double. Switching refactors the matrices, so it fades down, switches, and fades back up over about 24 ms."
+] .

@@ -1,0 +1,37 @@
+# Build output. Every one of these is reproducible from source with `make`,
+# and committing them makes a diff unreadable -- a one-line change to a header
+# would show up as a rewritten binary.
+*.so
+*.o
+*.bin
+
+# Offline test harness binary (built from otr-offline.c)
+otr-offline
+# Panel/preview harnesses, if built in-tree
+preview
+zoom
+compare
+panel
+withskin
+zoomskin
+
+# Snapshot archives. These predate version control and exist only because
+# there was none -- git replaces them. Kept on disk, out of history.
+*.tgz
+*.tar.gz
+
+# Generated: the no-GUI bundle's TTL and manifest are derived from
+# WaveLab_v1.ttl by mknogui_ttl.py at build time.
+WaveLab_v1_nogui.ttl
+manifest_nogui.ttl
+
+# Timestamped hand-backups, likewise superseded by git.
+*.bak
+*.bak-*
+*.bak[0-9]
+
+# Large caches
+*.npz
+
+# Logs
+*.log

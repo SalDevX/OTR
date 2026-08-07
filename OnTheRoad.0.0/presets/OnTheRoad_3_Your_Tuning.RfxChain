@@ -1,0 +1,17 @@
+BYPASS 0 0
+<LV2 "LV2: OnTheRoad (v0) — Fender Tone Stack (Mono)" urn:saldev:ontheroad_v0 ""
+  CFG 0 0 0 ""
+  <IN_PINS
+  >
+  <OUT_PINS
+    PIN 0 0 1
+  >
+  P treble 0.5 bass 0.5 mid 0.5 level 1.5 mid_pot 0 drive 0.7 clip_on 1 real_opamp 1
+  P rf_k 180 rdrv_k 800 r4_k 0.5 c3_nf 3010 c4_pf 50 r8_k 0.5 c5_nf 47 d_is_na 2.52
+  P d_n 2.4 op_gbw_mhz 3 op_slew 1 op_rail 3.5 rt_k 250 rb_k 250 rm_k 10 rs_k 100
+  P c1_pf 250 c2_nf 100 c3f_nf 47 scope_time 4 scope_src 0
+  <STATE
+  >
+>
+FXID {5AC39A4F-B010-4DFD-AF71-450E4BFD6A2D}
+WAK 0 0
