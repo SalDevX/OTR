@@ -38,3 +38,13 @@ manifest_nogui.ttl
 
 # Standalone JACK host binary (built from standalone/wavelab-jack.c)
 wavelab-jack
+
+# CMake build tree for the CLAP/VST3/AU targets. It caches the VST3 SDK and the
+# CLAP SDK under build/cpm and runs to tens of megabytes -- reproducible from
+# CMakeLists.txt, which pins the exact clap-wrapper commit.
+build/
+*.clap
+
+# Built VST3/AU bundles
+*.vst3
+*.component

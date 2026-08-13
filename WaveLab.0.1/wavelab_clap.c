@@ -1,0 +1,430 @@
+/* Wave Lab 0.1 as a CLAP.
+ *
+ * This exists so clap-wrapper can project one plugin into VST3, AUv2 and AUv3.
+ * The DSP is not touched and not duplicated.
+ *
+ * HOW IT REUSES THE DSP, AND WHY THAT IS NOT A HACK.
+ *
+ * wavelab.c already exposes exactly the interface a wrapper wants -- create,
+ * point at a parameter, run a block, destroy -- and it exposes it as a plain C
+ * vtable, which is all an LV2_Descriptor is. So this file asks that vtable for
+ * the DSP and drives it directly. No LV2 host is involved, no LV2 runtime, and
+ * the audio path is bit-identical to the shipping Linux plugin BY CONSTRUCTION
+ * rather than by careful reimplementation.
+ *
+ * That matters more than tidiness. The alternative -- lifting the DSP into a
+ * new core header and rewriting both wrappers on top of it -- is the right
+ * stage 2, but it edits 1394 lines of working, measured audio code to gain
+ * nothing a user can hear, and this project has a standing rule that the
+ * master voice does not move without a null test. Doing it this way means
+ * stage 1 cannot change the sound at all.
+ *
+ * The one cost is that the CLAP build still compiles the LV2 headers. They are
+ * header-only, so this is a build-time include path, not a runtime dependency.
+ *
+ * PARAMETER IDS come from clap_params.inc, generated from the TTL. They are
+ * hashes of the port symbol and they are permanent -- read the header of
+ * mkclap_params.py before touching any of it.
+ *
+ * BUILD
+ *   cc -O3 -fPIC -Wall -Wextra -mavx2 -mfma -I<clap>/include -I<lv2> \
+ *      -shared wavelab_clap.c wavelab.c -o WaveLab_v1.clap -lm
+ */
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <clap/clap.h>
+#include <lv2/core/lv2.h>
+
+#include "ports.inc"
+#include "clap_params.inc"
+
+#define OTR_CLAP_ID "org.saldev.wavelab.v1"
+
+/* wavelab.c's own entry point. Its instantiate/run/etc. are static, reached
+   only through this table -- which is precisely the abstraction wanted here. */
+const LV2_Descriptor* lv2_descriptor(uint32_t index);
+
+/* ---- instance ------------------------------------------------------- */
+
+typedef struct {
+    clap_plugin_t         plugin;
+    const clap_host_t*    host;
+
+    const LV2_Descriptor* dsp;
+    LV2_Handle            h;
+    double                fs;
+    int                   active;
+
+    /* One float per LV2 port. The DSP holds pointers INTO this array, so a
+       parameter change is a single store and needs no plumbing per block. */
+    float                 ctl[N_PORTDEFS];
+} Otr;
+
+static const OtrParam* param_by_id(clap_id id)
+{
+    for (int i = 0; i < OTR_NPARAMS; i++)
+        if (OTR_PARAMS[i].id == (uint32_t)id) return &OTR_PARAMS[i];
+    return NULL;
+}
+
+/* ---- clap.params ---------------------------------------------------- */
+
+static uint32_t pr_count(const clap_plugin_t* p)
+{
+    (void)p;
+    return (uint32_t)OTR_NPARAMS;
+}
+
+static bool pr_get_info(const clap_plugin_t* p, uint32_t idx,
+                        clap_param_info_t* out)
+{
+    (void)p;
+    if (idx >= (uint32_t)OTR_NPARAMS) return false;
+    const OtrParam* q = &OTR_PARAMS[idx];
+    memset(out, 0, sizeof *out);
+    out->id            = q->id;
+    out->flags         = q->flags;
+    out->cookie        = (void*)q;      /* saves a lookup in the event path */
+    out->min_value     = q->min;
+    out->max_value     = q->max;
+    out->default_value = q->def;
+    snprintf(out->name,   sizeof out->name,   "%s", q->name);
+    snprintf(out->module, sizeof out->module, "%s", q->module);
+    return true;
+}
+
+static bool pr_get_value(const clap_plugin_t* p, clap_id id, double* out)
+{
+    Otr* o = p->plugin_data;
+    const OtrParam* q = param_by_id(id);
+    if (!q) return false;
+    /* Readouts are written by the audio thread and read here on the main
+       thread. A 32-bit aligned float cannot tear on any target this ships to,
+       and a meter that is one block stale is not a correctness problem. If
+       this ever grows into something a host AUTOMATES, it needs a real
+       lock-free hand-off rather than this note. */
+    *out = (double)o->ctl[q->port];
+    return true;
+}
+
+static bool pr_value_to_text(const clap_plugin_t* p, clap_id id, double v,
+                             char* buf, uint32_t size)
+{
+    (void)p;
+    const OtrParam* q = param_by_id(id);
+    if (!q) return false;
+    if (q->flags & CLAP_PARAM_IS_STEPPED)
+        snprintf(buf, size, "%d", (int)lround(v));
+    else
+        snprintf(buf, size, "%.3f", v);
+    return true;
+}
+
+static bool pr_text_to_value(const clap_plugin_t* p, clap_id id,
+                             const char* text, double* out)
+{
+    (void)p; (void)id;
+    char* end = NULL;
+    const double v = strtod(text, &end);
+    if (end == text) return false;
+    *out = v;
+    return true;
+}
+
+static void apply_param(Otr* o, clap_id id, double v, const void* cookie)
+{
+    const OtrParam* q = cookie ? (const OtrParam*)cookie : param_by_id(id);
+    if (!q) return;
+    if (q->flags & CLAP_PARAM_IS_READONLY) return;   /* the DSP owns these */
+    if (v < q->min) v = q->min;
+    if (v > q->max) v = q->max;
+    o->ctl[q->port] = (float)v;
+}
+
+static void pr_flush(const clap_plugin_t* p, const clap_input_events_t* in,
+                     const clap_output_events_t* out)
+{
+    Otr* o = p->plugin_data;
+    (void)out;
+    const uint32_t n = in->size(in);
+    for (uint32_t i = 0; i < n; i++) {
+        const clap_event_header_t* h = in->get(in, i);
+        if (h->space_id == CLAP_CORE_EVENT_SPACE_ID &&
+            h->type == CLAP_EVENT_PARAM_VALUE) {
+            const clap_event_param_value_t* e =
+                (const clap_event_param_value_t*)h;
+            apply_param(o, e->param_id, e->value, e->cookie);
+        }
+    }
+}
+
+static const clap_plugin_params_t s_params = {
+    .count         = pr_count,
+    .get_info      = pr_get_info,
+    .get_value     = pr_get_value,
+    .value_to_text = pr_value_to_text,
+    .text_to_value = pr_text_to_value,
+    .flush         = pr_flush,
+};
+
+/* ---- clap.audio-ports ----------------------------------------------- */
+
+static uint32_t ap_count(const clap_plugin_t* p, bool is_input)
+{
+    (void)p; (void)is_input;
+    return 1;
+}
+
+static bool ap_get(const clap_plugin_t* p, uint32_t index, bool is_input,
+                   clap_audio_port_info_t* info)
+{
+    (void)p;
+    if (index != 0) return false;
+    memset(info, 0, sizeof *info);
+    info->id            = is_input ? 0 : 1;
+    info->channel_count = 1;                       /* the amp is mono */
+    info->flags         = CLAP_AUDIO_PORT_IS_MAIN;
+    info->port_type     = CLAP_PORT_MONO;
+    info->in_place_pair = CLAP_INVALID_ID;
+    snprintf(info->name, sizeof info->name, "%s", is_input ? "In" : "Out");
+    return true;
+}
+
+static const clap_plugin_audio_ports_t s_audio_ports = {
+    .count = ap_count,
+    .get   = ap_get,
+};
+
+/* ---- clap.state ------------------------------------------------------ */
+
+/* id/value pairs, not an array of floats in port order. A future version that
+   adds or removes a port must still open today's sessions, and only the id
+   survives that -- which is the same reason the ids are hashes in the first
+   place. Unknown ids on load are skipped, not fatal. */
+#define OTR_STATE_MAGIC 0x4F545231u      /* "OTR1" */
+
+static bool st_save(const clap_plugin_t* p, const clap_ostream_t* os)
+{
+    Otr* o = p->plugin_data;
+    uint32_t hdr[3] = { OTR_STATE_MAGIC, 1u, 0u };
+    uint32_t n = 0;
+    for (int i = 0; i < OTR_NPARAMS; i++)
+        if (!(OTR_PARAMS[i].flags & CLAP_PARAM_IS_READONLY)) n++;
+    hdr[2] = n;
+    if (os->write(os, hdr, sizeof hdr) != (int64_t)sizeof hdr) return false;
+    for (int i = 0; i < OTR_NPARAMS; i++) {
+        const OtrParam* q = &OTR_PARAMS[i];
+        if (q->flags & CLAP_PARAM_IS_READONLY) continue;
+        struct { uint32_t id; float v; } rec = { q->id, o->ctl[q->port] };
+        if (os->write(os, &rec, sizeof rec) != (int64_t)sizeof rec) return false;
+    }
+    return true;
+}
+
+static bool st_load(const clap_plugin_t* p, const clap_istream_t* is)
+{
+    Otr* o = p->plugin_data;
+    uint32_t hdr[3];
+    if (is->read(is, hdr, sizeof hdr) != (int64_t)sizeof hdr) return false;
+    if (hdr[0] != OTR_STATE_MAGIC || hdr[1] != 1u) return false;
+    for (uint32_t i = 0; i < hdr[2]; i++) {
+        struct { uint32_t id; float v; } rec;
+        if (is->read(is, &rec, sizeof rec) != (int64_t)sizeof rec) return false;
+        apply_param(o, rec.id, (double)rec.v, NULL);   /* unknown ids ignored */
+    }
+    return true;
+}
+
+static const clap_plugin_state_t s_state = { .save = st_save, .load = st_load };
+
+/* ---- the plugin ------------------------------------------------------ */
+
+static bool otr_init(const struct clap_plugin* p) { (void)p; return true; }
+
+static void otr_destroy(const struct clap_plugin* p)
+{
+    Otr* o = p->plugin_data;
+    if (o->h && o->dsp && o->dsp->cleanup) o->dsp->cleanup(o->h);
+    free(o);
+}
+
+static bool otr_activate(const struct clap_plugin* p, double fs,
+                         uint32_t min_frames, uint32_t max_frames)
+{
+    Otr* o = p->plugin_data;
+    (void)min_frames; (void)max_frames;
+
+    if (o->h) { o->dsp->cleanup(o->h); o->h = NULL; }
+    o->fs = fs;
+    o->h  = o->dsp->instantiate(o->dsp, fs, ".", NULL);
+    if (!o->h) return false;
+
+    /* Hand the DSP a pointer to every control slot once. Audio buffers are
+       re-pointed each process() because the host owns those. */
+    for (int i = 0; i < N_PORTDEFS; i++)
+        if (PORTS[i].type == 'C')
+            o->dsp->connect_port(o->h, (uint32_t)PORTS[i].idx, &o->ctl[i]);
+        else if (PORTS[i].type == 'M')
+            o->dsp->connect_port(o->h, (uint32_t)PORTS[i].idx, NULL);
+
+    if (o->dsp->activate) o->dsp->activate(o->h);
+    o->active = 1;
+    return true;
+}
+
+static void otr_deactivate(const struct clap_plugin* p)
+{
+    Otr* o = p->plugin_data;
+    if (o->h && o->dsp->deactivate) o->dsp->deactivate(o->h);
+    o->active = 0;
+}
+
+static bool otr_start_processing(const struct clap_plugin* p) { (void)p; return true; }
+static void otr_stop_processing(const struct clap_plugin* p) { (void)p; }
+
+static void otr_reset(const struct clap_plugin* p)
+{
+    Otr* o = p->plugin_data;
+    if (!o->h) return;
+    /* Re-instantiate rather than zero the state by hand: switching topology
+       with stale inductor current and capacitor history is a documented way to
+       get a transient out of this DSP. A fresh instance cannot have any. */
+    float saved[N_PORTDEFS];
+    memcpy(saved, o->ctl, sizeof saved);
+    otr_activate(p, o->fs, 0, 0);
+    memcpy(o->ctl, saved, sizeof saved);
+}
+
+static clap_process_status otr_process(const struct clap_plugin* p,
+                                       const clap_process_t* pr)
+{
+    Otr* o = p->plugin_data;
+    if (!o->h) return CLAP_PROCESS_ERROR;
+
+    /* Parameter events are applied at block start, which is exactly the
+       granularity the LV2 build has always had: a control port carries one
+       value per run(). Sample-accurate automation would mean splitting the
+       block, and that would make this build behave differently from the one
+       every measurement in doc/ was taken on. Parity first. */
+    if (pr->in_events) pr_flush(p, pr->in_events, pr->out_events);
+
+    if (pr->audio_inputs_count < 1 || pr->audio_outputs_count < 1)
+        return CLAP_PROCESS_ERROR;
+    const float* in  = pr->audio_inputs[0].data32[0];
+    float*       out = pr->audio_outputs[0].data32[0];
+    if (!in || !out) return CLAP_PROCESS_ERROR;
+
+    o->dsp->connect_port(o->h, 0, (void*)in);
+    o->dsp->connect_port(o->h, 1, out);
+    o->dsp->run(o->h, pr->frames_count);
+
+    return CLAP_PROCESS_CONTINUE;
+}
+
+static const void* otr_get_extension(const struct clap_plugin* p, const char* id)
+{
+    (void)p;
+    if (!strcmp(id, CLAP_EXT_PARAMS))      return &s_params;
+    if (!strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &s_audio_ports;
+    if (!strcmp(id, CLAP_EXT_STATE))       return &s_state;
+    return NULL;
+}
+
+static void otr_on_main_thread(const struct clap_plugin* p) { (void)p; }
+
+static const char* s_features[] = {
+    CLAP_PLUGIN_FEATURE_AUDIO_EFFECT,
+    CLAP_PLUGIN_FEATURE_DISTORTION,
+    CLAP_PLUGIN_FEATURE_MONO,
+    NULL
+};
+
+static const clap_plugin_descriptor_t s_descriptor = {
+    .clap_version = CLAP_VERSION_INIT,
+    .id           = OTR_CLAP_ID,
+    .name         = "On The Road Wave Lab 0.1",
+    .vendor       = "saldev",
+    .url          = "",
+    .manual_url   = "",
+    .support_url  = "",
+    .version      = "0.1",
+    .description  = "Nodal DK guitar amp: TS-808 clipper, 12AX7 preamp, "
+                    "push-pull power stage into a hysteretic transformer, "
+                    "speaker and cabinet.",
+    .features     = s_features,
+};
+
+/* ---- factory and entry ---------------------------------------------- */
+
+static uint32_t f_count(const clap_plugin_factory_t* f) { (void)f; return 1; }
+
+static const clap_plugin_descriptor_t* f_get_desc(
+    const clap_plugin_factory_t* f, uint32_t index)
+{
+    (void)f;
+    return index == 0 ? &s_descriptor : NULL;
+}
+
+static const clap_plugin_t* f_create(const clap_plugin_factory_t* f,
+                                     const clap_host_t* host, const char* id)
+{
+    (void)f;
+    if (!clap_version_is_compatible(host->clap_version)) return NULL;
+    if (strcmp(id, s_descriptor.id)) return NULL;
+
+    Otr* o = calloc(1, sizeof *o);
+    if (!o) return NULL;
+    o->host = host;
+    o->dsp  = lv2_descriptor(0);
+    if (!o->dsp) { free(o); return NULL; }
+
+    for (int i = 0; i < N_PORTDEFS; i++) o->ctl[i] = PORTS[i].def;
+
+    o->plugin.desc             = &s_descriptor;
+    o->plugin.plugin_data      = o;
+    o->plugin.init             = otr_init;
+    o->plugin.destroy          = otr_destroy;
+    o->plugin.activate         = otr_activate;
+    o->plugin.deactivate       = otr_deactivate;
+    o->plugin.start_processing = otr_start_processing;
+    o->plugin.stop_processing  = otr_stop_processing;
+    o->plugin.reset            = otr_reset;
+    o->plugin.process          = otr_process;
+    o->plugin.get_extension    = otr_get_extension;
+    o->plugin.on_main_thread   = otr_on_main_thread;
+    return &o->plugin;
+}
+
+static const clap_plugin_factory_t s_factory = {
+    .get_plugin_count      = f_count,
+    .get_plugin_descriptor = f_get_desc,
+    .create_plugin         = f_create,
+};
+
+/* Not static, and not named clap_entry: the clap-first CMake build compiles
+   this file into a STATIC LIBRARY and supplies the exported clap_entry symbol
+   from its own one-line entry source, so it can control the export attributes
+   per platform and per format. See wavelab_clap_entry.c. */
+bool otr_entry_init(const char* path) { (void)path; return true; }
+void otr_entry_deinit(void) {}
+
+const void* otr_entry_get_factory(const char* id)
+{
+    return strcmp(id, CLAP_PLUGIN_FACTORY_ID) ? NULL : &s_factory;
+}
+
+/* Building this file directly -- the plain cc line in the header above, which
+   is what claptest.c drives -- still wants the symbol here. The CMake build
+   defines OTR_CLAP_EXTERNAL_ENTRY so there is exactly one definition. */
+#ifndef OTR_CLAP_EXTERNAL_ENTRY
+CLAP_EXPORT const clap_plugin_entry_t clap_entry = {
+    .clap_version = CLAP_VERSION_INIT,
+    .init         = otr_entry_init,
+    .deinit       = otr_entry_deinit,
+    .get_factory  = otr_entry_get_factory,
+};
+#endif

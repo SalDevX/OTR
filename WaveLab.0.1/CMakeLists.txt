@@ -1,0 +1,137 @@
+# Wave Lab 0.1 -- CLAP, VST3 and AUv2 from one implementation.
+#
+# The Makefile beside this file still builds the Linux LV2 plugin and its X11
+# GUI, and remains the reference build. This adds the formats that LV2 cannot
+# reach: VST3 everywhere, and Audio Units on macOS.
+#
+# HOW IT WORKS. clap-wrapper's "clap-first" model compiles the plugin once into
+# a static library and then projects that same library into each format, so the
+# VST3 and the AU are not ports -- they are the same object code behind a
+# different host-facing shim. Combined with wavelab_clap.c driving the DSP
+# through wavelab.c's own vtable, the audio path is identical in all four
+# formats by construction rather than by discipline. claptest.c is the proof.
+#
+#   cmake -B build -DCMAKE_BUILD_TYPE=Release
+#   cmake --build build
+#
+# Everything is downloaded at configure time (CPM), so the first configure needs
+# network and a few minutes; after that it is cached under build/.
+#
+# To use SDKs you already have on disk instead:
+#   cmake -B build -DCLAP_WRAPPER_DOWNLOAD_DEPENDENCIES=FALSE \
+#         -DCLAP_SDK_ROOT=/path/to/clap -DVST3_SDK_ROOT=/path/to/vst3sdk
+#
+# LICENSING, read before shipping a VST3: the Steinberg VST3 SDK is dual
+# licensed GPLv3 or Steinberg's proprietary agreement. Building the VST3 target
+# links it. The CLAP and the AU carry no such condition.
+cmake_minimum_required(VERSION 3.21)
+project(WaveLab VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+# ---- the DSP + CLAP implementation, as a static library -----------------
+#
+# wavelab.c is the same file the LV2 plugin is built from, unmodified. It is
+# compiled here as the DSP; wavelab_clap.c drives it.
+add_library(wavelab-impl STATIC
+    wavelab_clap.c
+    wavelab.c
+)
+target_compile_definitions(wavelab-impl PRIVATE OTR_CLAP_EXTERNAL_ENTRY=1)
+target_include_directories(wavelab-impl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# The LV2 headers are needed only for the LV2_Descriptor type that wavelab.c
+# is written against -- header-only, and nothing links an LV2 runtime.
+find_path(LV2_INCLUDE_DIR lv2/core/lv2.h)
+if(LV2_INCLUDE_DIR)
+    target_include_directories(wavelab-impl PRIVATE ${LV2_INCLUDE_DIR})
+else()
+    message(FATAL_ERROR
+        "LV2 headers not found. They are header-only; install lv2 "
+        "(pacman -S lv2 / apt install lv2-dev) or pass -DLV2_INCLUDE_DIR=...")
+endif()
+
+# SIMD. -mavx2 -mfma is what every measurement in doc/ was taken with on x86;
+# Apple Silicon gets the compiler's own vectoriser, and a CPU figure from there
+# does not compare directly with the Linux numbers.
+include(CheckCCompilerFlag)
+list(LENGTH CMAKE_OSX_ARCHITECTURES OTR_NARCH)
+if(OTR_NARCH GREATER 1)
+    # A universal binary compiles every source once per architecture with ONE
+    # set of flags, and -mavx2 is not a thing on arm64 -- the arm64 slice fails
+    # to compile. So a fat build gets no explicit SIMD, and the x86_64 slice is
+    # then slower than the Linux reference and not comparable with it.
+    #
+    # For a release, build each architecture separately with its own flags and
+    # join them with `lipo -create`, rather than taking the penalty here.
+    message(WARNING
+        "WaveLab: universal build (${CMAKE_OSX_ARCHITECTURES}) -- no explicit "
+        "SIMD, so the x86_64 slice is slower than the documented figures. "
+        "Build per-arch and lipo for a release.")
+elseif(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" OR
+       CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64")
+    message(STATUS "WaveLab: arm64 -- NEON via the compiler's vectoriser")
+else()
+    check_c_compiler_flag("-mavx2 -mfma" OTR_HAS_AVX2)
+    if(OTR_HAS_AVX2)
+        target_compile_options(wavelab-impl PRIVATE -mavx2 -mfma)
+        message(STATUS "WaveLab: AVX2 + FMA")
+    else()
+        message(WARNING "WaveLab: no AVX2 -- slower, and not comparable "
+                        "with the documented measurements")
+    endif()
+endif()
+
+if(NOT MSVC)
+    target_compile_options(wavelab-impl PRIVATE -Wall -Wextra)
+endif()
+
+# ---- clap-wrapper --------------------------------------------------------
+include(FetchContent)
+set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES TRUE CACHE BOOL "fetch CLAP/VST3 SDKs")
+set(CLAP_WRAPPER_BUILD_AUV2 TRUE CACHE BOOL "build the AUv2 wrapper")
+
+FetchContent_Declare(clap-wrapper
+    GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
+    # Pinned to a commit, not to a branch. A parameter id or a state blob
+    # written by one version of the wrapper must keep meaning the same thing
+    # later, and a VST3/AU identity that shifts underneath a shipped plugin
+    # orphans users' sessions. This moves only on purpose.
+    #   1cca996 = "Version 0.16.0" (2026-08-08), the build these notes and the
+    #   verification below were made against.
+    GIT_TAG        1cca996e96f29ab2be7ae9f8cfe532bbc92e1dd6
+    # A commit pin cannot be shallow-cloned by ref, so no GIT_SHALLOW here.
+)
+FetchContent_MakeAvailable(clap-wrapper)
+
+target_link_libraries(wavelab-impl PUBLIC clap clap-wrapper-extensions)
+
+# ---- the shipping artefacts ---------------------------------------------
+set(WAVELAB_FORMATS CLAP VST3)
+if(APPLE)
+    list(APPEND WAVELAB_FORMATS AUV2)
+endif()
+
+make_clapfirst_plugins(
+    TARGET_NAME       wavelab
+    IMPL_TARGET       wavelab-impl
+    OUTPUT_NAME       "On The Road Wave Lab 0.1"
+    ENTRY_SOURCE      wavelab_clap_entry.c
+    BUNDLE_IDENTIFIER "org.saldev.wavelab.v1"
+    BUNDLE_VERSION    ${PROJECT_VERSION}
+    COPY_AFTER_BUILD  FALSE
+    PLUGIN_FORMATS    ${WAVELAB_FORMATS}
+    ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/assets
+
+    # AUv2 identity. These four are as permanent as the parameter ids: the
+    # subtype and manufacturer codes are what macOS uses to match a saved
+    # session to a plugin, so changing them orphans every project that used
+    # the old pair. Four characters each, and the manufacturer code must be
+    # registered with Apple for a public release.
+    AUV2_MANUFACTURER_NAME "saldev"
+    AUV2_MANUFACTURER_CODE "Sldv"
+    AUV2_SUBTYPE_CODE      "Wlb1"
+    AUV2_INSTRUMENT_TYPE   "aufx"
+)
