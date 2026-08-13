@@ -23,6 +23,9 @@
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/Xatom.h>
+#include <X11/extensions/shape.h>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <cairo/cairo.h>
 #include <cairo/cairo-xlib.h>
 
@@ -113,6 +116,32 @@
 #define MODE_Y  272        /* +76, follows the taller panel */
 #define MODE_W  130
 #define MODE_X0 (310 + CDX)
+#define NVOICE  4          /* here rather than beside the table: the preset
+                              strap's x derives from where this row ends */
+#define MODE_GAP 8
+#define NVOICE_SPAN (NVOICE * MODE_W + (NVOICE - 1) * MODE_GAP)
+
+/* ---- preset strap ---------------------------------------------------
+ * The amp's carry handle, moved off the top edge to sit beside the VOICING
+ * row and repurposed as the housing for four user slots. Same two chrome
+ * mounting plates and the same dark strap between them, so it still reads as
+ * a piece of the cabinet rather than a widget that wandered in.
+ *
+ * It is deliberately NOT the voicing row. A voicing is a CIRCUIT -- component
+ * values only, and its recall is narrowed on purpose (see apply_voicing). A
+ * preset is the whole amp as you left it: every input control port, switches,
+ * mic position and cab included. The two want different rules, which is why
+ * they are two strips and not one.
+ */
+#define NPRESET     4
+#define PRE_SLOT_W  56
+#define PRE_GAP      6
+#define PRE_PAD     10
+#define PRE_H       28
+#define PRE_Y       MODE_Y
+#define PRE_X0      (MODE_X0 + NVOICE_SPAN + 44)
+#define PRE_STRAP_W (NPRESET * PRE_SLOT_W + (NPRESET - 1) * PRE_GAP + 2 * PRE_PAD)
+#define PRE_SLOT_X(k) (PRE_X0 + PRE_PAD + (k) * (PRE_SLOT_W + PRE_GAP))
 
 /* fold-out tab for the component plate */
 #define TAB_X (380 + CDX)
@@ -173,6 +202,13 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 /* The component plate is gone and the cab room no longer folds, so the
    window has exactly one height. */
 #define WIN_H_ONLY WIN_H_CAB
+
+/* Corner radius of the box itself -- all that was kept when the metal corner
+   protectors were removed. The covering is clipped to it, and on a top-level
+   window the same path is applied as an X shape mask so the corners are
+   genuinely cut away rather than painted dark over the desktop.
+   Because win_h() is a constant, that mask is set once and never maintained. */
+#define WIN_R 14.0
 
 /* speaker-load fields, rescued from the deleted component plate: they are
    the DRIVER, so they belong with the cabinet rather than with the pedal's
@@ -266,8 +302,12 @@ typedef struct {
 #define AG_TREB   (804 - AG_DX + CDX)
 #define AG_BLACK  (900 - AG_DX + CDX)
 #define AG_VOL    (974 - AG_DX + CDX)
-#define AG_V1A   (1070 - AG_DX)
-#define AG_V1ASW (1166 - AG_DX)
+/* These two were the only entries in the row missing the + CDX that every
+   other one carries, so they sat CDX = 16 px left of where the 96 px step
+   puts them: VOLUME's 84 px box ended at 1004 and V1a's began at 1000, a
+   4 px OVERLAP where every other pair in the row has a 12 px gap. */
+#define AG_V1A   (1070 - AG_DX + CDX)
+#define AG_V1ASW (1166 - AG_DX + CDX)
 #define AG_AMP   (1240 - AG_DX + CDX)
 #define AG_AMPSW (1336 - AG_DX + CDX)
 #define AG_MAST  (1410 - AG_DX + CDX)
@@ -354,7 +394,9 @@ static const Ctl CTLS[] = {
    at all, so several places have to react to it, not just its own box */
 #define P_STACK_TYPE_UI 51
 #define P_SOLVER_NC_UI  76      /* output: solver non-convergences per second */
-#define N_PORTS 77   /* 0..76: the solver-health readout is the last */
+#define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
+#define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
+#define N_PORTS 79   /* 0..78: three OUTPUT readouts at the end */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -378,7 +420,6 @@ typedef struct {
     float comp[NPCOMP];
     float play[8];       /* treble bass mid level widemid drive clip realIC */
 } Voicing;
-#define NVOICE 4
 static const Voicing VOICINGS[NVOICE] = {
  /* The state a fresh instance loads in, i.e. every component at its TTL
     default. It needs a button because the other four cannot reach it: they
@@ -425,16 +466,26 @@ static const int PLAY_PORT[8] = { 2, 3, 4, 5, 6, 7, 8, 9 };
  * the cached background, which is built once per window height.
  */
 typedef enum {
-    SKIN_TOLEX = 0,   /* seamless tile, repeated over the whole window     */
-    SKIN_CAP,         /* ONE corner cap, face-on, top-left orientation, RGBA;
-                         mirrored into the other three                     */
+    /* Three coverings, any of which may be missing. These are WALLPAPERS,
+       not tiles: each is generated at the full window size from a small
+       photographed swatch, with the swatch's own lighting divided out and the
+       grain re-stamped at jittered, randomly reflected positions. So there is
+       no tile pitch on screen for the eye to lock onto, and nothing repeats
+       inside the window at all. See doc/tolex.md. */
+    SKIN_TOLEX_0 = 0, /* cream basketweave  */
+    SKIN_TOLEX_1,     /* white crackle      */
+    SKIN_TOLEX_2,     /* purple-blue        */
     SKIN_GRILLE,      /* seamless tile, repeated inside the baffle         */
     SKIN_N
 } SkinId;
+#define SKIN_NTOLEX 3   /* SKIN_TOLEX_0 .. SKIN_TOLEX_0 + this - 1 */
 
+/* SKIN_CAP and its corner.png went with the corner protectors on
+   2026-08-11. */
 static const char* const SKIN_FILE[SKIN_N] = {
-    "skin/tolex.png",
-    "skin/corner.png",
+    "skin/tolex_cream.png",
+    "skin/tolex_white.png",
+    "skin/tolex_blue.png",
     "skin/grille.png",
 };
 
@@ -539,43 +590,44 @@ typedef struct {
        this split they all re-rendered, which is why rare window events landed
        32 ms repaints in the middle of audio. */
     int redraw;
-    /* Hover only changes the highlight on at most two controls, but it used to
-       force a full re-render of everything -- measured in the host at up to
-       27.7 ms against a 5.33 ms audio deadline. Keeping a copy of the last
-       finished frame lets a hover change repaint just those two rectangles. */
-    cairo_surface_t* frame;     /* copy of the last fully rendered frame */
-    int    frame_h;
+    /* A hover or value change touches at most a couple of controls, but it
+       used to force a full re-render of everything -- measured in the host at
+       up to 27.7 ms against a 5.33 ms audio deadline. draw_partial repaints
+       just those rectangles, rebuilding each control's ground from u->bg and
+       the panels. It used to restore the previous frame instead, which is
+       what made drag values pile up on top of each other. */
     int    hover_from, hover_to, hover_dirty;
     int    part_id, part_dirty;
-    /* The host decides how often ui_idle() is called and nothing in the spec
-       pins it down. Measure it so it is visible rather than assumed, and cap
-       meter repaints independently so a fast-calling host cannot turn a 66 px
-       bar into a CPU load. */
-    double idle_t0, idle_last_meter;
-    long   idle_calls;
-    double idle_hz;
-    /* in-situ instrumentation: how often we actually repaint, how long the
-       slowest repaint took, and how long the slowest ui_idle call took --
-       including any time blocked inside X. Shown on the panel. */
-    long   draw_calls;
-    double draw_hz, draw_max_ms, idle_max_ms, idle_entry_t;
-    double full_max_ms, met_max_ms, recent_max_ms, idle_span_ms;
-    long   full_calls, met_calls, slow10, slow5, blits;
-    /* why did we re-render? counted per source so the dominant trigger is a
-       measurement rather than a guess */
-    long   rs_port, rs_motion, rs_click, rs_cfg, rs_scope, rs_other;
-    char   statbuf[256];        /* the diagnostic line, for the clipboard */
-    Atom   a_clipboard, a_utf8, a_targets, a_string;
-    int    copied;              /* flash the button after a copy */
-    double copy_x, copy_y;
-    double copied_t;
+    /* Meter repaints are capped independently so a fast-calling host cannot
+       turn a 66 px bar into a CPU load. The host decides how often ui_idle()
+       is called and nothing in the spec pins it down.
+       The in-situ instrumentation that used to live here -- idle/draw rates,
+       slowest-repaint high-water marks, the per-source repaint counters and
+       the clipboard-served diagnostic line -- was removed on 2026-08-11 once
+       the CPU hunt closed. It had answered its question (the spikes were
+       REAPER, not this UI) and it was costing four clock_gettime calls per
+       idle plus a 15 px monospace line across the panel. */
+    double idle_last_meter;
     cairo_surface_t* bg;        /* cached tolex background */
     int bg_h;
+    int bg_tolex;               /* which covering u->bg was built from */
+    int tolex_i;                /* selected covering, cycled by the jewel */
+    float slot[NPRESET][N_PORTS];  /* user presets: the whole amp, per slot */
+    int   slot_used[NPRESET];
+    unsigned char slot_has[NPRESET][N_PORTS]; /* which ports the slot holds */
+    int   slot_active;          /* last stored or recalled, -1 for none    */
+    int   slot_hover;
     Skin skin;                  /* photographic parts; any slot may be NULL */
 } UI;
 
 /* X errors must never be fatal: this runs inside the host's process and the
    default handler calls exit(). */
+/* Portable key codes. The X11 loop maps KeySyms onto these and the Cocoa view
+   maps NSEvent keyCodes onto the same set, so the editor logic below never
+   sees a platform type. Added when the panel had to run on macOS too. */
+enum { OTRK_NONE = 0, OTRK_UP, OTRK_DOWN, OTRK_RETURN, OTRK_ESCAPE,
+       OTRK_TAB, OTRK_BACKTAB, OTRK_BACKSPACE };
+
 static int x_error(Display* d, XErrorEvent* e) { (void)d; (void)e; return 0; }
 
 /* ------------------------------------------------------------------ */
@@ -628,6 +680,120 @@ static void write_port(UI* u, int port, float v)
 {
     u->vals[port] = v;
     u->write(u->controller, (uint32_t)port, sizeof(float), 0, &v);
+}
+
+/* ---- user presets ---------------------------------------------------
+ * A slot is the whole amp: every INPUT control port, so switches, mic
+ * position, cabinet and playing controls all come back, not just the pedal
+ * components a voicing recalls.
+ *
+ * Which ports may a slot touch? Everything except the three that are not
+ * ours to write:
+ *   0, 1  audio in/out
+ *   31    notify, an atom port
+ *   76    solver_nc, an OUTPUT -- writing it would fight the DSP
+ * Deriving the rule rather than listing 74 indices means a port added to the
+ * TTL is included automatically, which is the failure mode the voicing table
+ * has already been bitten by twice. */
+static int port_storable(int p)
+{
+    return p >= 2 && p != 31 && p < N_PORTS &&
+           p != P_SOLVER_NC_UI && p != P_IN_PEAK_UI && p != P_OUT_PEAK_UI;
+}
+
+/* Where the slots live. Presets belong to the USER, not to a project and not
+   to the bundle (which is read-only on a normal install), so they go in the
+   XDG config directory and are shared by every instance and every host. */
+static void preset_path(char* out, size_t n)
+{
+    const char* xdg = getenv("XDG_CONFIG_HOME");
+    const char* home = getenv("HOME");
+    if (xdg && *xdg) snprintf(out, n, "%s/wavelab", xdg);
+    else if (home && *home) snprintf(out, n, "%s/.config/wavelab", home);
+    else { snprintf(out, n, "."); return; }
+    mkdir(out, 0755);                       /* fine if it already exists */
+    const size_t l = strlen(out);
+    snprintf(out + l, n - l, "/presets-v1.txt");
+}
+
+/* Text, one slot per line: "<slot> <port>:<value> ...". Text rather than a
+   struct dump so a stale file from a build with a different port count is
+   readable rather than poison -- unknown ports are skipped on load. */
+static void presets_save(UI* u)
+{
+    char path[1024]; preset_path(path, sizeof path);
+    FILE* f = fopen(path, "w");
+    if (!f) return;
+    for (int k = 0; k < NPRESET; k++) {
+        if (!u->slot_used[k]) continue;
+        fprintf(f, "%d", k);
+        for (int p = 0; p < N_PORTS; p++)
+            if (u->slot_has[k][p]) fprintf(f, " %d:%.9g", p, (double)u->slot[k][p]);
+        fputc('\n', f);
+    }
+    fclose(f);
+}
+
+static void presets_load(UI* u)
+{
+    char path[1024]; preset_path(path, sizeof path);
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    char line[1 << 15];
+    while (fgets(line, sizeof line, f)) {
+        char* s = line;
+        int k = (int)strtol(s, &s, 10);
+        if (k < 0 || k >= NPRESET) continue;
+        memset(u->slot_has[k], 0, sizeof u->slot_has[k]);
+        while (*s) {
+            while (*s == ' ') s++;
+            if (!*s || *s == '\n') break;
+            char* e;
+            const int p = (int)strtol(s, &e, 10);
+            if (e == s || *e != ':') break;
+            const double v = strtod(e + 1, &e);
+            if (port_storable(p)) { u->slot[k][p] = (float)v; u->slot_has[k][p] = 1; }
+            s = e;
+        }
+        u->slot_used[k] = 1;
+    }
+    fclose(f);
+}
+
+static void preset_store(UI* u, int k)
+{
+    for (int p = 0; p < N_PORTS; p++) {
+        u->slot[k][p] = u->vals[p];
+        u->slot_has[k][p] = (unsigned char)port_storable(p);
+    }
+    u->slot_used[k] = 1;
+    u->slot_active = k;
+    presets_save(u);
+    u->redraw = 1;
+}
+
+static void preset_recall(UI* u, int k)
+{
+    if (!u->slot_used[k]) return;
+    /* Only ports this slot actually HAS. A file written by an older build
+       knows nothing about a port added since, and defaulting those to zero
+       would write 0 into things like op_gbw_mhz whose valid range does not
+       include it. Ports the slot never saw are simply left alone -- this
+       project has already had a port list fall behind once. */
+    for (int p = 0; p < N_PORTS; p++)
+        if (u->slot_has[k][p] && u->vals[p] != u->slot[k][p])
+            write_port(u, p, u->slot[k][p]);
+    u->slot_active = k;
+    u->edit = -1;
+    u->redraw = 1;
+}
+
+static void preset_clear(UI* u, int k)
+{
+    u->slot_used[k] = 0;
+    if (u->slot_active == k) u->slot_active = -1;
+    presets_save(u);
+    u->redraw = 1;
 }
 
 /* Recall changes the circuit and nothing else. The knobs are how the amp is
@@ -748,22 +914,18 @@ static void step_by(UI* u, int i, int dir, int coarse)
     }
 }
 
-static void edit_key(UI* u, XKeyEvent* ke)
+static void edit_key(UI* u, const char* b, int n, int key, int coarse)
 {
-    char b[32]; KeySym ks = 0;
-    const int n = XLookupString(ke, b, sizeof b - 1, &ks, NULL);
-    const int coarse = (ke->state & ShiftMask) != 0;
-
-    if (ks == XK_Up || ks == XK_Down) {
+    if (key == OTRK_UP || key == OTRK_DOWN) {
         const int t = u->edit >= 0 ? u->edit : u->sel;
-        if (t >= 0) step_by(u, t, ks == XK_Up ? 1 : -1, coarse);
+        if (t >= 0) step_by(u, t, key == OTRK_UP ? 1 : -1, coarse);
         return;
     }
     if (u->edit < 0) return;
-    if (ks == XK_Return || ks == XK_KP_Enter) { edit_commit(u); return; }
-    if (ks == XK_Escape) { u->edit = -1; u->redraw = 1; return; }
-    if (ks == XK_Tab || ks == XK_ISO_Left_Tab) {
-        const int from = u->edit, dir = (ks == XK_ISO_Left_Tab) ? -1 : 1;
+    if (key == OTRK_RETURN) { edit_commit(u); return; }
+    if (key == OTRK_ESCAPE) { u->edit = -1; u->redraw = 1; return; }
+    if (key == OTRK_TAB || key == OTRK_BACKTAB) {
+        const int from = u->edit, dir = (key == OTRK_BACKTAB) ? -1 : 1;
         edit_commit(u);
         for (int k = 1; k <= NCTLS; k++) {
             const int j = ((from + dir * k) % NCTLS + NCTLS) % NCTLS;
@@ -771,7 +933,7 @@ static void edit_key(UI* u, XKeyEvent* ke)
         }
         return;
     }
-    if (ks == XK_BackSpace) {
+    if (key == OTRK_BACKSPACE) {
         if (u->fresh) { u->len = 0; u->buf[0] = '\0'; u->fresh = 0; }
         else if (u->len > 0) u->buf[--u->len] = '\0';
         u->redraw = 1; return;
@@ -850,142 +1012,8 @@ static void enclosure_frame(cairo_t* cr, int WIN_H)
     rrect(cr, 9.5, 9.5, W - 19, H - 19, 6);
     cairo_stroke(cr);
     cairo_set_source_rgba(cr, 0.08, 0.06, 0.04, 0.55);
-    cairo_rectangle(cr, 0.5, 0.5, W - 1, H - 1);
+    rrect(cr, 0.5, 0.5, W - 1, H - 1, WIN_R - 0.5);
     cairo_stroke(cr);
-}
-
-/* ---- wrap-around corner protector -----------------------------------
- * Replaces a flat 34px rounded plate, which read as a sticker. A pressed
- * metal cap is two arms running down the edges that meet at the corner,
- * a generous radius where the press forms the outer corner, and a chamfer
- * where each arm ends. Light comes from the top-left as it does everywhere
- * else in this skin, so the fold takes a highlight and the cap drops a
- * shadow onto the tolex.
- *
- * CAP_L is held at 46 so the bottom arms clear the footer text, which
- * starts at GP_X + 22 = 48.
- *
- * The geometry is written once for the top-left and mirrored into the
- * other three corners with a transform -- four hand-written copies drift.
- */
-#define CAP_L 46.0      /* arm length along each edge   */
-#define CAP_W 19.0      /* arm width                    */
-#define CAP_R 15.0      /* radius of the formed corner  */
-#define CAP_C  5.0      /* chamfer at each arm tip      */
-#define CAP_F  7.0      /* fillet at the inner corner   */
-/* Hard against the window edge, which is where a cabinet carries them -- the
-   cap IS the corner of the box, it does not sit on a border of covering.
-   Kept as a constant rather than inlining 0, because the footer text derives
-   its inset from it. */
-#define CAP_M 0.0
-
-static void cap_path(cairo_t* cr)
-{
-    cairo_new_sub_path(cr);
-    cairo_move_to(cr, 0, CAP_L);                      /* foot of the left arm  */
-    cairo_line_to(cr, 0, CAP_R);
-    cairo_arc(cr, CAP_R, CAP_R, CAP_R, M_PI, 1.5 * M_PI);   /* formed corner   */
-    cairo_line_to(cr, CAP_L, 0);                      /* out along the top arm */
-    cairo_line_to(cr, CAP_L, CAP_W - CAP_C);          /* chamfered tip         */
-    cairo_line_to(cr, CAP_L - CAP_C, CAP_W);
-    cairo_line_to(cr, CAP_W + CAP_F, CAP_W);
-    cairo_arc_negative(cr, CAP_W + CAP_F, CAP_W + CAP_F, CAP_F,
-                       1.5 * M_PI, M_PI);             /* concave inner fillet  */
-    cairo_line_to(cr, CAP_W, CAP_L - CAP_C);
-    cairo_line_to(cr, CAP_W - CAP_C, CAP_L);          /* chamfered tip         */
-    cairo_close_path(cr);
-}
-
-static void corner_cap(cairo_t* cr, int WIN_H, int which, const Skin* sk)
-{
-    /* One margin, mirrored -- the four corners cannot drift apart. */
-    const double m = CAP_M;
-    cairo_save(cr);
-    switch (which) {                                  /* 0 TL  1 TR  2 BL  3 BR */
-        case 1: cairo_translate(cr, WIN_W - m, m);
-                cairo_scale(cr, -1,  1); break;
-        case 2: cairo_translate(cr, m, WIN_H - m);
-                cairo_scale(cr,  1, -1); break;
-        case 3: cairo_translate(cr, WIN_W - m, WIN_H - m);
-                cairo_scale(cr, -1, -1); break;
-        default: cairo_translate(cr, m, m); break;
-    }
-
-    /* A photographed cap is authored face-on in top-left orientation and
-       scaled into the same CAP_L box the drawn one occupies, so swapping it
-       in cannot move anything. The mirror transform above serves both. */
-    if (sk && sk->s[SKIN_CAP]) {
-        cairo_surface_t* s = sk->s[SKIN_CAP];
-        const double sw = cairo_image_surface_get_width(s);
-        const double sh = cairo_image_surface_get_height(s);
-        if (sw >= 1.0 && sh >= 1.0) {
-            cairo_scale(cr, CAP_L / sw, CAP_L / sh);
-            cairo_set_source_surface(cr, s, 0, 0);
-            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
-            cairo_paint(cr);
-            cairo_restore(cr);
-            return;
-        }
-    }
-
-    /* The formed radius cannot reach the square corner of the window, so a
-       sliver of the window is left outside the metal. That must NOT read as
-       more tolex -- on a real cabinet you are looking past the box there.
-       Paint it black first; the cap then covers everything inside its arc and
-       only the sliver survives. Clipped to the radius box so it can never
-       bleed along the arms. */
-    cairo_save(cr);
-    cairo_rectangle(cr, 0, 0, CAP_R, CAP_R);
-    cairo_clip(cr);
-    cairo_set_source_rgb(cr, 0.035, 0.035, 0.040);
-    cairo_paint(cr);
-    cairo_restore(cr);
-
-    cairo_save(cr);                                   /* shadow onto the tolex */
-    cairo_translate(cr, 1.5, 2.0);
-    cap_path(cr);
-    cairo_set_source_rgba(cr, 0, 0, 0, 0.28);
-    cairo_fill(cr);
-    cairo_restore(cr);
-
-    /* Diagonal sweep rather than chrome()'s vertical one: the cap turns a
-       corner, so the bright band has to run across the fold, not down it. */
-    /* Polished nickel, not brushed steel: the stops alternate hard and often,
-       because what makes chrome look like chrome is the number of times the
-       reflection flips, not the average brightness. Keep the darkest stop well
-       above mid-grey or the cap reads as a dirty smudge at this size. */
-    cairo_pattern_t* g = cairo_pattern_create_linear(0, 0, CAP_L * 0.85, CAP_L * 0.85);
-    cairo_pattern_add_color_stop_rgb(g, 0.00, 1.00, 1.00, 0.99);
-    cairo_pattern_add_color_stop_rgb(g, 0.18, 0.86, 0.87, 0.89);
-    cairo_pattern_add_color_stop_rgb(g, 0.34, 0.58, 0.60, 0.63);
-    cairo_pattern_add_color_stop_rgb(g, 0.50, 0.96, 0.97, 0.98);
-    cairo_pattern_add_color_stop_rgb(g, 0.68, 0.70, 0.72, 0.75);
-    cairo_pattern_add_color_stop_rgb(g, 0.86, 0.93, 0.94, 0.95);
-    cairo_pattern_add_color_stop_rgb(g, 1.00, 0.76, 0.78, 0.80);
-    cap_path(cr);
-    cairo_set_source(cr, g);
-    cairo_fill_preserve(cr);
-    cairo_pattern_destroy(g);
-
-    cairo_set_line_width(cr, 1.0);                    /* seat it in the tolex  */
-    cairo_set_source_rgba(cr, 0.16, 0.16, 0.18, 0.75);
-    cairo_stroke(cr);
-
-    cairo_set_line_width(cr, 1.6);                    /* light on the fold     */
-    cairo_set_source_rgba(cr, 1, 1, 1, 0.55);
-    cairo_new_path(cr);
-    cairo_arc(cr, CAP_R, CAP_R, CAP_R - 4.0, M_PI, 1.5 * M_PI);
-    cairo_stroke(cr);
-
-    const double rv[2][2] = { { CAP_L - 13.0, CAP_W * 0.5 },
-                              { CAP_W * 0.5,  CAP_L - 13.0 } };
-    for (int i = 0; i < 2; i++) {
-        cairo_arc(cr, rv[i][0], rv[i][1], 2.2, 0, 2 * M_PI);
-        cairo_set_source_rgba(cr, 0.30, 0.31, 0.33, 0.85); cairo_fill(cr);
-        cairo_arc(cr, rv[i][0] - 0.6, rv[i][1] - 0.6, 1.1, 0, 2 * M_PI);
-        cairo_set_source_rgba(cr, 1, 1, 1, 0.55); cairo_fill(cr);
-    }
-    cairo_restore(cr);
 }
 
 /* cream vinyl with a faint regular grain, which is what tolex actually is */
@@ -995,20 +1023,22 @@ static void corner_cap(cairo_t* cr, int WIN_H, int which, const Skin* sk)
    at a 60 Hz idle rate that is 24.9% of a core spent redrawing a picture that
    never changes. It depends on nothing but the window height, so render it
    once per height and blit it thereafter. */
-static void tolex_paint(cairo_t* cr, int WIN_H, const Skin* sk);
+static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk);
 
 /* Per-instance, not file-scope: REAPER can open several of these at once and
    a shared surface would be freed under a live instance. */
-static void tolex_cached(cairo_surface_t** bg, int* bgh, cairo_t* cr, int WIN_H,
-                         const Skin* sk)
+static void tolex_cached(cairo_surface_t** bg, int* bgh, int* bgt, cairo_t* cr,
+                         int WIN_H, int tolex, const Skin* sk)
 {
-    if (!*bg || *bgh != WIN_H) {
+    /* Keyed on the covering as well as the height: switching tolex has to
+       rebuild the cached background or the change would never appear. */
+    if (!*bg || *bgh != WIN_H || *bgt != tolex) {
         if (*bg) cairo_surface_destroy(*bg);
         *bg = cairo_image_surface_create(CAIRO_FORMAT_RGB24, WIN_W, WIN_H);
         cairo_t* bc = cairo_create(*bg);
-        tolex_paint(bc, WIN_H, sk);
+        tolex_paint(bc, WIN_H, tolex, sk);
         cairo_destroy(bc);
-        *bgh = WIN_H;
+        *bgh = WIN_H; *bgt = tolex;
     }
     cairo_save(cr);
     cairo_set_source_surface(cr, *bg, 0, 0);
@@ -1016,15 +1046,44 @@ static void tolex_cached(cairo_surface_t** bg, int* bgh, cairo_t* cr, int WIN_H,
     cairo_restore(cr);
 }
 
-static void tolex_paint(cairo_t* cr, int WIN_H, const Skin* sk)
+/* Which covering is loaded and usable, starting from the one asked for and
+   falling forward. Any slot may be NULL -- the skin degrades per file -- so
+   the caller must never assume its choice exists. -1 means none of them do
+   and the painted fallback below stands in. */
+static int tolex_pick(const Skin* sk, int want)
 {
-    if (sk && sk->s[SKIN_TOLEX]) {
-        /* Photographic covering: a seamless tile repeated over the window.
-           The tile carries the grain, so the painted grid below is skipped. */
-        cairo_pattern_t* t = cairo_pattern_create_for_surface(sk->s[SKIN_TOLEX]);
+    if (!sk) return -1;
+    for (int k = 0; k < SKIN_NTOLEX; k++) {
+        const int i = SKIN_TOLEX_0 + ((want + k) % SKIN_NTOLEX);
+        if (sk->s[i]) return i;
+    }
+    return -1;
+}
+
+static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk)
+{
+    /* Outside the corner radius you are looking PAST the box, so it must not
+       read as more covering. This is the same near-black the corner
+       protectors used to paint into their own formed radius, kept when they
+       went. On a top-level window the shape mask cuts these pixels away
+       entirely; embedded in a host they stay dark, which is correct there. */
+    cairo_set_source_rgb(cr, 0.035, 0.035, 0.040);
+    cairo_paint(cr);
+
+    cairo_save(cr);
+    rrect(cr, 0, 0, WIN_W, WIN_H, WIN_R);
+    cairo_clip(cr);
+
+    const int ti = tolex_pick(sk, tolex);
+    if (ti >= 0) {
+        /* Photographic covering, authored at exactly this window size, so at
+           the shipping height it lands 1:1 and no repetition happens at all.
+           EXTEND_REPEAT is kept only as the honest fallback if the window is
+           ever taller than the wallpaper. */
+        cairo_pattern_t* t = cairo_pattern_create_for_surface(sk->s[ti]);
         cairo_pattern_set_extend(t, CAIRO_EXTEND_REPEAT);
         cairo_set_source(cr, t); cairo_paint(cr); cairo_pattern_destroy(t);
-        /* A tile alone reads as wallpaper -- a real cabinet face falls off
+        /* Flat covering reads as wallpaper -- a real cabinet face falls off
            top to bottom, so put the lighting back over the texture. */
         cairo_pattern_t* v = cairo_pattern_create_linear(0, 0, 0, WIN_H);
         cairo_pattern_add_color_stop_rgba(v, 0.00, 1, 1, 1, 0.07);
@@ -1050,17 +1109,14 @@ static void tolex_paint(cairo_t* cr, int WIN_H, const Skin* sk)
     }
 
     enclosure_frame(cr, WIN_H);
-    for (int i = 0; i < 4; i++) corner_cap(cr, WIN_H, i, sk);
 
-    const double hx = WIN_W / 2.0 - 78, hy = 5, hw = 156, hh = 21;
-    chrome(cr, hx - 16, hy + 3, 18, 15, 3);
-    chrome(cr, hx + hw - 2, hy + 3, 18, 15, 3);
-    cairo_pattern_t* hg = cairo_pattern_create_linear(0, hy, 0, hy + hh);
-    cairo_pattern_add_color_stop_rgb(hg, 0.0, 0.18, 0.17, 0.17);
-    cairo_pattern_add_color_stop_rgb(hg, 0.4, 0.09, 0.09, 0.09);
-    cairo_pattern_add_color_stop_rgb(hg, 1.0, 0.14, 0.13, 0.13);
-    rrect(cr, hx, hy, hw, hh, 8);
-    cairo_set_source(cr, hg); cairo_fill(cr); cairo_pattern_destroy(hg);
+    /* The carry handle used to sit here, centred on the top edge. It moved
+       beside the VOICING row on 2026-08-11 to become the preset strap, and it
+       had to leave this function with it: the strap now carries STATE (which
+       slots are filled, which was last recalled) and the background is cached
+       per window height, so anything drawn here can never change. */
+
+    cairo_restore(cr);              /* drop the rounded clip */
 }
 
 static void green_panel(cairo_t* cr, double x, double y, double w, double h)
@@ -1151,6 +1207,13 @@ static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h)
     cairo_stroke(cr);
 }
 
+/* The pilot lamp's position, defined once. It used to be computed inline at
+   the one place that drew it; it is now also a hit target, and two copies of
+   this arithmetic would drift the moment AG_DX or the panel width moved. */
+#define LAMP_X (AG_BAL + KNOB_D + (GP_X + GP_W - (AG_BAL + KNOB_D)) / 2.0)
+#define LAMP_Y (KNOB_Y + KNOB_D / 2.0)
+#define LAMP_R 13.0             /* the chrome bezel, which is the whole target */
+
 static void jewel(cairo_t* cr, double cx, double cy, int lit)
 {
     chrome(cr, cx - 13, cy - 13, 26, 26, 13);
@@ -1165,6 +1228,84 @@ static void jewel(cairo_t* cr, double cx, double cy, int lit)
     }
     cairo_arc(cr, cx, cy, 9.5, 0, 2 * M_PI);
     cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
+}
+
+/* The carry handle, in its new job. Chrome mounting plates either end and the
+   dark strap between them -- the same shapes it had on the top edge, so it
+   still reads as cabinet hardware rather than a toolbar. */
+static void preset_strap(cairo_t* cr, UI* u)
+{
+    const double x = PRE_X0, y = PRE_Y, w = PRE_STRAP_W, h = PRE_H;
+
+    chrome(cr, x - 16, y + 6, 18, 15, 3);
+    chrome(cr, x + w - 2, y + 6, 18, 15, 3);
+    cairo_pattern_t* hg = cairo_pattern_create_linear(0, y, 0, y + h);
+    cairo_pattern_add_color_stop_rgb(hg, 0.0, 0.18, 0.17, 0.17);
+    cairo_pattern_add_color_stop_rgb(hg, 0.4, 0.09, 0.09, 0.09);
+    cairo_pattern_add_color_stop_rgb(hg, 1.0, 0.14, 0.13, 0.13);
+    rrect(cr, x, y, w, h, 8);
+    cairo_set_source(cr, hg); cairo_fill(cr); cairo_pattern_destroy(hg);
+
+    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 9);
+    cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, 0.85);
+    cairo_move_to(cr, x, y - 12);
+    cairo_show_text(cr, "PRESETS");
+
+    for (int k = 0; k < NPRESET; k++) {
+        const double sx = PRE_SLOT_X(k), sy = y + 4, sw = PRE_SLOT_W, sh = h - 8;
+        const int used = u->slot_used[k], sel = (u->slot_active == k);
+        const int hov  = (u->slot_hover == k);
+
+        /* A filled slot is lit, an empty one is a recess. The difference has
+           to survive at a glance or the strip is decoration. */
+        if (used) {
+            cairo_pattern_t* g = cairo_pattern_create_linear(sx, sy, sx, sy + sh);
+            if (sel) {
+                cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.290, 0.205);
+                cairo_pattern_add_color_stop_rgb(g, 1.0, 0.032, 0.150, 0.108);
+            } else {
+                cairo_pattern_add_color_stop_rgb(g, 0.0, 0.150, 0.150, 0.140);
+                cairo_pattern_add_color_stop_rgb(g, 1.0, 0.085, 0.085, 0.080);
+            }
+            rrect(cr, sx, sy, sw, sh, 3);
+            cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
+        } else {
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.55);
+            rrect(cr, sx, sy, sw, sh, 3); cairo_fill(cr);
+        }
+        if (hov) {
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.22);
+            cairo_set_line_width(cr, 1.2);
+            rrect(cr, sx + 0.5, sy + 0.5, sw - 1, sh - 1, 3); cairo_stroke(cr);
+        }
+
+        char nm[2] = { (char)('A' + k), 0 };
+        cairo_set_font_size(cr, 11);
+        cairo_text_extents_t te; cairo_text_extents(cr, nm, &te);
+        if (used) cairo_set_source_rgb(cr, sel ? 0.96 : 0.82, sel ? 0.95 : 0.82,
+                                           sel ? 0.88 : 0.78);
+        else      cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.55);
+        cairo_move_to(cr, sx + (sw - te.width) / 2 - te.x_bearing, sy + sh - 6);
+        cairo_show_text(cr, nm);
+    }
+
+    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 10);
+    cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, 0.85);
+    cairo_move_to(cr, x, y + h + 16);
+    cairo_show_text(cr, "click recalls  \xe2\x80\xa2  Shift-click stores  "
+                        "\xe2\x80\xa2  right-click clears");
+}
+
+static int preset_hit(int mx, int my)
+{
+    if (my < PRE_Y + 4 || my >= PRE_Y + PRE_H - 4) return -1;
+    for (int k = 0; k < NPRESET; k++) {
+        const double sx = PRE_SLOT_X(k);
+        if (mx >= sx && mx < sx + PRE_SLOT_W) return k;
+    }
+    return -1;
 }
 
 static void badge(cairo_t* cr, double x, double y, double w, double h)
@@ -1583,8 +1724,6 @@ static void draw_scope(cairo_t* cr, UI* u)
     cairo_show_text(cr, t);
 }
 
-#define COPY_W 66
-#define COPY_H 20
 
 /* Rides with the amp row, or it drifts out from under the knobs it belongs to. */
 #define MET_X (1418 - AG_DX + CDX)
@@ -1592,41 +1731,63 @@ static void draw_scope(cairo_t* cr, UI* u)
 #define MET_Y 200
 #define MET_W 66
 #define MET_H 9
-/* the label sits above the bar, so the dirty rect starts higher */
+#define MET_GAP 14
+#define MET2_X (MET_X + MET_W + MET_GAP)   /* the OUT meter, alongside IN */
+/* The label sits above the bar and the readout beside it, so the dirty rect
+   starts higher and now has to span BOTH meters -- draw_meter clips to this,
+   and a rect that covered only the first would leave the second stale. */
 #define MET_RX (MET_X - 2)
 #define MET_RY (MET_Y - 14)
-#define MET_RW (MET_W + 6)
+#define MET_RW (MET2_X + MET_W + 2 - MET_RX)
 #define MET_RH (MET_H + 18)
 
-/* Core flux meter. The gapped single-ended core idles around 40% of
-   saturation and is meant to reach the top of the scale on transients -- that
-   IS the effect, so it is worth seeing rather than guessing at. Green to 70%,
-   amber to 100%, red past it (B can exceed mu0*Ms because H keeps climbing
-   once M pins). */
-static void flux_meter(cairo_t* cr, int x, int y, int w, int h, float pct)
+/* Level meters, in dBFS.
+ *
+ * -48 .. +6 across the bar, which puts 0 dBFS at 89% of the width and leaves
+ * somewhere for an overshoot to actually show. Green below -12, amber up to
+ * 0, red at and above it -- the plugin does not clip internally, so red here
+ * means a real overshoot on its way to the host rather than something already
+ * lost.
+ *
+ * These replaced the CORE flux meter, which showed how far into saturation
+ * the output transformer was running. That was a genuinely useful thing to
+ * see and it is now gone from the panel; amp_flux (port 41) still carries it
+ * for any host that wants to graph it. */
+#define MET_DB_LO (-48.0)
+#define MET_DB_HI (  6.0)
+
+static void level_meter(cairo_t* cr, int x, int y, int w, int h,
+                        const char* name, float lin)
 {
     cairo_save(cr);
     cairo_set_source_rgb(cr, 0.06, 0.07, 0.06);
     rrect(cr, x, y, w, h, 3); cairo_fill(cr);
 
-    const float f = pct > 130.f ? 130.f : (pct < 0.f ? 0.f : pct);
-    const int fw = (int)(w * f / 130.f);
+    /* Silence has no logarithm. Anything at or below the floor reads as an
+       empty bar rather than as minus infinity smeared across it. */
+    const double db = 20.0 * log10((double)(lin > 1e-9f ? lin : 1e-9f));
+    double f = (db - MET_DB_LO) / (MET_DB_HI - MET_DB_LO);
+    if (f < 0.0) f = 0.0;
+    if (f > 1.0) f = 1.0;
+    const int fw = (int)(w * f);
     if (fw > 1) {
-        if (pct <= 70.f)       cairo_set_source_rgb(cr, 0.25, 0.75, 0.30);
-        else if (pct <= 100.f) cairo_set_source_rgb(cr, 0.90, 0.70, 0.15);
-        else                   cairo_set_source_rgb(cr, 0.85, 0.25, 0.20);
+        if (db < -12.0)     cairo_set_source_rgb(cr, 0.25, 0.75, 0.30);
+        else if (db < 0.0)  cairo_set_source_rgb(cr, 0.90, 0.70, 0.15);
+        else                cairo_set_source_rgb(cr, 0.85, 0.25, 0.20);
         rrect(cr, x + 1, y + 1, fw - 1, h - 2, 2); cairo_fill(cr);
     }
-    /* saturation mark at 100% */
+    /* full scale */
     cairo_set_source_rgba(cr, 1, 1, 1, 0.55);
-    const int mx = x + (int)(w * 100.f / 130.f);
+    const int mx = x + (int)(w * (0.0 - MET_DB_LO) / (MET_DB_HI - MET_DB_LO));
     cairo_rectangle(cr, mx, y, 1, h); cairo_fill(cr);
 
     cairo_set_source_rgb(cr, 0.72, 0.76, 0.72);
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
                            CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 9);
-    char t[32]; snprintf(t, sizeof t, "CORE %3.0f%%", (double)pct);
+    char t[32];
+    if (db <= MET_DB_LO) snprintf(t, sizeof t, "%s  --", name);
+    else                 snprintf(t, sizeof t, "%s %+5.1f", name, db);
     cairo_move_to(cr, x, y - 3); cairo_show_text(cr, t);
     cairo_restore(cr);
 }
@@ -1636,44 +1797,8 @@ static void flux_meter(cairo_t* cr, int x, int y, int w, int h, float pct)
    66 px bar is what was still stealing CPU after the background cache -- and
    only with the clipper engaged, because that is when the flux actually swings.
    Repaint just the bar's rectangle and blit only that. */
-/* Own the X CLIPBOARD selection and serve it from u->statbuf.
-   Raw Xlib has no clipboard API: you take ownership of the selection and then
-   answer SelectionRequest events yourself, which is done in ui_idle below.
-   A copy of the line also goes to a file, so the numbers survive even if the
-   clipboard handshake fails (some clipboard managers are picky). */
-static void copy_stats(UI* u)
-{
-    XSetSelectionOwner(u->dpy, u->a_clipboard, u->win, CurrentTime);
-    XSetSelectionOwner(u->dpy, XA_PRIMARY,     u->win, CurrentTime);
-    u->copied = 1;
-    { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
-      u->copied_t = t.tv_sec + 1e-9 * t.tv_nsec; }
-    FILE* f = fopen("/tmp/wavelab_stats.txt", "w");
-    if (f) { fprintf(f, "%s\n", u->statbuf); fclose(f); }
-    u->rs_other++; u->redraw = 1;
-}
-
-static void serve_selection(UI* u, XSelectionRequestEvent* rq)
-{
-    XSelectionEvent ev;
-    memset(&ev, 0, sizeof ev);
-    ev.type = SelectionNotify; ev.display = rq->display;
-    ev.requestor = rq->requestor; ev.selection = rq->selection;
-    ev.target = rq->target; ev.time = rq->time; ev.property = None;
-
-    if (rq->target == u->a_targets) {
-        Atom list[3] = { u->a_targets, u->a_utf8, u->a_string };
-        XChangeProperty(u->dpy, rq->requestor, rq->property, XA_ATOM, 32,
-                        PropModeReplace, (unsigned char*)list, 3);
-        ev.property = rq->property;
-    } else if (rq->target == u->a_utf8 || rq->target == u->a_string) {
-        XChangeProperty(u->dpy, rq->requestor, rq->property, rq->target, 8,
-                        PropModeReplace, (unsigned char*)u->statbuf,
-                        (int)strlen(u->statbuf));
-        ev.property = rq->property;
-    }
-    XSendEvent(u->dpy, rq->requestor, False, 0, (XEvent*)&ev);
-}
+/* The COPY button and the X CLIPBOARD selection it owned served only the
+   diagnostic line, and went with it on 2026-08-11. */
 
 /* Redraw only the controls whose highlight changed, over a restored copy of
    the last finished frame. */
@@ -2021,12 +2146,12 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
         cairo_show_text(cr, "CABINET + MIC RESPONSE");
 }
 
-static void draw_cabroom(cairo_t* cr, UI* u)
+/* The cab panel's own ground, factored out so draw_partial can lay it back
+   down under a control it is repainting. Fixed coordinates and a fixed
+   source, so painting it again under a clip reproduces the full render
+   exactly rather than approximating it. */
+static void cab_panel_ground(cairo_t* cr)
 {
-    CabParts q; cb_parts(u, &q);
-    CabGeom  g; cab_geom(q.cab, &g);
-
-    /* ---- panel ---------------------------------------------------- */
     cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
     rrect(cr, CP_X + 2, CB_Y + 3, CP_W, CB_H, 6); cairo_fill(cr);
     cairo_pattern_t* pg = cairo_pattern_create_linear(0, CB_Y, 0, CB_Y + CB_H);
@@ -2037,6 +2162,15 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
     cairo_set_line_width(cr, 1.0);
     rrect(cr, CP_X + 0.5, CB_Y + 0.5, CP_W - 1, CB_H - 1, 6); cairo_stroke(cr);
+}
+
+static void draw_cabroom(cairo_t* cr, UI* u)
+{
+    CabParts q; cb_parts(u, &q);
+    CabGeom  g; cab_geom(q.cab, &g);
+
+    /* ---- panel ---------------------------------------------------- */
+    cab_panel_ground(cr);
 
     /* ---- the room ------------------------------------------------- */
     if (!u->room_bg || u->room_cab != q.cab) {
@@ -2216,12 +2350,28 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         if (CTLS[i].panel == PANEL_CAB) draw_field(cr, u, i);
 }
 
+/* Lay back down everything that sits UNDER a control, at its true
+   coordinates, so a clipped repaint reproduces the full render exactly.
+   Verified: no field_box overlaps the cab room, the response curve or the
+   cab/mic selectors, so the covering plus the three panels is the whole of
+   what is ever beneath one. */
+static void partial_ground(cairo_t* cr, UI* u)
+{
+    if (u->bg) {
+        cairo_save(cr);
+        cairo_set_source_surface(cr, u->bg, 0, 0);
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_paint(cr);
+        cairo_restore(cr);
+    }
+    green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
+    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
+    cab_panel_ground(cr);
+}
+
 static void draw_partial(UI* u, const int* ids, int count)
 {
-    if (!u->pixs || !u->frame ||
-        u->frame_h != win_h(u)) {
-        u->redraw = 1; return;
-    }
+    if (!u->pixs || !u->bg || u->bg_h != win_h(u)) { u->redraw = 1; return; }
     int bx[4], by[4], bw[4], bh[4], n = 0;
     for (int k = 0; k < count && n < 4; k++)
         if (ctl_visible(u, ids[k]))
@@ -2231,10 +2381,17 @@ static void draw_partial(UI* u, const int* ids, int count)
     cairo_t* cr = cairo_create(u->pixs);
     for (int k = 0; k < n; k++) cairo_rectangle(cr, bx[k], by[k], bw[k], bh[k]);
     cairo_clip(cr);
-    cairo_set_source_surface(cr, u->frame, 0, 0);
-    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-    cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    /* The GROUND, not the last frame.
+     *
+     * This used to restore from a copy of the last fully rendered frame --
+     * which still had the control on it, with its OLD value. Redrawing the
+     * field over that composited new text on top of old, and since a drag
+     * fires a motion event every few pixels the value below the knob piled
+     * up into an unreadable smear until the button came up and forced a full
+     * redraw. Hover never showed it: the two states differ only in a
+     * highlight wash, and drawing identical text over itself is invisible.
+     * It is the VALUE changing that made it visible. */
+    partial_ground(cr, u);
     for (int k = 0; k < count; k++)
         if (ctl_visible(u, ids[k]))
             draw_field(cr, u, ids[k]);
@@ -2248,15 +2405,6 @@ static void draw_partial(UI* u, const int* ids, int count)
     cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
     cairo_paint(wc); cairo_destroy(wc);
     cairo_surface_flush(u->surf);
-    /* the patched frame is still a faithful copy, so keep using it */
-    if (u->frame) {
-        cairo_t* fc = cairo_create(u->frame);
-        for (int k = 0; k < n; k++) cairo_rectangle(fc, bx[k], by[k], bw[k], bh[k]);
-        cairo_clip(fc);
-        cairo_set_source_surface(fc, u->pixs, 0, 0);
-        cairo_set_operator(fc, CAIRO_OPERATOR_SOURCE);
-        cairo_paint(fc); cairo_destroy(fc);
-    }
     u->hover_from = u->hover_to = -1;
 }
 
@@ -2279,10 +2427,11 @@ static void draw_meter(UI* u)
     cairo_t* cr = cairo_create(u->pixs);
     cairo_rectangle(cr, MET_RX, MET_RY, MET_RW, MET_RH);
     cairo_clip(cr);
-    tolex_cached(&u->bg, &u->bg_h, cr, WIN_H, &u->skin);
+    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin);
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
-    flux_meter(cr, MET_X, MET_Y, MET_W, MET_H, u->vals[41]);
+    level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
+    level_meter(cr, MET2_X, MET_Y, MET_W, MET_H, "OUT", u->vals[P_OUT_PEAK_UI]);
     cairo_destroy(cr);
 
     cairo_surface_flush(u->pixs);
@@ -2299,7 +2448,7 @@ static void draw(UI* u)
 {
     cairo_t* cr = cairo_create(u->pixs ? u->pixs : u->surf);
     const int WIN_H = win_h(u);
-    tolex_cached(&u->bg, &u->bg_h, cr, WIN_H, &u->skin);
+    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin);
 
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
@@ -2312,12 +2461,9 @@ static void draw(UI* u)
 
        Driven by amp_on (32), NOT clip_on (8) as before -- a power lamp that
        lit with the CLIPPER was simply wired to the wrong port. */
-    {
-        const double bal_end = AG_BAL + KNOB_D;
-        const double lamp_x  = bal_end + (GP_X + GP_W - bal_end) / 2.0;
-        jewel(cr, lamp_x, KNOB_Y + KNOB_D / 2.0, u->vals[32] > 0.5f);
-    }
-    flux_meter(cr, MET_X, MET_Y, MET_W, MET_H, u->vals[41]);
+    jewel(cr, LAMP_X, LAMP_Y, u->vals[32] > 0.5f);
+    level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
+    level_meter(cr, MET2_X, MET_Y, MET_W, MET_H, "OUT", u->vals[P_OUT_PEAK_UI]);
 
     /* etched maker line, the way an amp panel carries its name */
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
@@ -2371,81 +2517,27 @@ static void draw(UI* u)
     cairo_show_text(cr, act >= 0 ? VOICINGS[act].blurb
                                  : "CUSTOM \xe2\x80\x94 components edited by hand");
 
+    preset_strap(cr, u);
+
     draw_cabroom(cr, u);
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 9.5);
     cairo_set_source_rgba(cr, 0.32, 0.31, 0.27, 0.9);
     const int fy = win_h(u) - 14;
-    /* Derived from the cap, not a fixed 22: the bottom-left protector now
-       sits CAP_M in from the edge and runs CAP_L along it, so a hardcoded
-       inset would sit underneath it. */
-    /* The hint text is drawn LAST and only if the diagnostic line leaves room
-       for it -- see below. Prepending SOLVER to that line made it wide enough
-       to run back into the hint, and the two overprinted into an unreadable
-       smear exactly where the number you need to read lives. The diagnostic
-       wins: it is the one thing here you cannot get anywhere else. */
-    const double hint_x = CAP_M + CAP_L + 12;
+    /* This used to derive from the bottom-left corner protector's footprint
+       so the text could not slide under it. The protectors are gone, so it
+       is a plain margin now -- the old value, which reads well.
+       The hint also used to be shortened, or dropped entirely, to stay clear
+       of the diagnostic line on the same baseline. That line is gone too, so
+       the full hint always fits and always shows. */
+    const double hint_x = 58.0;
     {
-        /* SOLVER is the DSP's own health, not the UI's: non-convergences per
-           second across the clipper, triode and power stage. Zero is healthy.
-           It sits first because it is the one number here that says something
-           about the audio rather than about the picture. */
-        snprintf(u->statbuf, sizeof u->statbuf,
-                 "SOLVER nc/s %.0f | idle %.0f | full %ld @%.1fms | blit %ld | "
-                 ">5ms %ld >10ms %ld || WHY: port %ld motion %ld click %ld "
-                 "cfg %ld scope %ld other %ld | pixs %s",
-                 (double)u->vals[P_SOLVER_NC_UI],
-                 u->idle_hz, u->full_calls, u->full_max_ms, u->blits,
-                 u->slow5, u->slow10,
-                 u->rs_port, u->rs_motion, u->rs_click, u->rs_cfg, u->rs_scope,
-                 u->rs_other, u->pixs ? "ok" : "NULL");
-        const char* stamp = u->statbuf;
-        cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
-                               CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 15);
-        cairo_set_source_rgb(cr, 0.16, 0.15, 0.13);
-        cairo_text_extents_t be; cairo_text_extents(cr, stamp, &be);
-        const double sx = WIN_W - GP_X - 22 - COPY_W - 10 - be.width - be.x_bearing;
-        cairo_move_to(cr, sx, fy + 4);
-        cairo_show_text(cr, stamp);
-
-        /* Hint text last, and only where it cannot collide. */
-        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
-                               CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, 9.5);
-        cairo_set_source_rgba(cr, 0.32, 0.31, 0.27, 0.9);
-        const char* hint_full =
+        const char* hint =
             "drag a knob  \xe2\x80\xa2  double-click to type a value  "
             "\xe2\x80\xa2  Shift drags fine  \xe2\x80\xa2  wheel steps  "
             "\xe2\x80\xa2  right-click resets";
-        const char* hint_short = "drag  \xe2\x80\xa2  dbl-click to type  "
-                                 "\xe2\x80\xa2  right-click resets";
-        cairo_text_extents_t he;
-        cairo_text_extents(cr, hint_full, &he);
-        const char* hint = NULL;
-        if (hint_x + he.width < sx - 16) {
-            hint = hint_full;
-        } else {
-            cairo_text_extents(cr, hint_short, &he);
-            if (hint_x + he.width < sx - 16) hint = hint_short;
-        }
-        if (hint) { cairo_move_to(cr, hint_x, fy); cairo_show_text(cr, hint); }
-
-        /* COPY button: puts the same line on the X clipboard */
-        const double bx = WIN_W - GP_X - 22 - COPY_W, by = fy + 4 - COPY_H + 4;
-        cairo_set_source_rgb(cr, u->copied ? 0.30 : 0.20,
-                                 u->copied ? 0.55 : 0.20,
-                                 u->copied ? 0.32 : 0.21);
-        rrect(cr, bx, by, COPY_W, COPY_H, 4); cairo_fill(cr);
-        cairo_set_source_rgb(cr, 0.85, 0.86, 0.82);
-        cairo_set_font_size(cr, 12);
-        const char* ct = u->copied ? "COPIED" : "COPY";
-        cairo_text_extents_t ce; cairo_text_extents(cr, ct, &ce);
-        cairo_move_to(cr, bx + (COPY_W - ce.width) / 2 - ce.x_bearing,
-                          by + (COPY_H + ce.height) / 2);
-        cairo_show_text(cr, ct);
-        u->copy_x = bx; u->copy_y = by;
+        cairo_move_to(cr, hint_x, fy); cairo_show_text(cr, hint);
     }
 
     cairo_destroy(cr);
@@ -2477,20 +2569,11 @@ static void draw(UI* u)
         cairo_fill(wc);
         cairo_destroy(wc);
     }
-    /* keep a clean copy so a hover change can be patched in rather than
-       rebuilding the whole window */
-    if (u->pixs) {
-        if (!u->frame || u->frame_h != WIN_H) {
-            if (u->frame) cairo_surface_destroy(u->frame);
-            u->frame = cairo_surface_create_similar(u->pixs,
-                           CAIRO_CONTENT_COLOR, WIN_W, WIN_H);
-            u->frame_h = WIN_H;
-        }
-        cairo_t* fc = cairo_create(u->frame);
-        cairo_set_source_surface(fc, u->pixs, 0, 0);
-        cairo_set_operator(fc, CAIRO_OPERATOR_SOURCE);
-        cairo_paint(fc); cairo_destroy(fc);
-    }
+    /* The whole-frame copy that used to be kept here is gone: draw_partial
+       now rebuilds a control's ground from the cached covering and the
+       panels rather than restoring the previous frame, which is what fixes
+       the value text piling up during a drag. One fewer full-window surface
+       per instance, and one fewer full-window blit per repaint. */
     cairo_surface_flush(u->surf);
 }
 
@@ -2541,6 +2624,10 @@ static LV2UI_Handle instantiate(
        NULL and the procedural draw covers for them. */
     skin_load(&u->skin, bundle);
     u->sel_hover = -1;   /* 0 is a valid segment, so -1 must be the "none" */
+    u->slot_hover = -1; u->slot_active = -1;
+    /* Slots are loaded here, but NOT recalled: opening the editor must never
+       move the audio. The file only tells us what is on the shelf. */
+    presets_load(u);
 
     Window parent = 0; LV2UI_Resize* rz = NULL;
     for (int i = 0; features && features[i]; i++) {
@@ -2569,6 +2656,12 @@ static LV2UI_Handle instantiate(
     u->dpy = XOpenDisplay(NULL);
     if (!u->dpy) { free(u); return NULL; }
     const int scr = DefaultScreen(u->dpy);
+    /* No parent feature means nobody is embedding us: the UI becomes a normal
+       top-level application window, which is exactly how the standalone runs
+       it. Only that case gets the frameless treatment and the shape mask --
+       inside a host the container owns the frame and shaping a child window
+       would be presumptuous. */
+    const int toplevel = !parent;
     if (!parent) parent = RootWindow(u->dpy, scr);
     u->win = XCreateSimpleWindow(u->dpy, parent, 0, 0, WIN_W, WIN_H_ONLY, 0,
                                  BlackPixel(u->dpy, scr), BlackPixel(u->dpy, scr));
@@ -2576,6 +2669,39 @@ static LV2UI_Handle instantiate(
                  ExposureMask | ButtonPressMask | ButtonReleaseMask |
                  PointerMotionMask | LeaveWindowMask | StructureNotifyMask |
                  KeyPressMask | FocusChangeMask);
+
+    if (toplevel) {
+        /* Undecorated. _MOTIF_WM_HINTS is the de-facto way to ask for this
+           and every WM worth the name honours it; it MUST be set before the
+           map or it is read too late. The struct is Motif's, five 32-bit
+           fields, and only the decorations one is being asserted. */
+        struct { unsigned long flags, functions, decorations;
+                 long input_mode; unsigned long status; } mwm;
+        memset(&mwm, 0, sizeof mwm);
+        mwm.flags = 2;              /* MWM_HINTS_DECORATIONS */
+        mwm.decorations = 0;        /* ...and there are none */
+        Atom mh = XInternAtom(u->dpy, "_MOTIF_WM_HINTS", False);
+        XChangeProperty(u->dpy, u->win, mh, mh, 32, PropModeReplace,
+                        (unsigned char*)&mwm, 5);
+
+        /* Cut the corners out for real. Without this the rounded covering
+           would sit on a square window and the radius would read as four
+           black notches against the desktop. A 1-bit pixmap painted with the
+           same rrect the covering is clipped to, so the two cannot disagree. */
+        Pixmap msk = XCreatePixmap(u->dpy, u->win, WIN_W, WIN_H_ONLY, 1);
+        cairo_surface_t* ms = cairo_xlib_surface_create_for_bitmap(
+            u->dpy, msk, ScreenOfDisplay(u->dpy, scr), WIN_W, WIN_H_ONLY);
+        cairo_t* mc = cairo_create(ms);
+        cairo_set_operator(mc, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(mc, 0, 0, 0, 0); cairo_paint(mc);
+        cairo_set_source_rgba(mc, 1, 1, 1, 1);
+        rrect(mc, 0, 0, WIN_W, WIN_H_ONLY, WIN_R);
+        cairo_fill(mc);
+        cairo_destroy(mc); cairo_surface_destroy(ms);
+        XShapeCombineMask(u->dpy, u->win, ShapeBounding, 0, 0, msk, ShapeSet);
+        XFreePixmap(u->dpy, msk);
+    }
+
     XMapWindow(u->dpy, u->win);
     XFlush(u->dpy);
     XSetWindowBackgroundPixmap(u->dpy, u->win, None);
@@ -2604,7 +2730,7 @@ static LV2UI_Handle instantiate(
        container to 398 while win_h() drew 724. */
     if (rz) rz->ui_resize(rz->handle, WIN_W, WIN_H_ONLY);
     *widget = (LV2UI_Widget)(uintptr_t)u->win;
-    u->rs_other++; u->redraw = 1;
+    u->redraw = 1;
     return u;
 }
 
@@ -2614,7 +2740,6 @@ static void cleanup(LV2UI_Handle h)
       skin_free(&uu->skin); }
     UI* u = (UI*)h;
     if (!u) return;
-    if (u->frame) cairo_surface_destroy(u->frame);
     if (u->room_bg) cairo_surface_destroy(u->room_bg);
     if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
@@ -2651,7 +2776,7 @@ static void on_scope_frame(UI* u, const LV2_Atom_Object* o)
        full re-renders, 2866 were triggered here and only 13 by actual
        parameter changes. Store the trace (the plumbing stays intact) but do
        not repaint; if the panel is ever re-enabled, restore the redraw here. */
-    if (SCOPE_PANEL_ON) { u->rs_scope++; u->redraw = 1; }
+    if (SCOPE_PANEL_ON) { u->redraw = 1; }
 }
 
 static void port_event(LV2UI_Handle h, uint32_t port, uint32_t size,
@@ -2696,10 +2821,16 @@ static void port_event(LV2UI_Handle h, uint32_t port, uint32_t size,
        above describes. It is rendered on the next repaint that happens for
        some other reason, which is soon enough for a health counter. */
     if (port == (uint32_t)P_SOLVER_NC_UI) { u->vals[port] = v; return; }
+    /* The level meters move constantly whenever there is signal. Repainting
+       the window for them would undo the whole point of the meter_dirty
+       path, so they take the same cheap route the flux meter already used. */
+    if (port == (uint32_t)P_IN_PEAK_UI || port == (uint32_t)P_OUT_PEAK_UI) {
+        if (u->vals[port] != v) { u->vals[port] = v; u->meter_dirty = 1; }
+        return;
+    }
 
     u->vals[port] = v;
     if (u->edit >= 0 && CTLS[u->edit].port == (int)port) return;
-    u->rs_port++;
     /* One parameter moved: repaint that control, not the window. A knob turned
        while playing used to cost a full 14-27 ms re-render. */
     int only = -1;
@@ -2713,69 +2844,95 @@ static void port_event(LV2UI_Handle h, uint32_t port, uint32_t size,
     else                { u->redraw = 1; }
 }
 
-static void on_press(UI* u, XButtonEvent* be)
+/* The pilot lamp is a secret button: clicking it cycles the covering.
+   Deliberately unadvertised and with no hover affordance -- it is a jewel on
+   an amp panel, not a control, and it reads wrong the moment it looks
+   clickable. It writes no port and changes no sound. */
+static int lamp_hit(int mx, int my)
 {
-    /* COPY button first: it sits over the panel, not over any control */
-    if (be->x >= u->copy_x && be->x <= u->copy_x + COPY_W &&
-        be->y >= u->copy_y && be->y <= u->copy_y + COPY_H) {
-        copy_stats(u);
+    const double dx = mx - LAMP_X, dy = my - LAMP_Y;
+    return dx * dx + dy * dy <= LAMP_R * LAMP_R;
+}
+
+/* Coordinates in pixels from the top left, `button` 1/3 with 4/5 for wheel as
+   X11 numbers them, `shift` already resolved, `when` a millisecond clock for
+   double-click timing. No event struct, so Cocoa can call it too. */
+static void on_press(UI* u, int x, int y, unsigned button, int shift,
+                     unsigned long when)
+{
+    {   /* preset strap: recall / Shift-store / right-clear */
+        const int ps = preset_hit(x, y);
+        if (ps >= 0) {
+            if (button == 3)                   preset_clear(u, ps);
+            else if (button == 1 &&
+                     shift)      preset_store(u, ps);
+            else if (button == 1)              preset_recall(u, ps);
+            return;
+        }
+    }
+    if (button == 1 && lamp_hit(x, y)) {
+        u->tolex_i = (u->tolex_i + 1) % SKIN_NTOLEX;
+        /* tolex_cached is keyed on the choice, so the background rebuilds
+           itself on the next draw; the whole window has to repaint because
+           every panel sits on top of it. */
+        u->redraw = 1;
         return;
     }
     int part = HIT_NONE;
-    const int i = hit(u, be->x, be->y, &part);
+    const int i = hit(u, x, y, &part);
     /* Without this the window keeps edit state but never receives another
        keystroke once the host has taken focus away, which looks like a hang. */
     take_focus(u);
 
     if (i < 0) {
-        const int tb = tab_hit(be->x, be->y);
-        if (be->button == 1 && tb) {
+        const int tb = tab_hit(x, y);
+        if (button == 1 && tb) {
             edit_commit(u); toggle_components(u, tb); return;
         }
         /* cab room: the segmented cab/mic selectors, and the microphone
            itself, which is dragged rather than typed */
-        if (be->button == 1) {
-            const int s = cb_sel_hit(be->x, be->y);
+        if (button == 1) {
+            const int s = cb_sel_hit(x, y);
             if (s >= 0) {
                 edit_commit(u);
                 write_port(u, s >= 10 ? 68 : 67, (float)(s >= 10 ? s - 10 : s));
                 u->redraw = 1;
                 return;
             }
-            if (cb_mic_hit(u, be->x, be->y)) {
+            if (cb_mic_hit(u, x, y)) {
                 edit_commit(u);
                 u->mic_drag = 1; u->redraw = 1;
                 return;
             }
         }
-        const int mk = mode_hit(be->x, be->y);
-        if (mk >= 0 && be->button == 1) { edit_commit(u); apply_voicing(u, mk); return; }
+        const int mk = mode_hit(x, y);
+        if (mk >= 0 && button == 1) { edit_commit(u); apply_voicing(u, mk); return; }
         if (u->edit >= 0) edit_commit(u);
         return;
     }
     const Ctl* c = &CTLS[i];
 
-    if (be->button == 4 || be->button == 5) {
+    if (button == 4 || button == 5) {
         if (!IS_NUM(c->kind)) return;
-        step_by(u, i, be->button == 4 ? 1 : -1, (be->state & ShiftMask) != 0);
+        step_by(u, i, button == 4 ? 1 : -1, shift);
         u->sel = i; return;
     }
-    if (be->button == 3) {
+    if (button == 3) {
         if (u->edit >= 0) edit_commit(u);
         setv(u, c, c->def); u->sel = i; return;
     }
-    if (be->button != 1) return;
+    if (button != 1) return;
 
     if (c->kind == K_KNOB) {
-        const int dbl = (u->last_click_i == i && be->time > u->last_click_t &&
-                         be->time - u->last_click_t < 400);
-        u->last_click_i = i; u->last_click_t = be->time;
+        const int dbl = (u->last_click_i == i && when > u->last_click_t &&
+                         when - u->last_click_t < 400);
+        u->last_click_i = i; u->last_click_t = when;
         u->sel = i;
         if (dbl) { edit_start(u, i); return; }
         if (u->edit >= 0) edit_commit(u);
-        u->drag = i; u->drag_v0 = getv(u, c); u->drag_y = be->y;
+        u->drag = i; u->drag_v0 = getv(u, c); u->drag_y = y;
         u->drag_moved = 0;
-        u->rs_click++; u->redraw = 1;
+        u->redraw = 1;
         return;
     }
 
@@ -2785,17 +2942,95 @@ static void on_press(UI* u, XButtonEvent* be)
     }
     if (part == HIT_MINUS || part == HIT_PLUS) {
         if (u->edit >= 0 && u->edit != i) edit_commit(u);
-        step_by(u, i, part == HIT_PLUS ? 1 : -1, (be->state & ShiftMask) != 0);
+        step_by(u, i, part == HIT_PLUS ? 1 : -1, shift);
         u->sel = i; return;
     }
     if (u->edit >= 0 && u->edit != i) edit_commit(u);
     edit_start(u, i);
 }
 
+/* Pointer release. Lifted out of the X11 event switch so Cocoa can call it. */
+static void on_release(UI* u)
+{
+    if (u->mic_drag) { u->mic_drag = 0; u->redraw = 1; }
+    if (u->drag >= 0) {
+        /* A drag is not half of a double-click. Without this, letting go of a
+           knob and grabbing it again inside the double-click window opens the
+           text editor instead of dragging. */
+        if (u->drag_moved) u->last_click_i = -1;
+        u->drag = -1; u->redraw = 1;
+    }
+}
+
+/* Pointer motion: hover, knob drags and the microphone. `shift` is the fine
+   drag modifier, already resolved by the caller. */
+static void on_motion(UI* u, int x, int y, int shift)
+{
+
+            /* Dragging the microphone writes two ports at once, which is
+               the entire point of placing it on a floor plane rather than
+               giving it two number boxes. */
+            if (u->mic_drag) {
+                double a, d;
+                cb_unproject((int)(u->vals[67] + 0.5f),
+                             x, y, &a, &d);
+                if (d < 0.005) d = 0.005;
+                if (d > 3.0)   d = 3.0;
+                if (a < -0.20) a = -0.20;
+                if (a >  0.20) a =  0.20;
+                write_port(u, 69, (float)(d * 100.0));
+                write_port(u, 70, (float)(a * 100.0));
+                u->redraw = 1;
+                return;
+            }
+            u->hover_mx = x; u->hover_my = y;
+            {
+                /* Repaint on a CHANGE of segment hover, not on every motion
+                   event. Unconditional redraw here meant a full panel
+                   re-render -- curve included -- for every pixel the mouse
+                   moved across the plugin. */
+                const int sh = cb_sel_hit(x, y);
+                if (sh != u->sel_hover) { u->sel_hover = sh; u->redraw = 1; }
+            }
+            if (u->drag >= 0) {
+                const Ctl* c = &CTLS[u->drag];
+                if (abs(y - u->drag_y) > 2) u->drag_moved = 1;
+                /* full travel over 200 px, finer with Shift held */
+                const double span = (c->hi - c->lo)
+                                  * (shift ? 0.2 : 1.0);
+                setv(u, c, u->drag_v0 + (float)((u->drag_y - y) * span / 200.0));
+                return;
+            }
+            int part = HIT_NONE;
+            const int hv = hit(u, x, y, &part);
+            const int mk = mode_hit(x, y);
+            const int tb = tab_hit(x, y);
+            const int ps = preset_hit(x, y);
+            if (hv != u->hover || part != u->hover_part || mk != u->mode_hover
+                || tb != u->tab_hover || ps != u->slot_hover) {
+                const int only_field = (mk == u->mode_hover &&
+                                        tb == u->tab_hover &&
+                                        ps == u->slot_hover &&
+                                        part == u->hover_part);
+                u->slot_hover = ps;
+                if (only_field) { u->hover_from = u->hover; u->hover_to = hv; }
+                u->hover = hv; u->hover_part = part; u->mode_hover = mk;
+                u->tab_hover = tb;
+                if (only_field) {
+                    /* Knobs no longer draw differently when hovered, so
+                       dragging the pointer across a row of them would have
+                       scheduled a partial repaint per knob for no visible
+                       change. Only mark dirty if one of the two fields
+                       actually has hover feedback. */
+                    if (hover_shows(u->hover_from) || hover_shows(u->hover_to))
+                        u->hover_dirty = 1;
+                } else u->redraw = 1;
+            }
+            return;
+}
+
 static int ui_idle(LV2UI_Handle h)
 {
-    { struct timespec e; clock_gettime(CLOCK_MONOTONIC, &e);
-      ((UI*)h)->idle_entry_t = e.tv_sec + 1e-9 * e.tv_nsec; }
     UI* u = (UI*)h;
     if (!u || !u->dpy) return 0;
     while (XPending(u->dpy)) {
@@ -2810,132 +3045,56 @@ static int ui_idle(LV2UI_Handle h)
             u->ww = e.xconfigure.width; u->wh = e.xconfigure.height;
             cairo_xlib_surface_set_size(u->surf, u->ww, u->wh);
             make_backbuf(u, WIN_W, win_h(u));
-            u->rs_cfg++; u->redraw = 1; break;
-        case ButtonPress: on_press(u, &e.xbutton); break;
-        case ButtonRelease:
-            if (u->mic_drag) { u->mic_drag = 0; u->redraw = 1; }
-            if (u->drag >= 0) {
-                /* A drag is not half of a double-click. Without this, letting
-                   go of a knob and grabbing it again inside the double-click
-                   window opens the text editor instead of dragging. */
-                if (u->drag_moved) u->last_click_i = -1;
-                u->drag = -1; u->rs_click++; u->redraw = 1;
-            }
+            u->redraw = 1; break;
+        case ButtonPress:
+            on_press(u, e.xbutton.x, e.xbutton.y, e.xbutton.button,
+                     (e.xbutton.state & ShiftMask) != 0,
+                     (unsigned long)e.xbutton.time);
             break;
-        case MotionNotify: {
-            /* Dragging the microphone writes two ports at once, which is
-               the entire point of placing it on a floor plane rather than
-               giving it two number boxes. */
-            if (u->mic_drag) {
-                double a, d;
-                cb_unproject((int)(u->vals[67] + 0.5f),
-                             e.xmotion.x, e.xmotion.y, &a, &d);
-                if (d < 0.005) d = 0.005;
-                if (d > 3.0)   d = 3.0;
-                if (a < -0.20) a = -0.20;
-                if (a >  0.20) a =  0.20;
-                write_port(u, 69, (float)(d * 100.0));
-                write_port(u, 70, (float)(a * 100.0));
-                u->redraw = 1;
-                break;
-            }
-            u->hover_mx = e.xmotion.x; u->hover_my = e.xmotion.y;
-            {
-                /* Repaint on a CHANGE of segment hover, not on every motion
-                   event. Unconditional redraw here meant a full panel
-                   re-render -- curve included -- for every pixel the mouse
-                   moved across the plugin. */
-                const int sh = cb_sel_hit(e.xmotion.x, e.xmotion.y);
-                if (sh != u->sel_hover) { u->sel_hover = sh; u->redraw = 1; }
-            }
-            if (u->drag >= 0) {
-                const Ctl* c = &CTLS[u->drag];
-                if (abs(e.xmotion.y - u->drag_y) > 2) u->drag_moved = 1;
-                /* full travel over 200 px, finer with Shift held */
-                const double span = (c->hi - c->lo)
-                                  * ((e.xmotion.state & ShiftMask) ? 0.2 : 1.0);
-                setv(u, c, u->drag_v0 + (float)((u->drag_y - e.xmotion.y) * span / 200.0));
-                break;
-            }
-            int part = HIT_NONE;
-            const int hv = hit(u, e.xmotion.x, e.xmotion.y, &part);
-            const int mk = mode_hit(e.xmotion.x, e.xmotion.y);
-            const int tb = tab_hit(e.xmotion.x, e.xmotion.y);
-            if (hv != u->hover || part != u->hover_part || mk != u->mode_hover
-                || tb != u->tab_hover) {
-                const int only_field = (mk == u->mode_hover &&
-                                        tb == u->tab_hover &&
-                                        part == u->hover_part);
-                if (only_field) { u->hover_from = u->hover; u->hover_to = hv; }
-                u->hover = hv; u->hover_part = part; u->mode_hover = mk;
-                u->tab_hover = tb; u->rs_motion++;
-                if (only_field) {
-                    /* Knobs no longer draw differently when hovered, so
-                       dragging the pointer across a row of them would have
-                       scheduled a partial repaint per knob for no visible
-                       change. Only mark dirty if one of the two fields
-                       actually has hover feedback. */
-                    if (hover_shows(u->hover_from) || hover_shows(u->hover_to))
-                        u->hover_dirty = 1;
-                } else u->redraw = 1;
-            }
+        case ButtonRelease: on_release(u); break;
+        case MotionNotify:
+            on_motion(u, e.xmotion.x, e.xmotion.y,
+                      (e.xmotion.state & ShiftMask) != 0);
             break;
-        }
         case LeaveNotify:
             if (u->hover != -1 || u->mode_hover != -1 || u->tab_hover) {
-                u->hover = -1; u->mode_hover = -1; u->tab_hover = 0; u->rs_motion++; u->redraw = 1;
+                u->hover = -1; u->mode_hover = -1; u->tab_hover = 0; u->redraw = 1;
             }
             break;
         case FocusOut:
             /* close the editor rather than leaving a field lit that cannot
                receive the keystrokes to finish it */
-            if (u->edit >= 0) { u->edit = -1; u->rs_other++; u->redraw = 1; }
+            if (u->edit >= 0) { u->edit = -1; u->redraw = 1; }
             break;
-        case KeyPress: edit_key(u, &e.xkey); break;
-        case SelectionRequest: serve_selection(u, &e.xselectionrequest); break;
-        case SelectionClear:   break;   /* someone else took it; nothing to do */
+        case KeyPress: {
+            /* KeySyms are an X11 type, so they are translated here rather than
+               inside the editor, which now speaks the portable code set. */
+            char b[32]; KeySym ks = 0;
+            const int n = XLookupString(&e.xkey, b, sizeof b - 1, &ks, NULL);
+            int k = OTRK_NONE;
+            if      (ks == XK_Up)        k = OTRK_UP;
+            else if (ks == XK_Down)      k = OTRK_DOWN;
+            else if (ks == XK_Return ||
+                     ks == XK_KP_Enter)  k = OTRK_RETURN;
+            else if (ks == XK_Escape)    k = OTRK_ESCAPE;
+            else if (ks == XK_Tab)       k = OTRK_TAB;
+            else if (ks == XK_ISO_Left_Tab) k = OTRK_BACKTAB;
+            else if (ks == XK_BackSpace) k = OTRK_BACKSPACE;
+            edit_key(u, b, n, k, (e.xkey.state & ShiftMask) != 0);
+            break;
+        }
         default: break;
         }
     }
-    /* measured, not assumed */
+    /* `now` is still needed: it is what caps the meter at 30 Hz below. */
     {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
         const double now = ts.tv_sec + 1e-9 * ts.tv_nsec;
-        /* NOTE: the previous version stopped this clock before the repaint,
-           which is why maxidle read smaller than maxdraw -- impossible, since
-           the repaint happens inside the call. u->idle_span_ms is now closed
-           at the very END of ui_idle instead. */
-        if (u->idle_span_ms > u->idle_max_ms) u->idle_max_ms = u->idle_span_ms;
-        if (u->idle_t0 == 0.0) u->idle_t0 = now;
-        u->idle_calls++;
-        const double span = now - u->idle_t0;
-        if (u->copied && now - u->copied_t > 1.2) { u->copied = 0; u->rs_other++; u->redraw = 1; }
-        if (span >= 1.0) {
-            const double hz = u->idle_calls / span;
-            u->idle_hz = (u->idle_hz > 0.0) ? 0.5 * (u->idle_hz + hz) : hz;
-            u->draw_hz = u->draw_calls / span;
-            u->recent_max_ms = 0.0;      /* per-second high-water, not all-time */
-            u->idle_t0 = now; u->idle_calls = 0; u->draw_calls = 0;
-            /* Deliberately NOT marking dirty here. Forcing a full repaint once
-               a second to refresh a diagnostic readout costs a repaint per
-               second forever, visible window or not. The number updates on the
-               next repaint that happens for a real reason. */
-        }
 
         if (u->redraw) {
-            struct timespec a, b;
-            clock_gettime(CLOCK_MONOTONIC, &a);
             draw(u); u->redraw = 0; u->dirty = 0; u->meter_dirty = 0;
             XFlush(u->dpy);
-            clock_gettime(CLOCK_MONOTONIC, &b);
-            const double ms = (b.tv_sec - a.tv_sec) * 1e3 + (b.tv_nsec - a.tv_nsec) * 1e-6;
-            if (ms > u->draw_max_ms)   u->draw_max_ms = ms;
-            if (ms > u->full_max_ms)   u->full_max_ms = ms;
-            if (ms > u->recent_max_ms) u->recent_max_ms = ms;
-            if (ms > 10.0) u->slow10++;
-            if (ms >  5.0) u->slow5++;
-            u->draw_calls++; u->full_calls++;
         } else if (u->hover_dirty) {
             const int ids[2] = { u->hover_from, u->hover_to };
             draw_partial(u, ids, 2); u->hover_dirty = 0; XFlush(u->dpy);
@@ -2943,28 +3102,14 @@ static int ui_idle(LV2UI_Handle h)
             draw_partial(u, &u->part_id, 1); u->part_dirty = 0; XFlush(u->dpy);
         } else if (u->dirty) {
             blit_only(u); u->dirty = 0; XFlush(u->dpy);
-            u->blits++;
         } else if (u->meter_dirty) {
             /* hard cap at 30 Hz: above that the bar cannot be read anyway */
             if (now - u->idle_last_meter >= 1.0 / 30.0) {
-                struct timespec a, b;
-                clock_gettime(CLOCK_MONOTONIC, &a);
                 draw_meter(u); u->meter_dirty = 0;
                 u->idle_last_meter = now; XFlush(u->dpy);
-                clock_gettime(CLOCK_MONOTONIC, &b);
-                const double ms = (b.tv_sec-a.tv_sec)*1e3 + (b.tv_nsec-a.tv_nsec)*1e-6;
-                if (ms > u->draw_max_ms)   u->draw_max_ms = ms;
-                if (ms > u->met_max_ms)    u->met_max_ms = ms;
-                if (ms > u->recent_max_ms) u->recent_max_ms = ms;
-                if (ms > 10.0) u->slow10++;
-                if (ms >  5.0) u->slow5++;
-                u->draw_calls++; u->met_calls++;
             }
         }
     }
-    { struct timespec z; clock_gettime(CLOCK_MONOTONIC, &z);
-      const double end = z.tv_sec + 1e-9 * z.tv_nsec;
-      u->idle_span_ms = (end - u->idle_entry_t) * 1e3; }
     return 0;
 }
 
