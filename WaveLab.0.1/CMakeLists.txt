@@ -55,13 +55,21 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # applies and otr_view_cocoa.m takes its place -- not written yet, so the AU
 # and the macOS VST3 keep showing the host's generic panel for now.
 if(APPLE)
-    # otr_view_cocoa.m EXISTS and is written, but is deliberately not built:
-    # it draws by calling otr_gui_core.h, and that core has not been extracted
-    # from wavelab_gui.c yet. Adding it here before then would break the AU
-    # and the macOS VST3, which work today with the host's generic panel.
-    # One line turns it on once the core lands:
-    #   set(WAVELAB_GUI_SOURCES otr_view_cocoa.m otr_gui_core.c)
-    # and macOS will also need cairo + pixman linked statically.
+    # The core now EXISTS: wavelab_gui.c compiles with -DOTR_GUI_CORE into a
+    # panel with no window system under it, verified to contain zero X11
+    # symbols and to render pixel-identically. otr_view_cocoa.m is written
+    # against it. What is still missing is not code, it is a dependency:
+    # macOS ships neither cairo nor pixman, and a customer's Mac has no
+    # Homebrew, so both must be built and linked STATICALLY first.
+    #
+    # Once they are, this is the whole change:
+    #   set(WAVELAB_GUI_SOURCES otr_view_cocoa.m wavelab_gui.c)
+    #   set_source_files_properties(wavelab_gui.c PROPERTIES
+    #                               COMPILE_DEFINITIONS OTR_GUI_CORE=1)
+    #   target_link_libraries(wavelab-impl PUBLIC <static cairo> <static pixman>)
+    #
+    # Until then the AU and macOS VST3 use the host's generic panel, which
+    # works today -- better than a plugin that will not link.
     set(WAVELAB_GUI_SOURCES)
 elseif(UNIX)
     set(WAVELAB_GUI_SOURCES otr_view_x11.c wavelab_gui.c)

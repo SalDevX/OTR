@@ -19,15 +19,23 @@
 #include <lv2/atom/util.h>
 #include <lv2/urid/urid.h>
 
+/* OTR_GUI_CORE compiles this same file WITHOUT a window system, for platforms
+   where X11 does not exist. The drawing, the hit testing, the editor and the
+   repaint budget are identical either way -- only who owns the window and
+   where the pixels land differ. See otr_gui_core.h. */
+#ifndef OTR_GUI_CORE
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 #include <X11/Xatom.h>
 #include <X11/extensions/shape.h>
+#endif
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <cairo/cairo.h>
+#ifndef OTR_GUI_CORE
 #include <cairo/cairo-xlib.h>
+#endif
 
 #include <ctype.h>
 #include <math.h>
@@ -526,13 +534,18 @@ typedef struct {
     struct { LV2_URID frame, data, peak, rms, fs, dec, Float, Int, Vector,
                       Object, eventTransfer; } uris;
 
+#ifndef OTR_GUI_CORE
     Display*         dpy;
     Window           win;
-    cairo_surface_t* surf;
     Pixmap           pix;
-    cairo_surface_t* pixs;
-    int              bw, bh, depth;
     Visual*          vis;
+#endif
+    /* Both are plain cairo surfaces in either mode. Only their CREATION is
+       platform specific: an X11 pixmap and window here, two image surfaces
+       under OTR_GUI_CORE. Not one drawing call had to change for that. */
+    cairo_surface_t* surf;      /* what the shell presents */
+    cairo_surface_t* pixs;      /* backbuffer everything is drawn into */
+    int              bw, bh, depth;
 
     float vals[N_PORTS];
     float uivals[N_UIV];
@@ -570,7 +583,9 @@ typedef struct {
                                        may make larger or smaller than the
                                        UI's own fixed WIN_W x win_h()      */
     int  drag; float drag_v0; int drag_y, drag_moved;
-    Time last_click_t; int last_click_i;
+    /* Milliseconds, for double-click detection. Was X11's Time, which does
+       not exist off X11 and was never more than an unsigned long. */
+    unsigned long last_click_t; int last_click_i;
     int  sel, edit, fresh;
     char buf[EDIT_MAX + 1];
     int  len;
@@ -628,7 +643,9 @@ typedef struct {
 enum { OTRK_NONE = 0, OTRK_UP, OTRK_DOWN, OTRK_RETURN, OTRK_ESCAPE,
        OTRK_TAB, OTRK_BACKTAB, OTRK_BACKSPACE };
 
+#ifndef OTR_GUI_CORE
 static int x_error(Display* d, XErrorEvent* e) { (void)d; (void)e; return 0; }
+#endif
 
 /* ------------------------------------------------------------------ */
 
@@ -2581,6 +2598,16 @@ static void make_backbuf(UI* u, int w, int h)
 {
     if (u->pixs && u->bw == w && u->bh == h) return;
     if (u->pixs) { cairo_surface_destroy(u->pixs); u->pixs = NULL; }
+#ifdef OTR_GUI_CORE
+    /* RGB24, matching the X11 pixmap: the panel is opaque, so there is no
+       alpha to carry and no premultiplication on the way out. */
+    u->pixs = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+    if (cairo_surface_status(u->pixs) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(u->pixs); u->pixs = NULL; u->redraw = 1; return;
+    }
+    u->bw = w; u->bh = h;
+}
+#else
     if (u->pix)  { XFreePixmap(u->dpy, u->pix); u->pix = 0; }
     u->pix = XCreatePixmap(u->dpy, u->win, (unsigned)w, (unsigned)h, (unsigned)u->depth);
     if (!u->pix) return;
@@ -2591,6 +2618,7 @@ static void make_backbuf(UI* u, int w, int h)
     }
     u->bw = w; u->bh = h;
 }
+#endif  /* OTR_GUI_CORE make_backbuf / X11 make_backbuf */
 
 /* ------------------------------------------------------------------ */
 
@@ -2602,13 +2630,16 @@ static void make_backbuf(UI* u, int w, int h)
    site. */
 static void toggle_components(UI* u, int which) { (void)u; (void)which; }
 
+#ifndef OTR_GUI_CORE
 static void take_focus(UI* u)
 {
     XWindowAttributes wa;
     if (XGetWindowAttributes(u->dpy, u->win, &wa) && wa.map_state == IsViewable)
         XSetInputFocus(u->dpy, u->win, RevertToParent, CurrentTime);
 }
+#endif
 
+#ifndef OTR_GUI_CORE
 static LV2UI_Handle instantiate(
     const LV2UI_Descriptor* d, const char* plugin_uri, const char* bundle,
     LV2UI_Write_Function wf, LV2UI_Controller ctl, LV2UI_Widget* widget,
@@ -2733,13 +2764,15 @@ static LV2UI_Handle instantiate(
     u->redraw = 1;
     return u;
 }
+#endif  /* !OTR_GUI_CORE -- instantiate is the X11 shell's own */
 
-static void cleanup(LV2UI_Handle h)
+/* Everything that is not a window. Shared by the LV2/X11 cleanup below and by
+   otr_core_destroy, so a cache freed in one is freed in the other. */
+static void ui_free_common(UI* u)
 {
-    { UI* uu = (UI*)h; if (uu->bg) { cairo_surface_destroy(uu->bg); uu->bg = NULL; }
-      skin_free(&uu->skin); }
-    UI* u = (UI*)h;
     if (!u) return;
+    if (u->bg) { cairo_surface_destroy(u->bg); u->bg = NULL; }
+    skin_free(&u->skin);
     if (u->room_bg) cairo_surface_destroy(u->room_bg);
     if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
@@ -2747,12 +2780,21 @@ static void cleanup(LV2UI_Handle h)
     for (unsigned k = 0; k < KN_BUCKETS; k++)
         if (u->klight[k]) cairo_surface_destroy(u->klight[k]);
     free(u->bundle);
-    if (u->pixs) cairo_surface_destroy(u->pixs);
+    if (u->pixs) { cairo_surface_destroy(u->pixs); u->pixs = NULL; }
+}
+
+#ifndef OTR_GUI_CORE
+static void cleanup(LV2UI_Handle h)
+{
+    UI* u = (UI*)h;
+    if (!u) return;
+    ui_free_common(u);
     if (u->pix)  XFreePixmap(u->dpy, u->pix);
     if (u->surf) cairo_surface_destroy(u->surf);
     if (u->dpy)  XCloseDisplay(u->dpy);
     free(u);
 }
+#endif
 
 static void on_scope_frame(UI* u, const LV2_Atom_Object* o)
 {
@@ -2881,8 +2923,12 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
     int part = HIT_NONE;
     const int i = hit(u, x, y, &part);
     /* Without this the window keeps edit state but never receives another
-       keystroke once the host has taken focus away, which looks like a hang. */
+       keystroke once the host has taken focus away, which looks like a hang.
+       A Cocoa host manages first responder itself, so there is nothing to do
+       in core mode. */
+#ifndef OTR_GUI_CORE
     take_focus(u);
+#endif
 
     if (i < 0) {
         const int tb = tab_hit(x, y);
@@ -3029,6 +3075,7 @@ static void on_motion(UI* u, int x, int y, int shift)
             return;
 }
 
+#ifndef OTR_GUI_CORE
 static int ui_idle(LV2UI_Handle h)
 {
     UI* u = (UI*)h;
@@ -3124,3 +3171,191 @@ static const LV2UI_Descriptor ui_descriptor = {
 LV2_SYMBOL_EXPORT
 const LV2UI_Descriptor* lv2ui_descriptor(uint32_t index)
 { return index == 0 ? &ui_descriptor : NULL; }
+#endif  /* !OTR_GUI_CORE */
+
+
+/* ==== OTR_GUI_CORE ===================================================
+ *
+ * The same panel with no window system under it. Compiled from this very file
+ * rather than a copy, so there is exactly one implementation of the drawing,
+ * the hit testing, the editor and the repaint budget -- two copies would drift
+ * and the platforms would slowly stop looking alike.
+ *
+ * The shell above owns an X11 window; here the caller owns whatever it likes
+ * and receives finished pixels through otr_core_draw().
+ */
+#ifdef OTR_GUI_CORE
+
+#include "otr_gui_core.h"
+
+struct OtrCore {
+    UI              u;
+    OtrCoreParamFn  on_param;
+    void*           userdata;
+};
+
+/* write_port() calls u->write, which is an LV2 function pointer -- a portable
+   typedef, no X11 and no LV2 host anywhere near it. Rather than special-case
+   every call site, the core installs this trampoline and the panel keeps
+   writing ports exactly as it always has. */
+static void core_write(LV2UI_Controller c, uint32_t port, uint32_t size,
+                       uint32_t protocol, const void* buffer)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core || !core->on_param || protocol != 0 || size != sizeof(float)) return;
+    core->on_param(core->userdata, port, *(const float*)buffer);
+}
+
+OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
+                         void* userdata)
+{
+    struct OtrCore* core = (struct OtrCore*)calloc(1, sizeof *core);
+    if (!core) return NULL;
+    core->on_param = on_param;
+    core->userdata = userdata;
+
+    UI* u = &core->u;
+    /* The same field initialisation the LV2 instantiate() does, and for the
+       same reasons -- -1 is "nothing hovered/selected", not zero, because 0 is
+       a valid control index. */
+    u->write = core_write;
+    u->controller = (LV2UI_Controller)core;
+    u->hover = -1; u->sel = -1; u->edit = -1; u->mode_hover = -1;
+    u->drag = -1; u->last_click_i = -1;
+    u->sel_hover = -1; u->slot_hover = -1; u->slot_active = -1;
+    skin_load(&u->skin, bundle ? bundle : ".");
+    presets_load(u);
+
+    u->depth = 24;
+    u->ww = WIN_W; u->wh = WIN_H_ONLY;
+    make_backbuf(u, WIN_W, win_h(u));
+    u->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, WIN_W, WIN_H_ONLY);
+    if (!u->pixs || cairo_surface_status(u->surf) != CAIRO_STATUS_SUCCESS) {
+        otr_core_destroy((OtrCore*)core);
+        return NULL;
+    }
+    u->redraw = 1;
+    return (OtrCore*)core;
+}
+
+void otr_core_destroy(OtrCore* c)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return;
+    ui_free_common(&core->u);
+    if (core->u.surf) cairo_surface_destroy(core->u.surf);
+    free(core);
+}
+
+void otr_core_size(OtrCore* c, uint32_t* w, uint32_t* h)
+{
+    (void)c;
+    *w = (uint32_t)WIN_W;
+    *h = (uint32_t)WIN_H_ONLY;
+}
+
+void otr_core_set_value(OtrCore* c, uint32_t port, float value)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return;
+    /* Straight into the panel's own port_event, so the meter ballistics, the
+       30 Hz cap and the "store but do not repaint" rules all behave exactly as
+       they do under a real LV2 host. */
+    port_event((LV2UI_Handle)&core->u, port, sizeof(float), 0, &value);
+}
+
+int otr_core_dirty(OtrCore* c)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return 0;
+    const UI* u = &core->u;
+    return u->redraw || u->dirty || u->hover_dirty || u->part_dirty
+        || u->meter_dirty;
+}
+
+void otr_core_draw(OtrCore* c, cairo_t* cr)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core || !cr) return;
+    UI* u = &core->u;
+
+    /* The identical repaint dispatch the X11 idle loop runs, minus XFlush.
+       Keeping the ladder rather than always calling draw() is the whole point:
+       a full re-render on every frame is what the partial paths exist to
+       avoid, and it has been mistaken for a DSP fault before. */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const double now = ts.tv_sec + 1e-9 * ts.tv_nsec;
+
+    if (u->redraw) {
+        draw(u); u->redraw = 0; u->dirty = 0; u->meter_dirty = 0;
+    } else if (u->hover_dirty) {
+        const int ids[2] = { u->hover_from, u->hover_to };
+        draw_partial(u, ids, 2); u->hover_dirty = 0;
+    } else if (u->part_dirty) {
+        draw_partial(u, &u->part_id, 1); u->part_dirty = 0;
+    } else if (u->dirty) {
+        blit_only(u); u->dirty = 0;
+    } else if (u->meter_dirty) {
+        if (now - u->idle_last_meter >= 1.0 / 30.0) {
+            draw_meter(u); u->meter_dirty = 0; u->idle_last_meter = now;
+        }
+    }
+
+    cairo_surface_flush(u->surf);
+    cairo_save(cr);
+    cairo_set_source_surface(cr, u->surf, 0, 0);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_paint(cr);
+    cairo_restore(cr);
+}
+
+void otr_core_mouse_down(OtrCore* c, double x, double y, int button, int clicks)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    (void)clicks;
+    if (!core) return;
+    /* Double-click detection is done inside on_press from the timestamp, the
+       same way it is under X11, so the platform's own click count is ignored
+       deliberately -- two mechanisms would disagree at the boundary. */
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const unsigned long ms =
+        (unsigned long)(ts.tv_sec * 1000ull + ts.tv_nsec / 1000000ull);
+    on_press(&core->u, (int)x, (int)y, (unsigned)button, 0, ms);
+}
+
+void otr_core_mouse_up(OtrCore* c, double x, double y, int button)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    (void)x; (void)y; (void)button;
+    if (core) on_release(&core->u);
+}
+
+void otr_core_mouse_move(OtrCore* c, double x, double y, int buttons_held)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    (void)buttons_held;
+    if (core) on_motion(&core->u, (int)x, (int)y, 0);
+}
+
+void otr_core_scroll(OtrCore* c, double x, double y, double dx, double dy)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    (void)dx;
+    if (!core || dy == 0.0) return;
+    /* X11 delivers the wheel as buttons 4 and 5, and on_press already knows
+       that, so the core speaks the same dialect rather than growing a second
+       path through the same logic. */
+    on_press(&core->u, (int)x, (int)y, dy > 0.0 ? 4u : 5u, 0, 0);
+}
+
+void otr_core_key(OtrCore* c, const char* utf8, int keycode, int shift)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return;
+    edit_key(&core->u, utf8 ? utf8 : "", utf8 ? (int)strlen(utf8) : 0,
+             keycode, shift);
+}
+
+#endif  /* OTR_GUI_CORE */
