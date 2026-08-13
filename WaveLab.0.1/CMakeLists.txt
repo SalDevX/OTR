@@ -55,7 +55,14 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # applies and otr_view_cocoa.m takes its place -- not written yet, so the AU
 # and the macOS VST3 keep showing the host's generic panel for now.
 if(APPLE)
-    set(WAVELAB_GUI_SOURCES)          # TODO: otr_view_cocoa.m
+    # otr_view_cocoa.m EXISTS and is written, but is deliberately not built:
+    # it draws by calling otr_gui_core.h, and that core has not been extracted
+    # from wavelab_gui.c yet. Adding it here before then would break the AU
+    # and the macOS VST3, which work today with the host's generic panel.
+    # One line turns it on once the core lands:
+    #   set(WAVELAB_GUI_SOURCES otr_view_cocoa.m otr_gui_core.c)
+    # and macOS will also need cairo + pixman linked statically.
+    set(WAVELAB_GUI_SOURCES)
 elseif(UNIX)
     set(WAVELAB_GUI_SOURCES otr_view_x11.c wavelab_gui.c)
 else()
