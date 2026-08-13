@@ -3226,6 +3226,15 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
     skin_load(&u->skin, bundle ? bundle : ".");
     presets_load(u);
 
+    /* port_event() decides "is this an atom?" with `format == uris.eventTransfer`,
+       and an unmapped URID is 0 -- which is exactly the format code a CONTROL
+       port uses. Under LV2 instantiate() maps the URIDs so they never collide;
+       here nothing is mapped, so without this every control value would take
+       the atom branch and return, and the panel would draw with every knob at
+       zero. It did, until this line. There are no atoms in core mode, so a
+       value nothing can ever send is the right sentinel. */
+    u->uris.eventTransfer = 0xFFFFFFFFu;
+
     u->depth = 24;
     u->ww = WIN_W; u->wh = WIN_H_ONLY;
     make_backbuf(u, WIN_W, win_h(u));

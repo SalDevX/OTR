@@ -54,23 +54,23 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # unchanged; otr_view_x11.c drives it through its own vtable. On macOS neither
 # applies and otr_view_cocoa.m takes its place -- not written yet, so the AU
 # and the macOS VST3 keep showing the host's generic panel for now.
+# WAVELAB_CAIRO_STATIC points at the prefix built by build-cairo-static.sh.
+# It is what makes a GUI possible on macOS at all: macOS ships neither cairo
+# nor pixman and a plugin cannot ask its customers to install Homebrew.
+set(WAVELAB_CAIRO_STATIC "" CACHE PATH
+    "Prefix of a static cairo build (see build-cairo-static.sh)")
+
 if(APPLE)
-    # The core now EXISTS: wavelab_gui.c compiles with -DOTR_GUI_CORE into a
-    # panel with no window system under it, verified to contain zero X11
-    # symbols and to render pixel-identically. otr_view_cocoa.m is written
-    # against it. What is still missing is not code, it is a dependency:
-    # macOS ships neither cairo nor pixman, and a customer's Mac has no
-    # Homebrew, so both must be built and linked STATICALLY first.
-    #
-    # Once they are, this is the whole change:
-    #   set(WAVELAB_GUI_SOURCES otr_view_cocoa.m wavelab_gui.c)
-    #   set_source_files_properties(wavelab_gui.c PROPERTIES
-    #                               COMPILE_DEFINITIONS OTR_GUI_CORE=1)
-    #   target_link_libraries(wavelab-impl PUBLIC <static cairo> <static pixman>)
-    #
-    # Until then the AU and macOS VST3 use the host's generic panel, which
-    # works today -- better than a plugin that will not link.
-    set(WAVELAB_GUI_SOURCES)
+    if(WAVELAB_CAIRO_STATIC)
+        # wavelab_gui.c compiled with OTR_GUI_CORE is the same panel with no
+        # window system under it; otr_view_cocoa.m puts it in an NSView.
+        set(WAVELAB_GUI_SOURCES otr_view_cocoa.m wavelab_gui.c)
+    else()
+        # No static cairo, no GUI -- and that is the right default. A macOS
+        # build without it still produces a working AU and VST3 showing the
+        # host's generic panel, which beats a plugin that will not link.
+        set(WAVELAB_GUI_SOURCES)
+    endif()
 elseif(UNIX)
     set(WAVELAB_GUI_SOURCES otr_view_x11.c wavelab_gui.c)
 else()
@@ -146,10 +146,25 @@ if(NOT MSVC)
     target_compile_options(wavelab-impl PRIVATE -Wall -Wextra)
 endif()
 
-# cairo and X11 for the panel. Only on Linux: macOS ships neither, which is the
-# real cost of the Cocoa port when it comes -- both have to be linked in
-# statically because a customer's Mac will not have them.
-if(WAVELAB_GUI_SOURCES AND UNIX AND NOT APPLE)
+# ---- the panel's own dependencies ---------------------------------------
+if(WAVELAB_GUI_SOURCES AND APPLE)
+    # The core draws with no window system; the Cocoa view presents it.
+    set_source_files_properties(wavelab_gui.c PROPERTIES
+                                COMPILE_DEFINITIONS OTR_GUI_CORE=1)
+    target_include_directories(wavelab-impl PRIVATE
+                               ${WAVELAB_CAIRO_STATIC}/include/cairo)
+    # Order matters for static archives: cairo needs pixman and png, png needs
+    # zlib. zlib is a system library on macOS, so it stays dynamic.
+    target_link_libraries(wavelab-impl PUBLIC
+        ${WAVELAB_CAIRO_STATIC}/lib/libcairo.a
+        ${WAVELAB_CAIRO_STATIC}/lib/libpixman-1.a
+        ${WAVELAB_CAIRO_STATIC}/lib/libpng16.a
+        z
+        "-framework Cocoa" "-framework CoreGraphics"
+        "-framework CoreText" "-framework CoreFoundation")
+    message(STATUS "WaveLab: GUI enabled (Cocoa + static cairo at "
+                   "${WAVELAB_CAIRO_STATIC})")
+elseif(WAVELAB_GUI_SOURCES AND UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(WLGUI REQUIRED cairo x11 xext)
     target_include_directories(wavelab-impl PRIVATE ${WLGUI_INCLUDE_DIRS})
