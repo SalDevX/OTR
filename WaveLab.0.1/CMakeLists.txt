@@ -27,6 +27,21 @@
 cmake_minimum_required(VERSION 3.21)
 project(WaveLab VERSION 0.1.0 LANGUAGES C CXX)
 
+# The AUv2 wrapper is Objective-C++, and clap-wrapper enables that language
+# from inside its own subdirectory. That is too late: CMake only emits the
+# compile rules for a language enabled in TOP-LEVEL scope, so the configure
+# succeeds, the AUv2 target is created, and then the generate step dies with
+#
+#   Missing variable is: CMAKE_OBJCXX_COMPILE_OBJECT
+#
+# which reads like a broken CMake install and is nothing of the sort. Enabling
+# both here, before clap-wrapper is pulled in, is the fix. Measured on macOS
+# 13.7.8 with CMake 4.4.0 and AppleClang 14.
+if(APPLE)
+    enable_language(OBJC)
+    enable_language(OBJCXX)
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -42,15 +57,30 @@ add_library(wavelab-impl STATIC
 target_compile_definitions(wavelab-impl PRIVATE OTR_CLAP_EXTERNAL_ENTRY=1)
 target_include_directories(wavelab-impl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-# The LV2 headers are needed only for the LV2_Descriptor type that wavelab.c
-# is written against -- header-only, and nothing links an LV2 runtime.
-find_path(LV2_INCLUDE_DIR lv2/core/lv2.h)
+# The LV2 headers are needed only for the LV2_Descriptor type that wavelab.c is
+# written against. Header-only: nothing links an LV2 runtime, and no LV2 host is
+# involved in a CLAP, a VST3 or an AU.
+#
+# They are searched for rather than assumed because the machine building the
+# Audio Unit is a Mac, where LV2 is not a system package and never will be. The
+# first version of this failed there with advice to run pacman.
+if(NOT LV2_INCLUDE_DIR AND WAVELAB_SDK_DIR
+        AND EXISTS "${WAVELAB_SDK_DIR}/lv2/core/lv2.h")
+    set(LV2_INCLUDE_DIR "${WAVELAB_SDK_DIR}")
+endif()
+if(NOT LV2_INCLUDE_DIR)
+    find_path(LV2_INCLUDE_DIR lv2/core/lv2.h)
+endif()
 if(LV2_INCLUDE_DIR)
+    message(STATUS "WaveLab: LV2 headers at ${LV2_INCLUDE_DIR}")
     target_include_directories(wavelab-impl PRIVATE ${LV2_INCLUDE_DIR})
 else()
     message(FATAL_ERROR
-        "LV2 headers not found. They are header-only; install lv2 "
-        "(pacman -S lv2 / apt install lv2-dev) or pass -DLV2_INCLUDE_DIR=...")
+        "LV2 headers not found -- they are header-only and only a type "
+        "definition is needed.\n"
+        "  macOS : they ship beside this kit; pass -DLV2_INCLUDE_DIR=<dir "
+        "containing lv2/core/lv2.h>, or put them in WAVELAB_SDK_DIR/lv2\n"
+        "  Linux : install lv2 (pacman -S lv2, apt install lv2-dev)")
 endif()
 
 # SIMD. -mavx2 -mfma is what every measurement in doc/ was taken with on x86;
@@ -90,9 +120,39 @@ endif()
 
 # ---- clap-wrapper --------------------------------------------------------
 include(FetchContent)
-set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES TRUE CACHE BOOL "fetch CLAP/VST3 SDKs")
 set(CLAP_WRAPPER_BUILD_AUV2 TRUE CACHE BOOL "build the AUv2 wrapper")
 
+# OFFLINE BUILD. Point this at a directory holding clap-wrapper, clap, vst3sdk
+# and AudioUnitSDK and nothing is downloaded at all:
+#
+#   cmake -B build -DWAVELAB_SDK_DIR=/path/to/sdks
+#
+# This exists because the machine that has to build the Audio Unit is not
+# necessarily the machine with a network connection, and "configure needs the
+# internet" is a poor thing to discover on the far side of a USB stick.
+set(WAVELAB_SDK_DIR "" CACHE PATH
+    "Directory of pre-downloaded SDKs: clap-wrapper, clap, vst3sdk, AudioUnitSDK")
+
+if(WAVELAB_SDK_DIR)
+    foreach(sdk clap-wrapper clap vst3sdk)
+        if(NOT EXISTS "${WAVELAB_SDK_DIR}/${sdk}")
+            message(FATAL_ERROR
+                "WAVELAB_SDK_DIR is set but ${WAVELAB_SDK_DIR}/${sdk} is missing.")
+        endif()
+    endforeach()
+    if(APPLE AND NOT EXISTS "${WAVELAB_SDK_DIR}/AudioUnitSDK")
+        message(FATAL_ERROR "AUv2 needs ${WAVELAB_SDK_DIR}/AudioUnitSDK")
+    endif()
+
+    set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES FALSE CACHE BOOL "" FORCE)
+    set(CLAP_SDK_ROOT      "${WAVELAB_SDK_DIR}/clap"         CACHE PATH "" FORCE)
+    set(VST3_SDK_ROOT      "${WAVELAB_SDK_DIR}/vst3sdk"      CACHE PATH "" FORCE)
+    set(AUDIOUNIT_SDK_ROOT "${WAVELAB_SDK_DIR}/AudioUnitSDK" CACHE PATH "" FORCE)
+    message(STATUS "WaveLab: OFFLINE build from ${WAVELAB_SDK_DIR}")
+    FetchContent_Declare(clap-wrapper SOURCE_DIR "${WAVELAB_SDK_DIR}/clap-wrapper")
+else()
+
+set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES TRUE CACHE BOOL "fetch CLAP/VST3 SDKs")
 FetchContent_Declare(clap-wrapper
     GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
     # Pinned to a commit, not to a branch. A parameter id or a state blob
@@ -104,6 +164,9 @@ FetchContent_Declare(clap-wrapper
     GIT_TAG        1cca996e96f29ab2be7ae9f8cfe532bbc92e1dd6
     # A commit pin cannot be shallow-cloned by ref, so no GIT_SHALLOW here.
 )
+
+endif()
+
 FetchContent_MakeAvailable(clap-wrapper)
 
 target_link_libraries(wavelab-impl PUBLIC clap clap-wrapper-extensions)
