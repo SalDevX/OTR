@@ -1,0 +1,15 @@
+# Photographic skin parts and reference images, deliberately NOT committed.
+#
+# They are byte-identical copies of files that live beside WaveLab.0.1 and are
+# untracked there too. Committing this fork's copies would add ~9 MB of new
+# binary objects to history for assets the master does not track -- against
+# 460 KB for every source file in the bundle combined.
+#
+# Nothing breaks without them: the Makefile's install rule treats skin/ as
+# optional by design, and the GUI falls back to its procedural draw per
+# missing file. Copy skin/ across from WaveLab.0.1 if you want the
+# photographic look in this build.
+skin/
+skin-test/
+*.png
+*.webp
