@@ -50,9 +50,22 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 #
 # wavelab.c is the same file the LV2 plugin is built from, unmodified. It is
 # compiled here as the DSP; wavelab_clap.c drives it.
+# The GUI. wavelab_gui.c is the existing LV2 X11/cairo panel, compiled in
+# unchanged; otr_view_x11.c drives it through its own vtable. On macOS neither
+# applies and otr_view_cocoa.m takes its place -- not written yet, so the AU
+# and the macOS VST3 keep showing the host's generic panel for now.
+if(APPLE)
+    set(WAVELAB_GUI_SOURCES)          # TODO: otr_view_cocoa.m
+elseif(UNIX)
+    set(WAVELAB_GUI_SOURCES otr_view_x11.c wavelab_gui.c)
+else()
+    set(WAVELAB_GUI_SOURCES)          # TODO: otr_view_win32.c
+endif()
+
 add_library(wavelab-impl STATIC
     wavelab_clap.c
     wavelab.c
+    ${WAVELAB_GUI_SOURCES}
 )
 target_compile_definitions(wavelab-impl PRIVATE OTR_CLAP_EXTERNAL_ENTRY=1)
 target_include_directories(wavelab-impl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -116,6 +129,21 @@ endif()
 
 if(NOT MSVC)
     target_compile_options(wavelab-impl PRIVATE -Wall -Wextra)
+endif()
+
+# cairo and X11 for the panel. Only on Linux: macOS ships neither, which is the
+# real cost of the Cocoa port when it comes -- both have to be linked in
+# statically because a customer's Mac will not have them.
+if(WAVELAB_GUI_SOURCES AND UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WLGUI REQUIRED cairo x11 xext)
+    target_include_directories(wavelab-impl PRIVATE ${WLGUI_INCLUDE_DIRS})
+    target_link_libraries(wavelab-impl PUBLIC ${WLGUI_LIBRARIES})
+    target_link_directories(wavelab-impl PUBLIC ${WLGUI_LIBRARY_DIRS})
+    target_compile_definitions(wavelab-impl PRIVATE OTR_HAVE_GUI=1)
+    message(STATUS "WaveLab: GUI enabled (X11 + cairo)")
+else()
+    message(STATUS "WaveLab: no GUI in this build -- host generic panel")
 endif()
 
 # ---- clap-wrapper --------------------------------------------------------

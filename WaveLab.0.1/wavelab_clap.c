@@ -39,10 +39,23 @@
 #include <clap/clap.h>
 #include <lv2/core/lv2.h>
 
+#include "otr_view.h"
+
 #include "ports.inc"
 #include "clap_params.inc"
 
 #define OTR_CLAP_ID "org.saldev.wavelab.v1"
+
+/* Defined further down with the rest of the GUI, but needed by process() and
+   by destroy(), which both come first. */
+typedef struct Otr Otr;
+static void gui_drain_to_host(Otr* o, const clap_output_events_t* out);
+
+/* The plugin's own directory, captured in the entry point below because that
+   is the only place CLAP offers it, and needed up here because the GUI loads
+   its skin from it. */
+static char s_bundle[1024];
+static void gui_destroy(const clap_plugin_t* p);
 
 /* wavelab.c's own entry point. Its instantiate/run/etc. are static, reached
    only through this table -- which is precisely the abstraction wanted here. */
@@ -50,7 +63,7 @@ const LV2_Descriptor* lv2_descriptor(uint32_t index);
 
 /* ---- instance ------------------------------------------------------- */
 
-typedef struct {
+struct Otr {
     clap_plugin_t         plugin;
     const clap_host_t*    host;
 
@@ -62,7 +75,23 @@ typedef struct {
     /* One float per LV2 port. The DSP holds pointers INTO this array, so a
        parameter change is a single store and needs no plumbing per block. */
     float                 ctl[N_PORTDEFS];
-} Otr;
+
+    /* ---- GUI ---------------------------------------------------------
+     * The view is created and destroyed on the main thread and never touched
+     * from audio. Values travel between the two as plain floats in ctl[]. */
+    OtrView*              view;
+    int                   view_shown;
+    clap_id               timer;
+    float                 seen[N_PORTDEFS];   /* last value pushed to the UI */
+
+    /* User gestures, main thread -> audio thread. A single-producer,
+       single-consumer ring: the GUI writes, process()/flush drains into the
+       host's event queue so automation and undo see the move. Power of two so
+       the wrap is a mask, and oversized on purpose -- dropping a knob movement
+       because a buffer filled would be a bug the user reports as "it stuck". */
+    struct { uint32_t port; float v; } q[256];
+    unsigned              q_w, q_r;
+};
 
 static const OtrParam* param_by_id(clap_id id)
 {
@@ -149,7 +178,7 @@ static void pr_flush(const clap_plugin_t* p, const clap_input_events_t* in,
                      const clap_output_events_t* out)
 {
     Otr* o = p->plugin_data;
-    (void)out;
+    gui_drain_to_host(o, out);
     const uint32_t n = in->size(in);
     for (uint32_t i = 0; i < n; i++) {
         const clap_event_header_t* h = in->get(in, i);
@@ -241,6 +270,220 @@ static bool st_load(const clap_plugin_t* p, const clap_istream_t* is)
 
 static const clap_plugin_state_t s_state = { .save = st_save, .load = st_load };
 
+
+/* ---- clap.gui --------------------------------------------------------
+ *
+ * Implemented once, here, and it lands in every format: clap-wrapper turns
+ * this same extension into VST3's IPlugView (detail/vst3/plugview.cpp) and
+ * into the AU's AUCocoaUIBase (detail/auv2/wrappedview.asinclude.mm). What is
+ * platform-specific lives behind otr_view.h and nothing here needs an #ifdef.
+ */
+
+/* UI -> host. Called on the main thread by the view when the user moves a
+   control. The value is applied immediately so the sound follows the knob,
+   and queued so the host also learns about it -- without the queue the move
+   would be inaudible to automation, undo and project save. */
+static void gui_param_from_user(void* ud, uint32_t port, float value)
+{
+    Otr* o = (Otr*)ud;
+    if (port >= (uint32_t)N_PORTDEFS) return;
+    o->ctl[port] = value;
+    o->seen[port] = value;          /* do not echo it straight back at the UI */
+
+    const unsigned w = o->q_w;
+    if ((unsigned)(w - o->q_r) < (sizeof o->q / sizeof o->q[0])) {
+        o->q[w % (sizeof o->q / sizeof o->q[0])].port = port;
+        o->q[w % (sizeof o->q / sizeof o->q[0])].v    = value;
+        __atomic_store_n(&o->q_w, w + 1, __ATOMIC_RELEASE);
+    }
+    if (o->host) {
+        const clap_host_params_t* hp =
+            o->host->get_extension(o->host, CLAP_EXT_PARAMS);
+        if (hp && hp->request_flush) hp->request_flush(o->host);
+    }
+}
+
+/* Drains that queue into the host's event stream. Called from process() and
+   from params.flush(), which are the only two places CLAP allows it. */
+static void gui_drain_to_host(Otr* o, const clap_output_events_t* out)
+{
+    if (!out) return;
+    const unsigned w = __atomic_load_n(&o->q_w, __ATOMIC_ACQUIRE);
+    const unsigned cap = (unsigned)(sizeof o->q / sizeof o->q[0]);
+    while (o->q_r != w) {
+        const unsigned i = o->q_r % cap;
+        const OtrParam* q = NULL;
+        for (int k = 0; k < OTR_NPARAMS; k++)
+            if (OTR_PARAMS[k].port == (int)o->q[i].port) { q = &OTR_PARAMS[k]; break; }
+        if (q) {
+            clap_event_param_value_t e;
+            memset(&e, 0, sizeof e);
+            e.header.size     = sizeof e;
+            e.header.time     = 0;
+            e.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            e.header.type     = CLAP_EVENT_PARAM_VALUE;
+            e.param_id   = q->id;
+            e.note_id    = -1;
+            e.port_index = -1;
+            e.channel    = -1;
+            e.key        = -1;
+            e.value      = (double)o->q[i].v;
+            out->try_push(out, &e.header);
+        }
+        o->q_r++;
+    }
+}
+
+/* The redraw tick. CLAP has no idle callback, so the host timer extension is
+   the supported way to get one; 30 ms is the cap the GUI's own meter path
+   already enforces, so asking for less would only be thrown away. */
+#define OTR_GUI_TIMER_MS 30
+
+static void gui_on_timer(const clap_plugin_t* p, clap_id id)
+{
+    Otr* o = p->plugin_data;
+    if (!o->view || id != o->timer) return;
+
+    /* Host -> UI by polling rather than by pushing from the audio thread.
+       Parameter events arrive in process(), and calling into a GUI from there
+       would be a thread-safety bug; the readouts change every block anyway, so
+       something has to sweep them. Only what actually moved is sent. */
+    for (int i = 0; i < N_PORTDEFS; i++) {
+        if (PORTS[i].type != 'C') continue;
+        if (o->ctl[i] != o->seen[i]) {
+            o->seen[i] = o->ctl[i];
+            otr_view_set_value(o->view, (uint32_t)PORTS[i].idx, o->ctl[i]);
+        }
+    }
+    otr_view_idle(o->view);
+}
+
+static const clap_plugin_timer_support_t s_timer = { .on_timer = gui_on_timer };
+
+static bool gui_is_api_supported(const clap_plugin_t* p, const char* api,
+                                 bool is_floating)
+{
+    (void)p;
+    return !is_floating && !strcmp(api, otr_view_api());
+}
+
+static bool gui_get_preferred_api(const clap_plugin_t* p, const char** api,
+                                  bool* is_floating)
+{
+    (void)p;
+    *api = otr_view_api();
+    *is_floating = false;
+    return true;
+}
+
+static bool gui_create(const clap_plugin_t* p, const char* api, bool is_floating)
+{
+    /* Deliberately does nothing but validate. The view cannot exist before
+       set_parent(), because the window it embeds into is what creates it. */
+    return gui_is_api_supported(p, api, is_floating);
+}
+
+static void gui_destroy(const clap_plugin_t* p)
+{
+    Otr* o = p->plugin_data;
+    if (o->timer != CLAP_INVALID_ID && o->host) {
+        const clap_host_timer_support_t* ht =
+            o->host->get_extension(o->host, CLAP_EXT_TIMER_SUPPORT);
+        if (ht && ht->unregister_timer) ht->unregister_timer(o->host, o->timer);
+        o->timer = CLAP_INVALID_ID;
+    }
+    if (o->view) { otr_view_destroy(o->view); o->view = NULL; }
+    o->view_shown = 0;
+}
+
+static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
+{
+    Otr* o = p->plugin_data;
+    if (!win) return false;
+    if (o->view) return true;                 /* already parented */
+
+    uintptr_t handle = 0;
+#if defined(__APPLE__)
+    handle = (uintptr_t)win->cocoa;
+#elif defined(_WIN32)
+    handle = (uintptr_t)win->win32;
+#else
+    handle = (uintptr_t)win->x11;
+#endif
+    o->view = otr_view_create(handle, s_bundle, gui_param_from_user, o);
+    if (!o->view) return false;
+
+    /* Everything the DSP currently holds, so the panel opens showing the
+       session rather than the defaults. */
+    for (int i = 0; i < N_PORTDEFS; i++) {
+        if (PORTS[i].type != 'C') continue;
+        o->seen[i] = o->ctl[i];
+        otr_view_set_value(o->view, (uint32_t)PORTS[i].idx, o->ctl[i]);
+    }
+
+    if (o->host) {
+        const clap_host_timer_support_t* ht =
+            o->host->get_extension(o->host, CLAP_EXT_TIMER_SUPPORT);
+        if (ht && ht->register_timer)
+            ht->register_timer(o->host, OTR_GUI_TIMER_MS, &o->timer);
+    }
+    return true;
+}
+
+static bool gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h)
+{
+    Otr* o = p->plugin_data;
+    if (!o->view) { *w = 1680; *h = 724; return true; }   /* before parenting */
+    otr_view_size(o->view, w, h);
+    return true;
+}
+
+/* Fixed size. The panel is a photograph of an amplifier, laid out in absolute
+   pixels; letting a host stretch it would misplace every knob. */
+static bool gui_can_resize(const clap_plugin_t* p) { (void)p; return false; }
+static bool gui_set_scale(const clap_plugin_t* p, double s) { (void)p; (void)s; return false; }
+static bool gui_set_size(const clap_plugin_t* p, uint32_t w, uint32_t h)
+{ (void)p; (void)w; (void)h; return false; }
+
+static bool gui_show(const clap_plugin_t* p)
+{
+    Otr* o = p->plugin_data;
+    if (!o->view) return false;
+    otr_view_show(o->view, 1); o->view_shown = 1;
+    return true;
+}
+
+static bool gui_hide(const clap_plugin_t* p)
+{
+    Otr* o = p->plugin_data;
+    if (!o->view) return false;
+    otr_view_show(o->view, 0); o->view_shown = 0;
+    return true;
+}
+
+static bool gui_set_transient(const clap_plugin_t* p, const clap_window_t* w)
+{ (void)p; (void)w; return false; }
+static void gui_suggest_title(const clap_plugin_t* p, const char* t)
+{ (void)p; (void)t; }
+
+static const clap_plugin_gui_t s_gui = {
+    .is_api_supported  = gui_is_api_supported,
+    .get_preferred_api = gui_get_preferred_api,
+    .create            = gui_create,
+    .destroy           = gui_destroy,
+    .set_scale         = gui_set_scale,
+    .get_size          = gui_get_size,
+    .can_resize        = gui_can_resize,
+    .get_resize_hints  = NULL,
+    .adjust_size       = NULL,
+    .set_size          = gui_set_size,
+    .set_parent        = gui_set_parent,
+    .set_transient     = gui_set_transient,
+    .suggest_title     = gui_suggest_title,
+    .show              = gui_show,
+    .hide              = gui_hide,
+};
+
 /* ---- the plugin ------------------------------------------------------ */
 
 static bool otr_init(const struct clap_plugin* p) { (void)p; return true; }
@@ -248,6 +491,7 @@ static bool otr_init(const struct clap_plugin* p) { (void)p; return true; }
 static void otr_destroy(const struct clap_plugin* p)
 {
     Otr* o = p->plugin_data;
+    gui_destroy(p);
     if (o->h && o->dsp && o->dsp->cleanup) o->dsp->cleanup(o->h);
     free(o);
 }
@@ -331,6 +575,8 @@ static const void* otr_get_extension(const struct clap_plugin* p, const char* id
     if (!strcmp(id, CLAP_EXT_PARAMS))      return &s_params;
     if (!strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &s_audio_ports;
     if (!strcmp(id, CLAP_EXT_STATE))       return &s_state;
+    if (!strcmp(id, CLAP_EXT_GUI))         return &s_gui;
+    if (!strcmp(id, CLAP_EXT_TIMER_SUPPORT)) return &s_timer;
     return NULL;
 }
 
@@ -378,8 +624,9 @@ static const clap_plugin_t* f_create(const clap_plugin_factory_t* f,
 
     Otr* o = calloc(1, sizeof *o);
     if (!o) return NULL;
-    o->host = host;
-    o->dsp  = lv2_descriptor(0);
+    o->host  = host;
+    o->timer = CLAP_INVALID_ID;
+    o->dsp   = lv2_descriptor(0);
     if (!o->dsp) { free(o); return NULL; }
 
     for (int i = 0; i < N_PORTDEFS; i++) o->ctl[i] = PORTS[i].def;
@@ -409,7 +656,11 @@ static const clap_plugin_factory_t s_factory = {
    this file into a STATIC LIBRARY and supplies the exported clap_entry symbol
    from its own one-line entry source, so it can control the export attributes
    per platform and per format. See wavelab_clap_entry.c. */
-bool otr_entry_init(const char* path) { (void)path; return true; }
+bool otr_entry_init(const char* path)
+{
+    if (path) snprintf(s_bundle, sizeof s_bundle, "%s", path);
+    return true;
+}
 void otr_entry_deinit(void) {}
 
 const void* otr_entry_get_factory(const char* id)
