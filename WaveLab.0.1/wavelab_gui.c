@@ -70,7 +70,15 @@
  * panel keeps its present size, all content shifts right by CDX, and the
  * extra 2*CDX goes into the window. GP_W and CP_W are unchanged as a result.
  */
-#define FRM 42                  /* frame margin, all four sides            */
+/* Cabinet geometry, taken from the reference artwork (1160x522 overall; amp
+   panel 1071x131 at 44,48; cab panel 1072x226 at 43,248) and scaled by PANEL
+   WIDTH: 1588 / 1071 = 1.48273. Fitting by the opening HEIGHT instead
+   stretches the frame and makes the sides wider than the top and bottom,
+   which is the opposite of the artwork -- that was the long way round to
+   these numbers. */
+#define FRM 66                  /* sides;      44 * 1.48273 = 65.2         */
+#define FRY 71                  /* top/bottom; 48 * 1.48273 = 71.2         */
+#define CDY (FRY - 42)          /* shift for the absolute y roots below    */
 #define CDX (FRM - 26)          /* content shift; 26 was the old side margin */
 
 #define WIN_W (1640 + 2 * CDX)  /* 0.1: preamp, volume pot, and the TS tone stage */
@@ -95,14 +103,14 @@
 
 /* green control panel */
 #define GP_X FRM
-#define GP_Y 42
+#define GP_Y FRY
 #define GP_W (WIN_W - 2 * GP_X)
-#define GP_H 196            /* +76: the toggles now have their OWN row inside
+#define GP_H 194            /* +76: the toggles now have their OWN row inside
                                     the panel, below the knobs. Knobs occupy 62..148
                                     and the etched line sits at GP_Y+GP_H-14, so at the
                                     old 134 there were only 20 px between them -- the
                                     toggle row was hanging off the panel onto the badge. */
-#define KNOB_Y 68                /* top of the knob bounding box         */
+#define KNOB_Y (68 + CDY)                /* top of the knob bounding box         */
 #define KNOB_D 84   /* was 52. The faceted crown and the seeded wear are
                        simply not legible below ~80 px -- at 52 the knob
                        collapsed to a dark blob and the imperfection work
@@ -121,7 +129,7 @@
                                     room. MET_Y is TOG_Y + 46 and follows. */
 
 /* voicing row */
-#define MODE_Y  272        /* +76, follows the taller panel */
+#define MODE_Y  (272 + CDY)        /* +76, follows the taller panel */
 #define MODE_W  130
 #define MODE_X0 (310 + CDX)
 #define NVOICE  4          /* here rather than beside the table: the preset
@@ -153,26 +161,26 @@
 
 /* fold-out tab for the component plate */
 #define TAB_X (380 + CDX)
-#define TAB_Y 330        /* +76, follows the taller panel */
+#define TAB_Y (330 + CDY)        /* +76, follows the taller panel */
 #define TAB_W 140
 #define TAB_H 22
 #define TAB2_X (TAB_X + TAB_W + 10)
 
 /* component plate */
 #define CP_X FRM
-#define CP_Y 298
+#define CP_Y (298 + CDY)
 #define CP_W (WIN_W - 2 * CP_X)
 #define CP_H 228
 #define COL_X0 (44 + CDX)
 #define COL_W  206
-#define ROW_Y0 404
+#define ROW_Y0 (404 + CDY)
 #define ROW_H  27
 #define LBL_W  84
 
 /* scope */
-#define SC_CTL_Y 500
+#define SC_CTL_Y (500 + CDY)
 #define SC_X FRM
-#define SC_Y 604
+#define SC_Y (604 + CDY)
 #define SC_W (WIN_W - 2 * SC_X)
 #define SC_H 120
 #define SCOPE_N 256
@@ -201,12 +209,14 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
  * same cab_mag() the DSP builds the IR from, so the curve on screen is not
  * an illustration of the filter, it IS the filter.
  */
-#define CB_Y      334                  /* top of the cab panel. The voicing
+#define CB_Y      (GP_Y + GP_H + 103)  /* 368 = 248 * 1.48273 */
+#define CB_Y_WAS  334                  /* top of the cab panel. The voicing
                                           buttons run to 314 and their blurb
                                           sits at ~330, so 298 overlapped
                                           both by 16 px. */
-#define CB_H      350
-#define WIN_H_CAB (CB_Y + CB_H + FRM)
+#define CB_H      335             /* 226 * 1.48273 */
+#define CB_H_WAS  350
+#define WIN_H_CAB (CB_Y + CB_H + FRY)
 /* The component plate is gone and the cab room no longer folds, so the
    window has exactly one height. */
 #define WIN_H_ONLY WIN_H_CAB
@@ -250,12 +260,15 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 #define CRV_PTS   220              /* points across the response curve  */
 
 /* knob block, two rows of three, to the right of the curve */
-#define CBK(i)    (1318 + CDX + (i) * 106)
+/* The right-hand column used to end flush with the cab panel's edge -- 0px
+   clear. The reference leaves 2.99% of the panel width, so pull it in. */
+#define CB_RMARGIN 32
+#define CBK(i)    (1318 - CB_RMARGIN + CDX + (i) * 106)
 #define CBR0      (CB_Y + 18)
 #define CBR1      (CB_Y + 148)
 /* REACTIVE and CABINET belong with the cabinet, not on the amp panel.
    They sit under the mic knobs, where the panel was empty. */
-#define CBSW(i)   (1340 + CDX + (i) * 124)
+#define CBSW(i)   (1340 - CB_RMARGIN + CDX + (i) * 124)
 #define CBSW_Y    (CB_Y + 256)
 
 /* 1 re-enables the oscilloscope panel and its repaint-on-frame. */
@@ -484,6 +497,8 @@ typedef enum {
     SKIN_TOLEX_1,     /* white crackle      */
     SKIN_TOLEX_2,     /* purple-blue        */
     SKIN_GRILLE,      /* seamless tile, repeated inside the baffle         */
+    SKIN_CABINET,     /* the whole cabinet: covering, corners, and the
+                         shading around both openings, as authored          */
     SKIN_N
 } SkinId;
 #define SKIN_NTOLEX 3   /* SKIN_TOLEX_0 .. SKIN_TOLEX_0 + this - 1 */
@@ -495,6 +510,7 @@ static const char* const SKIN_FILE[SKIN_N] = {
     "skin/tolex_white.png",
     "skin/tolex_blue.png",
     "skin/grille.png",
+    "skin/cabinet.png",
 };
 
 typedef struct { cairo_surface_t* s[SKIN_N]; } Skin;
@@ -1152,6 +1168,25 @@ static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk)
        protectors used to paint into their own formed radius, kept when they
        went. On a top-level window the shape mask cuts these pixels away
        entirely; embedded in a host they stay dark, which is correct there. */
+    /* The cabinet is authored artwork: the covering, the wrapped corners and
+       the shading around both openings, all in one image. It replaces the
+       procedural covering AND enclosure_frame() -- drawing either on top of it
+       only fights gradients that are already there. Falls through to the old
+       painted covering if the asset is missing, so a bundle without it still
+       renders. */
+    if (sk && sk->s[SKIN_CABINET]) {
+        const double fw = cairo_image_surface_get_width(sk->s[SKIN_CABINET]);
+        const double fh = cairo_image_surface_get_height(sk->s[SKIN_CABINET]);
+        if (fw > 1 && fh > 1) {
+            cairo_save(cr);
+            cairo_scale(cr, WIN_W / fw, WIN_H / fh);
+            cairo_set_source_surface(cr, sk->s[SKIN_CABINET], 0, 0);
+            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+            cairo_paint(cr);
+            cairo_restore(cr);
+            return;
+        }
+    }
     cairo_set_source_rgb(cr, 0.035, 0.035, 0.040);
     cairo_paint(cr);
 
@@ -1206,8 +1241,10 @@ static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk)
 
 static void green_panel(cairo_t* cr, double x, double y, double w, double h)
 {
-    cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
-    rrect(cr, x + 2, y + 3, w, h, 6); cairo_fill(cr);
+    /* No drop shadow. The cabinet artwork carries the shading around each
+       opening, so a second one drawn here landed on top of it as a hard 2px/3px
+       line down the right edge and along the bottom -- the plate read as pasted
+       on rather than seated in. */
 
     cairo_pattern_t* g = cairo_pattern_create_linear(x, y, x, y + h);
     cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.255, 0.185);
@@ -1813,7 +1850,7 @@ static void draw_scope(cairo_t* cr, UI* u)
 /* Rides with the amp row, or it drifts out from under the knobs it belongs to. */
 #define MET_X (1418 - AG_DX + CDX)
 /* the strip between the knob values and the etched maker line */
-#define MET_Y 200
+#define MET_Y (200 + CDY)
 #define MET_W 66
 #define MET_H 9
 #define MET_GAP 14
@@ -2237,8 +2274,7 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
    exactly rather than approximating it. */
 static void cab_panel_ground(cairo_t* cr)
 {
-    cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
-    rrect(cr, CP_X + 2, CB_Y + 3, CP_W, CB_H, 6); cairo_fill(cr);
+    /* Same as green_panel(): the artwork owns the shading now. */
     cairo_pattern_t* pg = cairo_pattern_create_linear(0, CB_Y, 0, CB_Y + CB_H);
     cairo_pattern_add_color_stop_rgb(pg, 0.0, 0.140, 0.145, 0.150);
     cairo_pattern_add_color_stop_rgb(pg, 1.0, 0.088, 0.092, 0.096);
@@ -2572,7 +2608,10 @@ static void draw(UI* u)
     cairo_line_to(cr, GP_X + GP_W - 40, ey - 4);
     cairo_stroke(cr);
 
-    badge(cr, GP_X, 252, 260, 68);
+    /* Below the amp panel, not overlapping it. This was an absolute 252,
+       which sat 14px clear when the panel ended at 238 -- once the panel moved
+       down the plate's chrome bezel ended up ON it. Tied to the panel now. */
+    badge(cr, GP_X, GP_Y + GP_H + 14, 260, 68);
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10);
@@ -2623,7 +2662,9 @@ static void draw(UI* u)
        The hint also used to be shortened, or dropped entirely, to stay clear
        of the diagnostic line on the same baseline. That line is gone too, so
        the full hint always fits and always shows. */
-    const double hint_x = 58.0;
+    /* Was an absolute 58, which is 16px inside a 42px margin. The margin is
+       wider now, and 58 put the hint out on the cabinet frame itself. */
+    const double hint_x = GP_X + 16.0;
     {
         const char* hint =
             "drag a knob  \xe2\x80\xa2  double-click to type a value  "
