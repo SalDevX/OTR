@@ -131,7 +131,8 @@
 /* voicing row */
 #define MODE_Y  (272 + CDY)        /* +76, follows the taller panel */
 #define MODE_W  130
-#define MODE_X0 (310 + CDX)
+/* Hard left, in the space the OnTheRoad plate used to occupy. */
+#define MODE_X0 GP_X
 #define NVOICE  4          /* here rather than beside the table: the preset
                               strap's x derives from where this row ends */
 #define MODE_GAP 8
@@ -155,7 +156,9 @@
 #define PRE_PAD     10
 #define PRE_H       28
 #define PRE_Y       MODE_Y
-#define PRE_X0      (MODE_X0 + NVOICE_SPAN + 44)
+/* Hard right, flush with the panels above and below, rather than trailing
+   the voicing row across the middle. */
+#define PRE_X0      (GP_X + GP_W - PRE_STRAP_W)
 #define PRE_STRAP_W (NPRESET * PRE_SLOT_W + (NPRESET - 1) * PRE_GAP + 2 * PRE_PAD)
 #define PRE_SLOT_X(k) (PRE_X0 + PRE_PAD + (k) * (PRE_SLOT_W + PRE_GAP))
 
@@ -533,6 +536,26 @@ static const char* const SKIN_FILE[SKIN_N] = {
    the red panel, and picking them separately would only offer combinations
    nobody drew. One index chooses both. */
 #define OTR_NTHEME 3
+
+/* Text drawn ON THE CABINET, as opposed to on a panel. The cream cabinet
+   wants dark ink; on the black and cobalt ones the same grey is all but
+   invisible, which is what VOICING, PRESETS and the hint lines became the
+   moment the dark finishes arrived. */
+static void cab_ink(cairo_t* cr, int th, double a)
+{
+    if (th == 0) cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, a);
+    else         cairo_set_source_rgba(cr, 0.84, 0.85, 0.82, a);
+}
+
+/* The accent for a SELECTED button: the amp facing's own hue. Sampled from the
+   artwork and brought to a common weight rather than copied literally -- the
+   red facing is rgb(227,5,5) at its centre, and a button that bright reads as
+   a warning light rather than a selection. */
+static const double THEME_ACCENT[OTR_NTHEME][6] = {
+    { 0.075, 0.290, 0.205,   0.032, 0.150, 0.108 },  /* green  */
+    { 0.400, 0.045, 0.040,   0.200, 0.020, 0.018 },  /* red    */
+    { 0.105, 0.215, 0.290,   0.050, 0.105, 0.150 },  /* cobalt */
+};
 static const int THEME_CAB[OTR_NTHEME]   = { SKIN_CABINET, SKIN_CABINET_1, SKIN_CABINET_2 };
 static const int THEME_FACE[OTR_NTHEME]  = { 0 /*green*/,  1 /*red*/,      2 /*cobalt*/ };
 
@@ -1415,7 +1438,7 @@ static void preset_strap(cairo_t* cr, UI* u)
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 9);
-    cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, 0.85);
+    cab_ink(cr, u->tolex_i, 0.85);
     cairo_move_to(cr, x, y - 12);
     cairo_show_text(cr, "PRESETS");
 
@@ -1459,7 +1482,7 @@ static void preset_strap(cairo_t* cr, UI* u)
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 10);
-    cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, 0.85);
+    cab_ink(cr, u->tolex_i, 0.85);
     cairo_move_to(cr, x, y + h + 16);
     cairo_show_text(cr, "click recalls  \xe2\x80\xa2  Shift-click stores  "
                         "\xe2\x80\xa2  right-click clears");
@@ -1475,6 +1498,10 @@ static int preset_hit(int mx, int my)
     return -1;
 }
 
+/* The chrome name plate. Not drawn any more -- the cabinet artwork carries
+   the name -- but kept: it is the only chrome-bezel-with-inset-panel in the
+   file and is the obvious starting point if a badge returns elsewhere. */
+__attribute__((unused))
 static void badge(cairo_t* cr, double x, double y, double w, double h)
 {
     chrome(cr, x, y, w, h, 5);
@@ -2659,14 +2686,13 @@ static void draw(UI* u)
     cairo_line_to(cr, GP_X + GP_W - 40, ey - 4);
     cairo_stroke(cr);
 
-    /* Below the amp panel, not overlapping it. This was an absolute 252,
-       which sat 14px clear when the panel ended at 238 -- once the panel moved
-       down the plate's chrome bezel ended up ON it. Tied to the panel now. */
-    badge(cr, GP_X, GP_Y + GP_H + 14, 260, 68);
+    /* The OnTheRoad plate that used to sit here is gone. The cabinet artwork
+       carries the name on the finishes that want it, and the space it freed on
+       the left is where the VOICING row now starts. */
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10);
-    cairo_set_source_rgb(cr, 0.29, 0.28, 0.24);
+    cab_ink(cr, u->tolex_i, 1.0);
     cairo_move_to(cr, MODE_X0, MODE_Y - 12);
     cairo_show_text(cr, "VOICING");
 
@@ -2677,8 +2703,10 @@ static void draw(UI* u)
         chrome(cr, x, MODE_Y, MODE_W, 28, 5);
         if (sel) {
             cairo_pattern_t* g = cairo_pattern_create_linear(x, MODE_Y, x, MODE_Y + 28);
-            cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.290, 0.205);
-            cairo_pattern_add_color_stop_rgb(g, 1.0, 0.032, 0.150, 0.108);
+            const double* ac = THEME_ACCENT[(u->tolex_i >= 0 &&
+                               u->tolex_i < OTR_NTHEME) ? u->tolex_i : 0];
+            cairo_pattern_add_color_stop_rgb(g, 0.0, ac[0], ac[1], ac[2]);
+            cairo_pattern_add_color_stop_rgb(g, 1.0, ac[3], ac[4], ac[5]);
             rrect(cr, x + 2, MODE_Y + 2, MODE_W - 4, 24, 3);
             cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
         } else {
@@ -2694,7 +2722,7 @@ static void draw(UI* u)
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 10);
-    cairo_set_source_rgba(cr, 0.30, 0.29, 0.25, 0.85);
+    cab_ink(cr, u->tolex_i, 0.85);
     cairo_move_to(cr, MODE_X0, MODE_Y + 44);
     cairo_show_text(cr, act >= 0 ? VOICINGS[act].blurb
                                  : "CUSTOM \xe2\x80\x94 components edited by hand");
@@ -2705,7 +2733,7 @@ static void draw(UI* u)
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 9.5);
-    cairo_set_source_rgba(cr, 0.32, 0.31, 0.27, 0.9);
+    cab_ink(cr, u->tolex_i, 0.9);
     const int fy = win_h(u) - 14;
     /* This used to derive from the bottom-left corner protector's footprint
        so the text could not slide under it. The protectors are gone, so it
