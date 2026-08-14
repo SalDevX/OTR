@@ -195,3 +195,12 @@ void otr_view_set_resize_fn(OtrView* v, OtrViewResizeFn fn, void* userdata)
 {
     (void)v; (void)fn; (void)userdata;
 }
+
+/* No fallback tick on X11. The Linux CLAP host implements clap.timer-support,
+   and the X11 standalone routes it through its own event loop, so a second
+   clock here would only race the first. */
+void otr_view_start_tick(OtrView* v, unsigned ms, OtrViewTickFn fn, void* ud)
+{
+    (void)v; (void)ms; (void)fn; (void)ud;
+}
+void otr_view_stop_tick(OtrView* v) { (void)v; }

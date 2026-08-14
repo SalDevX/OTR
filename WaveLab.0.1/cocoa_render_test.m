@@ -81,6 +81,26 @@ static const clap_host_t s_host = {
     .request_callback= host_noop,
 };
 
+/* An empty event list, which is all process() needs here. */
+static uint32_t ev_size(const clap_input_events_t* l) { (void)l; return 0; }
+static const clap_event_header_t* ev_get(const clap_input_events_t* l, uint32_t i)
+{ (void)l; (void)i; return NULL; }
+static bool ev_push(const clap_output_events_t* l, const clap_event_header_t* e)
+{ (void)l; (void)e; return true; }
+
+/* A cheap fingerprint of what the panel currently looks like. */
+static unsigned long render_hash(NSView* pv)
+{
+    NSBitmapImageRep* rep = [pv bitmapImageRepForCachingDisplayInRect:pv.bounds];
+    if (!rep) return 0;
+    [pv cacheDisplayInRect:pv.bounds toBitmapImageRep:rep];
+    const unsigned char* b = [rep bitmapData];
+    const NSInteger n = [rep bytesPerRow] * [rep pixelsHigh];
+    unsigned long h = 1469598103934665603UL;          /* FNV-1a */
+    for (NSInteger i = 0; i < n; i += 7) { h ^= b[i]; h *= 1099511628211UL; }
+    return h;
+}
+
 #define DIE(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); return 2; } while (0)
 
 int main(int argc, char** argv)
@@ -258,6 +278,65 @@ int main(int argc, char** argv)
             printf("  grip guard  drag from panel centre did not resize: ok\n");
         }
         g->set_size(p, w, ht);
+
+        /* THE METERS. The one thing that only ever travels host -> UI, so it is
+           the only thing that stops when the panel has no clock -- which is
+           exactly what happens in the AU and the standalone, where
+           clap-wrapper's register_timer is `return false;`. Knobs keep working
+           there because they repaint from their own mouse handler, so the
+           symptom arrives as "the meters are broken" rather than "there are no
+           ticks".
+
+           This host declines clap.timer-support too (host_get_ext returns only
+           CLAP_EXT_GUI), which makes it precisely the case that was broken: if
+           the fallback tick is not running, nothing below changes a pixel. */
+        {
+            const unsigned long before = render_hash(pv);
+
+            enum { NB = 512 };
+            static float inbuf[NB], outbuf[NB];
+            float* inp[1]  = { inbuf };
+            float* outp[1] = { outbuf };
+            clap_audio_buffer_t ab_in, ab_out;
+            memset(&ab_in, 0, sizeof ab_in); memset(&ab_out, 0, sizeof ab_out);
+            ab_in.data32  = inp;  ab_in.channel_count  = 1;
+            ab_out.data32 = outp; ab_out.channel_count = 1;
+
+            clap_input_events_t  ine  = { .ctx = NULL, .size = ev_size, .get = ev_get };
+            clap_output_events_t oute = { .ctx = NULL, .try_push = ev_push };
+
+            clap_process_t pr;
+            memset(&pr, 0, sizeof pr);
+            pr.frames_count       = NB;
+            pr.audio_inputs       = &ab_in;   pr.audio_inputs_count  = 1;
+            pr.audio_outputs      = &ab_out;  pr.audio_outputs_count = 1;
+            pr.in_events          = &ine;     pr.out_events          = &oute;
+
+            if (!p->activate(p, 48000.0, 1, NB)) DIE("activate\n");
+            p->start_processing(p);
+            for (int blk = 0; blk < 40; blk++) {
+                for (int i = 0; i < NB; i++)
+                    inbuf[i] = 0.8f * sinf(2.0f * (float)M_PI * 220.0f *
+                                           (float)(blk * NB + i) / 48000.0f);
+                p->process(p, &pr);
+            }
+            p->stop_processing(p);
+
+            /* Let the tick run. 0.4s against a 30 ms period is a dozen or so
+               firings -- generous, because a test that fails on timing rather
+               than on behaviour is worse than no test. */
+            [[NSRunLoop currentRunLoop]
+                runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.4]];
+
+            const unsigned long after = render_hash(pv);
+            printf("  meters      panel %s after 40 blocks of audio\n",
+                   before == after ? "UNCHANGED" : "updated");
+            if (before == after)
+                DIE("the panel never changed after audio -- nothing is driving "
+                    "host->UI updates, so the meters are frozen (and host "
+                    "automation would not move a knob either)\n");
+            p->deactivate(p);
+        }
 
         /* Force the panel through its real drawRect: and keep what came out. */
         NSBitmapImageRep* rep = [pv bitmapImageRepForCachingDisplayInRect:pv.bounds];

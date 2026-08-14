@@ -86,6 +86,26 @@ double   otr_view_get_zoom(OtrView*);
 typedef void (*OtrViewResizeFn)(void* userdata, uint32_t w, uint32_t h);
 void     otr_view_set_resize_fn(OtrView*, OtrViewResizeFn, void* userdata);
 
+/* ---- the repaint tick, when the host will not provide one -----------
+ *
+ * CLAP has no idle callback; the supported way to get one is the host's
+ * clap.timer-support extension. Two of the four hosts this ships into simply
+ * decline it -- in clap-wrapper, AUv2's register_timer is `return false;`
+ * outright, and the standalone's is `return false` everywhere except Linux/X11.
+ *
+ * Nothing about that is visible while using the panel, because every knob
+ * repaints from its own mouse handler. What stops is everything travelling the
+ * other way: the IN and OUT meters sit frozen, and host automation never moves
+ * a control. It reads as "the meters are broken in the AU" and is really "this
+ * plugin has no clock in the AU".
+ *
+ * So the view can run its own. Only started when the host refuses, so where
+ * clap.timer-support exists it stays the single source of ticks rather than
+ * two clocks racing to repaint the same panel. */
+typedef void (*OtrViewTickFn)(void* userdata);
+void     otr_view_start_tick(OtrView*, unsigned ms, OtrViewTickFn, void* userdata);
+void     otr_view_stop_tick(OtrView*);
+
 /* Largest zoom at which the panel fits `w` x `h` of container, clamped to the
    range the panel stays usable in. Pass 0 for a dimension not to constrain.
    Returns the zoom without applying it, so a caller can negotiate a size with

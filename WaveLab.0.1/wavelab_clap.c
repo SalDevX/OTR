@@ -362,10 +362,10 @@ static void gui_drain_to_host(Otr* o, const clap_output_events_t* out)
    already enforces, so asking for less would only be thrown away. */
 #define OTR_GUI_TIMER_MS 30
 
-static void gui_on_timer(const clap_plugin_t* p, clap_id id)
+/* One tick of the panel, whoever is driving the clock. */
+static void gui_tick(Otr* o)
 {
-    Otr* o = p->plugin_data;
-    if (!o->view || id != o->timer) return;
+    if (!o->view) return;
 
     /* Host -> UI by polling rather than by pushing from the audio thread.
        Parameter events arrive in process(), and calling into a GUI from there
@@ -380,6 +380,16 @@ static void gui_on_timer(const clap_plugin_t* p, clap_id id)
     }
     otr_view_idle(o->view);
 }
+
+static void gui_on_timer(const clap_plugin_t* p, clap_id id)
+{
+    Otr* o = p->plugin_data;
+    if (id != o->timer) return;
+    gui_tick(o);
+}
+
+/* The same tick, called by the view's own timer when the host has none. */
+static void gui_tick_from_view(void* userdata) { gui_tick((Otr*)userdata); }
 
 static const clap_plugin_timer_support_t s_timer = { .on_timer = gui_on_timer };
 
@@ -415,7 +425,11 @@ static void gui_destroy(const clap_plugin_t* p)
         if (ht && ht->unregister_timer) ht->unregister_timer(o->host, o->timer);
         o->timer = CLAP_INVALID_ID;
     }
-    if (o->view) { otr_view_destroy(o->view); o->view = NULL; }
+    if (o->view) {
+        otr_view_stop_tick(o->view);
+        otr_view_destroy(o->view);
+        o->view = NULL;
+    }
     o->view_shown = 0;
 }
 
@@ -486,11 +500,27 @@ static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
         if (hg && hg->request_resize && vw && vh) hg->request_resize(o->host, vw, vh);
     }
 
+    /* Ask the host for a clock, and run our own if it will not give one.
+     *
+     * clap-wrapper's AUv2 register_timer is `return false;` outright, and its
+     * standalone returns false everywhere except Linux/X11. Without a fallback
+     * the panel simply has no clock in those two: nothing that travels
+     * host -> UI ever arrives, so the IN and OUT meters sit frozen and host
+     * automation never moves a control, while every knob still works under the
+     * mouse because that repaints from its own handler. It reads as "the
+     * meters are broken in the AU" and is really "there are no ticks here".
+     *
+     * The host's timer is preferred when it exists, so the two never race. */
+    int have_timer = 0;
     if (o->host) {
         const clap_host_timer_support_t* ht =
             o->host->get_extension(o->host, CLAP_EXT_TIMER_SUPPORT);
         if (ht && ht->register_timer)
-            ht->register_timer(o->host, OTR_GUI_TIMER_MS, &o->timer);
+            have_timer = ht->register_timer(o->host, OTR_GUI_TIMER_MS, &o->timer);
+    }
+    if (!have_timer) {
+        o->timer = CLAP_INVALID_ID;
+        otr_view_start_tick(o->view, OTR_GUI_TIMER_MS, gui_tick_from_view, o);
     }
     return true;
 }

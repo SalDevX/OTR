@@ -588,6 +588,7 @@ static int otr_buttons_held(NSEvent* e)
 struct OtrView {
     OtrPanelView* view;
     OtrCore*      core;
+    NSTimer*      tick;          /* only when the host provides no timer */
 };
 
 const char* otr_view_api(void) { return CLAP_WINDOW_API_COCOA; }
@@ -671,6 +672,7 @@ OtrView* otr_view_create(uintptr_t parent, const char* bundle,
 void otr_view_destroy(OtrView* v)
 {
     if (!v) return;
+    otr_view_stop_tick(v);
     if (v->view) {
         [[NSNotificationCenter defaultCenter] removeObserver:v->view];
         [v->view removeFromSuperview];
@@ -726,6 +728,33 @@ void otr_view_set_zoom(OtrView* v, double zoom)
 double otr_view_get_zoom(OtrView* v)
 {
     return (v && v->view) ? [v->view pointScale] : 1.0;
+}
+
+void otr_view_start_tick(OtrView* v, unsigned ms, OtrViewTickFn fn, void* userdata)
+{
+    if (!v || !fn || !ms) return;
+    otr_view_stop_tick(v);
+
+    /* NSRunLoopCommonModes, not the default mode. A timer in the default mode
+       stops during modal tracking -- which includes dragging the window and
+       holding a menu open -- so the meters would freeze for exactly as long as
+       the user was interacting with the window and then jump. */
+    v->tick = [NSTimer timerWithTimeInterval:(double)ms / 1000.0
+                                     repeats:YES
+                                       block:^(NSTimer* t) {
+                                           (void)t;
+                                           fn(userdata);
+                                       }];
+    [[NSRunLoop mainRunLoop] addTimer:v->tick forMode:NSRunLoopCommonModes];
+}
+
+void otr_view_stop_tick(OtrView* v)
+{
+    if (!v || !v->tick) return;
+    /* Invalidate, or it keeps firing into a plugin that has been destroyed --
+       the run loop holds the timer, not us. */
+    [v->tick invalidate];
+    v->tick = nil;
 }
 
 void otr_view_set_resize_fn(OtrView* v, OtrViewResizeFn fn, void* userdata)
