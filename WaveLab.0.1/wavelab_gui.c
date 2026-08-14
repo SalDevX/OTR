@@ -156,9 +156,10 @@
 #define PRE_PAD     10
 #define PRE_H       28
 #define PRE_Y       MODE_Y
-/* Hard right, flush with the panels above and below, rather than trailing
-   the voicing row across the middle. */
-#define PRE_X0      (GP_X + GP_W - PRE_STRAP_W)
+/* Right-hand side, but held off the edge -- flush with the panels looked
+   pinned to the corner. */
+#define PRE_INSET   90
+#define PRE_X0      (GP_X + GP_W - PRE_STRAP_W - PRE_INSET)
 #define PRE_STRAP_W (NPRESET * PRE_SLOT_W + (NPRESET - 1) * PRE_GAP + 2 * PRE_PAD)
 #define PRE_SLOT_X(k) (PRE_X0 + PRE_PAD + (k) * (PRE_SLOT_W + PRE_GAP))
 
@@ -556,6 +557,35 @@ static const double THEME_ACCENT[OTR_NTHEME][6] = {
     { 0.400, 0.045, 0.040,   0.200, 0.020, 0.018 },  /* red    */
     { 0.105, 0.215, 0.290,   0.050, 0.105, 0.150 },  /* cobalt */
 };
+
+/* The cab plate, tinted toward the finish. Kept close to neutral on purpose:
+   it carries the room view, the response curve and nine controls, and a plate
+   as saturated as the amp facing would fight all of them. */
+static const double THEME_CAB_GROUND[OTR_NTHEME][6] = {
+    { 0.118, 0.152, 0.138,   0.072, 0.100, 0.090 },  /* green  */
+    { 0.162, 0.128, 0.126,   0.104, 0.080, 0.079 },  /* red    */
+    { 0.120, 0.142, 0.168,   0.074, 0.090, 0.110 },  /* cobalt */
+};
+
+/* The response trace. A LIT version of the accent -- it has to sit on the dark
+   plate and stay readable at one pixel wide, which the button fill would not. */
+/* A selected CAB/MIC segment. Brighter than the voicing button's fill, because
+   it sits on the dark cab plate rather than on the cabinet. */
+static const double THEME_SEG[OTR_NTHEME][3] = {
+    { 0.240, 0.400, 0.280 },   /* green  */
+    { 0.460, 0.170, 0.150 },   /* red    */
+    { 0.190, 0.320, 0.450 },   /* cobalt */
+};
+
+static const double THEME_TRACE[OTR_NTHEME][3] = {
+    { 0.45, 0.85, 0.55 },   /* green  */
+    { 0.95, 0.48, 0.42 },   /* red    */
+    { 0.45, 0.74, 0.96 },   /* cobalt */
+};
+
+/* Takes the index, not the UI, because these tables are defined well before
+   the struct is. */
+static int theme_of(int t) { return (t >= 0 && t < OTR_NTHEME) ? t : 0; }
 static const int THEME_CAB[OTR_NTHEME]   = { SKIN_CABINET, SKIN_CABINET_1, SKIN_CABINET_2 };
 static const int THEME_FACE[OTR_NTHEME]  = { 0 /*green*/,  1 /*red*/,      2 /*cobalt*/ };
 
@@ -2120,10 +2150,13 @@ static int cb_mic_hit(const UI* u, int mx, int my)
 }
 
 static void cb_seg(cairo_t* cr, double x, double y, const char* s,
-                   int on, int hov)
+                   int on, int hov, int th)
 {
     chrome(cr, x, y, SEL_W, SEL_H, 4);
-    if (on) cairo_set_source_rgb(cr, 0.24, 0.40, 0.28);
+    if (on) {
+        const double* sg = THEME_SEG[theme_of(th)];
+        cairo_set_source_rgb(cr, sg[0], sg[1], sg[2]);
+    }
     else    cairo_set_source_rgba(cr, 0.10, 0.10, 0.10, hov ? 0.34 : 0.56);
     rrect(cr, x + 2, y + 2, SEL_W - 4, SEL_H - 4, 3);
     cairo_fill(cr);
@@ -2326,7 +2359,10 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
 
         /* the curve */
         cairo_set_line_width(cr, 1.8);
-        cairo_set_source_rgb(cr, 0.45, 0.85, 0.55);
+        {
+            const double* tr = THEME_TRACE[theme_of(u ? u->tolex_i : 0)];
+            cairo_set_source_rgb(cr, tr[0], tr[1], tr[2]);
+        }
         for (int i = 0; i <= CRV_PTS; i++) {
             const double x = CRV_X + CRV_W * i / (double)CRV_PTS;
             const double y = CRV_Y + CRV_H / 2.0 - u->crv[i] * (CRV_H - 20) / 60.0;
@@ -2344,12 +2380,13 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
    down under a control it is repainting. Fixed coordinates and a fixed
    source, so painting it again under a clip reproduces the full render
    exactly rather than approximating it. */
-static void cab_panel_ground(cairo_t* cr)
+static void cab_panel_ground(cairo_t* cr, const UI* u)
 {
     /* Same as green_panel(): the artwork owns the shading now. */
+    const double* cg = THEME_CAB_GROUND[theme_of(u ? u->tolex_i : 0)];
     cairo_pattern_t* pg = cairo_pattern_create_linear(0, CB_Y, 0, CB_Y + CB_H);
-    cairo_pattern_add_color_stop_rgb(pg, 0.0, 0.140, 0.145, 0.150);
-    cairo_pattern_add_color_stop_rgb(pg, 1.0, 0.088, 0.092, 0.096);
+    cairo_pattern_add_color_stop_rgb(pg, 0.0, cg[0], cg[1], cg[2]);
+    cairo_pattern_add_color_stop_rgb(pg, 1.0, cg[3], cg[4], cg[5]);
     rrect(cr, CP_X, CB_Y, CP_W, CB_H, 6);
     cairo_set_source(cr, pg); cairo_fill(cr); cairo_pattern_destroy(pg);
     cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
@@ -2363,7 +2400,7 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     CabGeom  g; cab_geom(q.cab, &g);
 
     /* ---- panel ---------------------------------------------------- */
-    cab_panel_ground(cr);
+    cab_panel_ground(cr, u);
 
     /* ---- the room ------------------------------------------------- */
     if (!u->room_bg || u->room_cab != q.cab) {
@@ -2536,8 +2573,8 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         const int cabi = (int)(u->vals[67] + 0.5f), mici = (int)(u->vals[68] + 0.5f);
         for (int i = 0; i < 3; i++) {
             const double x = CRV_X + 74 + i * (SEL_W + 8);
-            cb_seg(cr, x, SEL_CY, CAB_NAMES[i], i == cabi, hov == i);
-            cb_seg(cr, x, SEL_MY, MIC_NAMES[i], i == mici, hov == 10 + i);
+            cb_seg(cr, x, SEL_CY, CAB_NAMES[i], i == cabi, hov == i, u->tolex_i);
+            cb_seg(cr, x, SEL_MY, MIC_NAMES[i], i == mici, hov == 10 + i, u->tolex_i);
         }
     }
 
@@ -2563,7 +2600,7 @@ static void partial_ground(cairo_t* cr, UI* u)
                 (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
                     ? THEME_FACE[u->tolex_i] : 0);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
-    cab_panel_ground(cr);
+    cab_panel_ground(cr, u);
 }
 
 static void draw_partial(UI* u, const int* ids, int count)
