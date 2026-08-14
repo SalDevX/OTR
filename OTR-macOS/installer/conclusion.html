@@ -1,0 +1,17 @@
+<html><head><meta charset="utf-8"><style>
+body { font: 13px -apple-system, "Helvetica Neue", sans-serif; color:#222;
+       margin: 14px 16px; line-height: 1.5; }
+h2   { font-size: 15px; margin: 0 0 10px 0; }
+.n   { color:#666; font-size: 12px; margin-top: 14px; }
+code { font: 11px ui-monospace, Menlo, monospace; background:#f0f0ee;
+       padding: 1px 4px; border-radius: 3px; }
+</style></head><body>
+<h2>Installed</h2>
+<p>If your DAW was open during the install, quit it fully and reopen it so it
+rescans &mdash; most hosts only look for new plugins at startup.</p>
+<p class="n">Logic and GarageBand cache their Audio Unit list. If the plugin
+does not appear, the validation cache may need clearing:
+<code>killall -9 AudioComponentRegistrar</code>, then reopen the host.</p>
+<p class="n">The panel resizes: drag the bottom-right corner of the plugin
+window, or the host window itself.</p>
+</body></html>
