@@ -188,3 +188,10 @@ double otr_view_zoom_to_fit(OtrView* v, uint32_t w, uint32_t h)
     (void)v; (void)w; (void)h;
     return 1.0;
 }
+
+/* No grip on X11: the host negotiates size properly here through clap.gui, so
+   there is nothing for the plugin to ask for and nothing to draw. */
+void otr_view_set_resize_fn(OtrView* v, OtrViewResizeFn fn, void* userdata)
+{
+    (void)v; (void)fn; (void)userdata;
+}

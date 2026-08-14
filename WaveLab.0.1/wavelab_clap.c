@@ -418,6 +418,20 @@ static void gui_destroy(const clap_plugin_t* p)
     o->view_shown = 0;
 }
 
+/* The view has resized itself and wants the host window to match. This is the
+   only resize path an Audio Unit has: AUv2 defines no way for a host to offer
+   a drag, so REAPER sizes the AU's view once at creation and never again, and
+   without this the panel is fixed no matter how correctly it follows its
+   container. clap-wrapper turns it into [nsview setFrame:] for the AU, into
+   IPlugFrame::resizeView for VST3, and CLAP hosts handle it natively. */
+static void gui_resize_from_view(void* userdata, uint32_t w, uint32_t h)
+{
+    Otr* o = (Otr*)userdata;
+    if (!o || !o->host) return;
+    const clap_host_gui_t* hg = o->host->get_extension(o->host, CLAP_EXT_GUI);
+    if (hg && hg->request_resize) hg->request_resize(o->host, w, h);
+}
+
 static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
 {
     Otr* o = p->plugin_data;
@@ -446,6 +460,16 @@ static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
     /* A remembered zoom wins over auto-fit: the user chose it. Auto-fit is the
        fallback for a panel that has never been sized on this machine. */
     if (o->zoom_saved > 0.0f) otr_view_set_zoom(o->view, o->zoom_saved);
+
+    /* Let the view ask for room. Only wired when the host can actually act on
+       it -- with no clap.gui host extension the grip would resize the panel
+       inside a window that never follows, which is worse than no grip. */
+    {
+        const clap_host_gui_t* hg = o->host
+            ? o->host->get_extension(o->host, CLAP_EXT_GUI) : NULL;
+        if (hg && hg->request_resize)
+            otr_view_set_resize_fn(o->view, gui_resize_from_view, o);
+    }
 
     /* Tell the host the size we settled on, if it differs from the one it
        built the window at. Without this the auto-fit shrinks the VIEW inside a

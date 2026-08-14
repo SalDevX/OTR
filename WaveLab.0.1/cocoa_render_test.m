@@ -37,15 +37,36 @@
 
 #include <clap/clap.h>
 
+static void host_noop(const clap_host_t* h) { (void)h; }
+
+/* A host that CAN give the plugin room. The grip is only wired when this
+   exists, so without it the resize path is never exercised at all. */
+static uint32_t g_req_w, g_req_h; static int g_req_n;
+static bool host_request_resize(const clap_host_t* h, uint32_t w, uint32_t ht)
+{
+    (void)h; g_req_w = w; g_req_h = ht; g_req_n++;
+    return true;
+}
+static bool host_res_true(const clap_host_t* h) { (void)h; return true; }
+static void host_gui_closed(const clap_host_t* h, bool d) { (void)h; (void)d; }
+static const clap_host_gui_t s_host_gui = {
+    .resize_hints_changed = host_noop,
+    .request_resize       = host_request_resize,
+    .request_show         = host_res_true,
+    .request_hide         = host_res_true,
+    .closed               = host_gui_closed,
+};
+
 /* The smallest host that satisfies the handshake. Every extension request is
    declined: the panel must come up without timer support, without params
    flushing, without anything optional, because that is the weakest host it
    will ever meet and it should degrade to "draws correctly, does not tick". */
 static const void* host_get_ext(const clap_host_t* h, const char* id)
 {
-    (void)h; (void)id; return NULL;
+    (void)h;
+    if (!strcmp(id, CLAP_EXT_GUI)) return &s_host_gui;
+    return NULL;
 }
-static void host_noop(const clap_host_t* h) { (void)h; }
 
 static const clap_host_t s_host = {
     .clap_version    = CLAP_VERSION_INIT,
@@ -156,6 +177,87 @@ int main(int argc, char** argv)
         if (fabs(pv.bounds.size.width - 1200.0) > 2.0)
             DIE("set_size(1200) did not take: got %.0f\n", pv.bounds.size.width);
         g->set_size(p, w, ht);                    /* back to the fitted size */
+
+        /* Does the panel FOLLOW its container? This is the half we own: the
+           host resizes the wrapper's view, AppKit autoresizes ours inside it,
+           and setFrameSize: has to turn that into a new zoom. Note AppKit
+           uses setFrameSize:/setFrameOrigin: for autoresizing and never
+           setFrame:, so an override of the wrong one is silently dead code. */
+        g->set_size(p, w, ht);                    /* back to the fitted size */
+        {
+            const double before = pv.bounds.size.width;
+            NSSize ps = parent.frame.size;
+            [parent setFrameSize:NSMakeSize(ps.width * 0.75, ps.height * 0.75)];
+            const double after = pv.bounds.size.width;
+            printf("  container   %.0f -> %.0f  panel %.0f -> %.0f  %s\n",
+                   ps.width, ps.width * 0.75, before, after,
+                   fabs(after - before) > 1.0 ? "FOLLOWED" : "DID NOT FOLLOW");
+        }
+        g->set_size(p, w, ht);
+
+        /* THE GRIP. Synthesised events straight into the view, because this is
+           the only resize an Audio Unit has and "it compiles" is not evidence
+           that a corner drag does anything. Grabs the bottom-right corner and
+           drags 200 points left; the panel must shrink and the host must be
+           asked for the smaller size. */
+        g->set_size(p, w, ht);
+        {
+            const NSRect vb = pv.bounds;
+            const NSPoint gripView = NSMakePoint(vb.size.width - 6.0,
+                                                 vb.size.height - 6.0);
+            const NSPoint gripWin  = [pv convertPoint:gripView toView:nil];
+            const double before = pv.bounds.size.width;
+            g_req_n = 0;
+
+            NSEvent* down = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                location:gripWin modifierFlags:0 timestamp:0
+                windowNumber:[win windowNumber] context:nil
+                eventNumber:0 clickCount:1 pressure:1.0];
+            NSEvent* drag = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                location:NSMakePoint(gripWin.x - 200.0, gripWin.y)
+                modifierFlags:0 timestamp:0
+                windowNumber:[win windowNumber] context:nil
+                eventNumber:0 clickCount:1 pressure:1.0];
+            NSEvent* up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                location:NSMakePoint(gripWin.x - 200.0, gripWin.y)
+                modifierFlags:0 timestamp:0
+                windowNumber:[win windowNumber] context:nil
+                eventNumber:0 clickCount:1 pressure:1.0];
+            [pv mouseDown:down]; [pv mouseDragged:drag]; [pv mouseUp:up];
+
+            const double after = pv.bounds.size.width;
+            printf("  grip drag   panel %.0f -> %.0f, host asked %ux%u (%d time%s)\n",
+                   before, after, g_req_w, g_req_h, g_req_n,
+                   g_req_n == 1 ? "" : "s");
+            if (after >= before - 1.0)
+                DIE("grip drag did not resize the panel (%.0f -> %.0f)\n",
+                    before, after);
+            if (g_req_n == 0)
+                DIE("panel resized but never asked the host for the room -- "
+                    "in an AU the window would not follow\n");
+            if (g_req_w != (uint32_t)(after + 0.5))
+                DIE("asked host for %u but panel is %.0f\n", g_req_w, after);
+
+            /* And a press that is NOT on the grip must still reach the panel,
+               or the grip would have quietly eaten clicks on the controls
+               nearest the corner. */
+            const NSPoint midWin = [pv convertPoint:NSMakePoint(vb.size.width / 2,
+                                                                vb.size.height / 2)
+                                             toView:nil];
+            NSEvent* mid = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                location:midWin modifierFlags:0 timestamp:0
+                windowNumber:[win windowNumber] context:nil
+                eventNumber:0 clickCount:1 pressure:1.0];
+            const double w0 = pv.bounds.size.width;
+            [pv mouseDown:mid];
+            [pv mouseDragged:drag];
+            [pv mouseUp:up];
+            if (fabs(pv.bounds.size.width - w0) > 1.0)
+                DIE("a drag starting on the PANEL resized it -- the grip is "
+                    "swallowing ordinary clicks\n");
+            printf("  grip guard  drag from panel centre did not resize: ok\n");
+        }
+        g->set_size(p, w, ht);
 
         /* Force the panel through its real drawRect: and keep what came out. */
         NSBitmapImageRep* rep = [pv bitmapImageRepForCachingDisplayInRect:pv.bounds];

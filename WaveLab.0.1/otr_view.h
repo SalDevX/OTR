@@ -70,6 +70,22 @@ void     otr_view_show(OtrView*, int visible);
 void     otr_view_set_zoom(OtrView*, double zoom);
 double   otr_view_get_zoom(OtrView*);
 
+/* The view asking to be given a different amount of room, in the same units
+   otr_view_size() reports. This is the ONLY way an Audio Unit can be resized.
+ *
+ * VST3 has IPlugView::canResize and CLAP has clap.gui can_resize, so in those
+ * two the host offers a drag and the plugin answers. AUv2 has no such
+ * protocol -- there is nothing for a host to honour, so REAPER sizes the view
+ * once when it creates it and never again, and the panel is stuck however
+ * correctly it follows its container. The direction that does work is the
+ * plugin resizing itself and the host following, which is why the macOS view
+ * grows its own resize grip and calls this.
+ *
+ * Setting it is optional; a view with no callback simply keeps its grip
+ * inert rather than resizing inside a window that will not follow. */
+typedef void (*OtrViewResizeFn)(void* userdata, uint32_t w, uint32_t h);
+void     otr_view_set_resize_fn(OtrView*, OtrViewResizeFn, void* userdata);
+
 /* Largest zoom at which the panel fits `w` x `h` of container, clamped to the
    range the panel stays usable in. Pass 0 for a dimension not to constrain.
    Returns the zoom without applying it, so a caller can negotiate a size with

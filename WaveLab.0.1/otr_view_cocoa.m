@@ -53,6 +53,14 @@
     double           zoom;      /* user/host size; 1.0 = designed size */
     int              settingFrame;   /* re-entry guard for applyFrame */
     NSTrackingArea*  tracking;
+
+    /* Resize grip. dragging is set only while the grip itself is held, so a
+       drag that begins on a knob can never turn into a resize. */
+    int              dragging;
+    NSPoint          dragOrigin;     /* window coords where the drag began */
+    double           dragZoom0;      /* zoom at that moment */
+    OtrViewResizeFn  resizeFn;
+    void*            resizeUd;
 }
 - (void)rebuildSurface;
 - (double)pointScale;           /* points per logical unit  = zoom */
@@ -69,7 +77,46 @@
    window forward, which reads as a knob that ignores you. */
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { (void)e; return YES; }
 
+/* Grip size in POINTS, so it stays the same physical size at every zoom --
+   a grip that shrank with the panel would be hardest to grab exactly when the
+   panel is smallest and you most want to enlarge it. */
+#define OTR_GRIP_PT 16.0
+
 - (double)pointScale { return self->zoom > 0.0 ? self->zoom : 1.0; }
+
+- (BOOL)inGrip:(NSPoint)viewPt
+{
+    /* viewPt is in POINTS (pre-division), matching self.bounds. */
+    const CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    return (viewPt.x >= w - OTR_GRIP_PT && viewPt.y >= h - OTR_GRIP_PT);
+}
+
+/* Three diagonal strokes in the bottom-right corner, drawn by the VIEW over
+   the finished panel rather than by the drawing core -- this is a macOS-only
+   affordance and the shared panel must stay byte-identical on Linux, where
+   the host negotiates size properly and no grip is wanted. */
+- (void)drawGrip
+{
+    const CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    /* Engraved rather than a single colour: the panel's bottom-right corner is
+       pale tolex on this skin and near-black on others, and a plain white grip
+       at any sensible alpha disappeared completely against the cream. A dark
+       stroke with a light one offset a point below it reads on both, which is
+       why every OS draws its own grips this way. */
+    for (int pass = 0; pass < 2; pass++) {
+        NSBezierPath* pth = [NSBezierPath bezierPath];
+        const CGFloat off = pass ? 0.0 : 1.0;
+        for (int i = 1; i <= 3; i++) {
+            const CGFloat d = (CGFloat)i * 4.5 + 1.0;
+            [pth moveToPoint:NSMakePoint(w - d + off, h - 2.0 + off)];
+            [pth lineToPoint:NSMakePoint(w - 2.0 + off, h - d + off)];
+        }
+        [pth setLineWidth:1.2];
+        if (pass) [[NSColor colorWithCalibratedWhite:1.00 alpha:0.75] set];
+        else      [[NSColor colorWithCalibratedWhite:0.00 alpha:0.55] set];
+        [pth stroke];
+    }
+}
 
 /* Every zoom goes through here, from any direction: auto-fit, a restored
    session, a drag, or a host calling set_size. Besides the usable range it
@@ -242,6 +289,8 @@
     }
     CGDataProviderRelease(prov);
     CGColorSpaceRelease(cs);
+
+    if (self->resizeFn) [self drawGrip];
 }
 
 /* ---- input ----------------------------------------------------------- */
@@ -271,6 +320,26 @@ static int otr_buttons_held(NSEvent* e)
 
 - (void)mouseDown:(NSEvent*)e
 {
+    /* The grip is checked in POINTS, before ptFor: divides by the zoom, and
+       it is checked FIRST so a press there never reaches the panel. */
+    if (self->resizeFn) {
+        const NSPoint raw = [self convertPoint:[e locationInWindow] fromView:nil];
+        if ([self inGrip:raw]) {
+            if (e.clickCount >= 2) {          /* double-click: back to fitted */
+                const double z = [self clampZoom:OTR_ZOOM_MAX];
+                self->zoom = z;
+                [self applyFrame];
+                self->resizeFn(self->resizeUd,
+                               (uint32_t)(self->logical_w * z + 0.5),
+                               (uint32_t)(self->logical_h * z + 0.5));
+                return;
+            }
+            self->dragging   = 1;
+            self->dragOrigin = [e locationInWindow];
+            self->dragZoom0  = [self pointScale];
+            return;
+        }
+    }
     const NSPoint p = [self ptFor:e];
     otr_core_mouse_down(self->core, p.x, p.y, 1, (int)e.clickCount);
     [self setNeedsDisplay:YES];
@@ -283,6 +352,7 @@ static int otr_buttons_held(NSEvent* e)
 }
 - (void)mouseUp:(NSEvent*)e
 {
+    if (self->dragging) { self->dragging = 0; return; }
     const NSPoint p = [self ptFor:e];
     otr_core_mouse_up(self->core, p.x, p.y, 1);
     [self setNeedsDisplay:YES];
@@ -295,6 +365,28 @@ static int otr_buttons_held(NSEvent* e)
 }
 - (void)mouseDragged:(NSEvent*)e
 {
+    if (self->dragging) {
+        /* Width leads, as everywhere else, and the zoom is taken from the
+           TOTAL travel since the press rather than accumulated per event --
+           accumulating drifts, and the drift is worst during exactly the slow
+           careful drag someone makes when they are trying to land on a size. */
+        const NSPoint now = [e locationInWindow];
+        const double dx = now.x - self->dragOrigin.x;
+        const double want = (double)self->logical_w * self->dragZoom0 + dx;
+        const double z = [self clampZoom:(want / (double)self->logical_w)];
+        if (fabs(z - [self pointScale]) > 1e-6) {
+            self->zoom = z;
+            [self applyFrame];
+            /* Ask the host for the room. In the AU this is the whole
+               mechanism; in CLAP and VST3 it is merely the tidy way to keep
+               the window and the panel agreeing after a plugin-side change. */
+            if (self->resizeFn)
+                self->resizeFn(self->resizeUd,
+                               (uint32_t)(self->logical_w * z + 0.5),
+                               (uint32_t)(self->logical_h * z + 0.5));
+        }
+        return;
+    }
     const NSPoint p = [self ptFor:e];
     otr_core_mouse_move(self->core, p.x, p.y, otr_buttons_held(e));
     [self setNeedsDisplay:YES];
@@ -302,6 +394,11 @@ static int otr_buttons_held(NSEvent* e)
 - (void)rightMouseDragged:(NSEvent*)e { [self mouseDragged:e]; }
 - (void)mouseMoved:(NSEvent*)e
 {
+    if (self->resizeFn) {
+        const NSPoint raw = [self convertPoint:[e locationInWindow] fromView:nil];
+        if ([self inGrip:raw]) { [[NSCursor crosshairCursor] set]; return; }
+        [[NSCursor arrowCursor] set];
+    }
     const NSPoint p = [self ptFor:e];
     otr_core_mouse_move(self->core, p.x, p.y, 0);
     /* Hover highlights only; the core decides whether that is worth a repaint,
@@ -484,6 +581,16 @@ void otr_view_set_zoom(OtrView* v, double zoom)
 double otr_view_get_zoom(OtrView* v)
 {
     return (v && v->view) ? [v->view pointScale] : 1.0;
+}
+
+void otr_view_set_resize_fn(OtrView* v, OtrViewResizeFn fn, void* userdata)
+{
+    if (!v || !v->view) return;
+    v->view->resizeFn = fn;
+    v->view->resizeUd = userdata;
+    /* The grip only draws when there is somewhere for it to report to, so a
+       host that cannot follow does not get an affordance that does nothing. */
+    [v->view setNeedsDisplay:YES];
 }
 
 double otr_view_zoom_to_fit(OtrView* v, uint32_t w, uint32_t h)
