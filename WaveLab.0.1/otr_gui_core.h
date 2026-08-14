@@ -48,7 +48,10 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
                          void* userdata);
 void     otr_core_destroy(OtrCore*);
 
-/* Fixed logical size of the panel, in points. */
+/* Fixed logical size of the panel, in points. The panel is one size always, so
+   the core argument is ignored and NULL is explicitly allowed -- callers need
+   the dimensions before there is a core to ask, and every hardcoded second copy
+   of these numbers has drifted at least once. */
 void     otr_core_size(OtrCore*, uint32_t* w, uint32_t* h);
 
 /* Host -> UI. */

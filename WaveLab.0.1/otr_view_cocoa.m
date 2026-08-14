@@ -288,8 +288,11 @@ void otr_view_idle(OtrView* v)
 
 void otr_view_size(OtrView* v, uint32_t* w, uint32_t* h)
 {
-    *w = 1672; *h = 726;
-    if (v && v->core) otr_core_size(v->core, w, h);
+    /* The core answers this with or without an instance, so there is no second
+       copy of the panel's dimensions to fall out of step. There was one, and it
+       did: 1680x724 against a real 1672x726, which opened the window 8px wide
+       and 2px short of the panel it was framing. */
+    otr_core_size(v ? v->core : NULL, w, h);
 }
 
 void otr_view_show(OtrView* v, int visible)

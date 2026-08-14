@@ -45,16 +45,40 @@ fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 [ -d "$SRC" ] || fail "no source directory $SRC (expects the three tarballs)"
 mkdir -p "$PREFIX" "$SRC/build"
 
+# cairo's configure finds pixman with PKG_CHECK_MODULES, so pkg-config is a hard
+# requirement -- for the BUILD machine only. Nothing ships to a customer that
+# needs it, which is the whole point of linking these three statically.
+#
+# On macOS pkg-config lives in /usr/local/bin (Intel) or /opt/homebrew/bin
+# (Apple silicon), and NEITHER is on the PATH of a non-interactive ssh session:
+# that PATH is /usr/bin:/bin:/usr/sbin:/sbin. Running this script over ssh
+# therefore fails where running it in Terminal on the same machine succeeds,
+# with an error that blames pkg-config for being absent when it is installed.
+case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH" ;; esac
+case ":$PATH:" in *:/opt/homebrew/bin:*) ;; *) PATH="/opt/homebrew/bin:$PATH" ;; esac
+export PATH
+command -v pkg-config >/dev/null || fail \
+  "pkg-config not found (needed to build cairo; PATH=$PATH)"
+
 case "$(uname -s)" in
-  Darwin) # quartz-FONT yes, quartz-SURFACE no. They are separate backends and
-          # only the font one is needed: the panel renders into a cairo IMAGE
-          # surface and otr_view_cocoa.m blits that out as a CGImage, so the
-          # quartz surface backend is code this plugin never calls. It is also
-          # the part of cairo 1.16 most likely to fail against a modern SDK,
-          # because it reaches for CoreGraphics entry points Apple has since
-          # moved or made private. Building a backend nobody calls in order to
-          # fail on it would be a poor trade.
-          FONT_FLAGS="--disable-quartz --enable-quartz-font --disable-ft --disable-fc"
+  Darwin) # BOTH quartz flags, and the surface one is not optional even though
+          # this plugin never draws to a quartz surface. In cairo 1.16 the
+          # quartz FONT backend is gated on the quartz SURFACE backend:
+          # configure.ac refuses quartz-font unless use_quartz=yes, and because
+          # the font backend is being asked for EXPLICITLY it does not quietly
+          # decline, it aborts:
+          #
+          #   checking whether cairo's Quartz font backend feature could be
+          #     enabled... no (disabled, use --enable-quartz to enable)
+          #   configure: error: Quartz font backend feature could not be enabled
+          #
+          # An earlier version of this script passed --disable-quartz on the
+          # theory that the surface backend was dead weight. It is dead weight,
+          # but it is not separable, and disabling it cost an evening: configure
+          # died, so no Makefile was ever written, so the next `make` said "no
+          # targets specified and no makefile found" -- which reads like a
+          # missing build tree rather than a rejected flag.
+          FONT_FLAGS="--enable-quartz --enable-quartz-font --disable-ft --disable-fc"
           # Match the plugin, or the static archives cannot be linked into it.
           export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.15}"
           ARCHFLAGS="${ARCHFLAGS:--arch $(uname -m)}"
@@ -156,7 +180,20 @@ conf "$SRC/build/$CAIRO" --prefix="$PREFIX" \
      --disable-gobject --disable-script --disable-interpreter \
      --disable-ps --disable-pdf --disable-svg \
      --disable-trace --disable-valgrind || fail "cairo configure failed"
-( cd "$SRC/build/$CAIRO" && make -j"$JOBS" >/dev/null && make install >/dev/null ) \
+# ONLY src/. Not the whole tree, and not as an optimisation.
+#
+# cairo 1.16's top-level `all` recurses into test/, and test/font-variations.c
+# includes <ft2build.h> unconditionally -- no #if CAIRO_HAS_FT_FONT guard. Build
+# cairo without freetype, as every macOS build here does, and the library
+# compiles perfectly, installs nothing, and the build dies in the test suite:
+#
+#   font-variations.c:31:10: fatal error: 'ft2build.h' file not found
+#
+# libcairo.a is complete and sitting in src/.libs at that moment. This is a bug
+# in cairo, not in the flags, and no combination of backend options avoids it.
+# `make -C src` skips the test suite entirely and still installs the headers and
+# every .pc file, because src/Makefile.am owns all of them.
+( cd "$SRC/build/$CAIRO" && make -C src -j"$JOBS" >/dev/null && make -C src install >/dev/null ) \
     || fail "cairo build failed"
 
 say "== result =="

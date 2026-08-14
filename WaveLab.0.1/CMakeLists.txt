@@ -52,8 +52,9 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # compiled here as the DSP; wavelab_clap.c drives it.
 # The GUI. wavelab_gui.c is the existing LV2 X11/cairo panel, compiled in
 # unchanged; otr_view_x11.c drives it through its own vtable. On macOS neither
-# applies and otr_view_cocoa.m takes its place -- not written yet, so the AU
-# and the macOS VST3 keep showing the host's generic panel for now.
+# applies and otr_view_cocoa.m takes its place, putting the same panel in an
+# NSView -- built and rendering since 2026-08-14, in the CLAP, the VST3 and
+# the AU alike.
 # WAVELAB_CAIRO_STATIC points at the prefix built by build-cairo-static.sh.
 # It is what makes a GUI possible on macOS at all: macOS ships neither cairo
 # nor pixman and a plugin cannot ask its customers to install Homebrew.
@@ -151,7 +152,14 @@ if(WAVELAB_GUI_SOURCES AND APPLE)
     # The core draws with no window system; the Cocoa view presents it.
     set_source_files_properties(wavelab_gui.c PROPERTIES
                                 COMPILE_DEFINITIONS OTR_GUI_CORE=1)
+    # The PARENT of the cairo directory, not the cairo directory itself: the
+    # sources say #include <cairo/cairo.h>, and cairo installs its headers into
+    # $PREFIX/include/cairo/. Pointing at .../include/cairo makes <cairo.h>
+    # findable and <cairo/cairo.h> -- the spelling actually used -- not.
+    # (On Linux this works by accident: pkg-config hands over /usr/include/cairo
+    # and the /usr/include half of the pair is a default search path.)
     target_include_directories(wavelab-impl PRIVATE
+                               ${WAVELAB_CAIRO_STATIC}/include
                                ${WAVELAB_CAIRO_STATIC}/include/cairo)
     # Order matters for static archives: cairo needs pixman and png, png needs
     # zlib. zlib is a system library on macOS, so it stays dynamic.

@@ -2,9 +2,20 @@
    nulls its audio against the LV2 build of the same DSP.
 
      cc -O3 -fPIC -Wall -Wextra -mavx2 -mfma -I$CLAP/include \
-        -shared wavelab_clap.c wavelab.c -o WaveLab_v1.clap -lm
+        -shared wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
+        $(pkg-config --cflags --libs cairo x11 xext) \
+        -o WaveLab_v1.clap -lm
+     cc -O3 -fPIC -Wall -Wextra -mavx2 -mfma -shared wavelab.c \
+        -o WaveLab_v1.so -lm
      cc -O2 -Wall -I$CLAP/include -I . claptest.c -o claptest -ldl -lm
      ./claptest
+
+   BOTH shared objects are needed: the .clap is what is under test and the .so
+   is the LV2 reference it is nulled against. The GUI sources are in that first
+   line because wavelab_clap.c implements clap.gui and so refers to otr_view_*;
+   note that wavelab_gui.c is compiled in its DEFAULT X11 mode here, NOT with
+   -DOTR_GUI_CORE, because otr_view_x11.c drives it through its LV2UI vtable.
+   OTR_GUI_CORE is the macOS path.
 
    where $CLAP is a checkout of github.com/free-audio/clap.
 
@@ -94,8 +105,16 @@ int main(void)
 
     /* the LV2 build of the identical DSP, driven the same way */
     void* so2 = dlopen("./WaveLab_v1.so", RTLD_NOW);
+    if (!so2) {
+        fprintf(stderr, "no LV2 reference build: %s\n"
+                        "  cc -O3 -fPIC -mavx2 -mfma -shared wavelab.c "
+                        "-o WaveLab_v1.so -lm\n", dlerror());
+        return 1;
+    }
     const LV2_Descriptor* (*getd)(uint32_t) = dlsym(so2, "lv2_descriptor");
+    if (!getd) { fprintf(stderr, "no lv2_descriptor in WaveLab_v1.so\n"); return 1; }
     const LV2_Descriptor* dsp = getd(0);
+    if (!dsp) { fprintf(stderr, "lv2_descriptor(0) returned NULL\n"); return 1; }
     static float ctl[N_PORTDEFS], lin[BLK], lout[BLK], cout[BLK];
     LV2_Handle lh = dsp->instantiate(dsp, FS, ".", NULL);
     for (int i = 0; i < N_PORTDEFS; i++) {

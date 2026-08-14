@@ -1,0 +1,174 @@
+/* cocoa_render_test -- load the built .clap and photograph its panel.
+ *
+ * WHY. The macOS GUI cannot be checked by reading code and it cannot be
+ * checked by loading the plugin in a DAW over ssh. Everything upstream of the
+ * pixels can be perfect -- cairo linked, the view created, the timer running --
+ * and the panel can still come up blank, or black, or with every knob at zero.
+ * That last one actually happened on Linux: a URID of 0 collided with the
+ * control-port format code and the whole panel drew at zero. It was found by
+ * LOOKING at a render, not by reading the source, which had no visible defect.
+ *
+ * So this drives the real artifact through the real host handshake --
+ * dlopen -> clap_entry -> factory -> clap.gui -> set_parent -> draw -- and
+ * writes what the NSView actually produced to a PNG.
+ *
+ * It also proves two things nothing else here can:
+ *   - the SKIN loads, which exercises otr_entry_init()'s bundle-path mapping
+ *     into Contents/Resources;
+ *   - TEXT renders, which is the whole reason the quartz FONT backend has to
+ *     be compiled in. Without it cairo_show_text draws nothing at all and
+ *     fails silently -- every label and number would simply be absent.
+ *
+ * MUST RUN IN THE GUI SESSION. An ssh session is a Background launchd session
+ * with no window server, and AppKit drawing there gets you nothing:
+ *
+ *   sudo launchctl asuser $(id -u) ./cocoa_render_test <bundle.clap> out.png
+ *
+ * BUILD:
+ *   clang -O2 -ObjC -I sdkbundle/clap/include \
+ *         cocoa_render_test.m -o cocoa_render_test -framework Cocoa
+ */
+#import <Cocoa/Cocoa.h>
+
+#include <dlfcn.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <clap/clap.h>
+
+/* The smallest host that satisfies the handshake. Every extension request is
+   declined: the panel must come up without timer support, without params
+   flushing, without anything optional, because that is the weakest host it
+   will ever meet and it should degrade to "draws correctly, does not tick". */
+static const void* host_get_ext(const clap_host_t* h, const char* id)
+{
+    (void)h; (void)id; return NULL;
+}
+static void host_noop(const clap_host_t* h) { (void)h; }
+
+static const clap_host_t s_host = {
+    .clap_version    = CLAP_VERSION_INIT,
+    .host_data       = NULL,
+    .name            = "cocoa_render_test",
+    .vendor          = "saldev",
+    .url             = "",
+    .version         = "1.0",
+    .get_extension   = host_get_ext,
+    .request_restart = host_noop,
+    .request_process = host_noop,
+    .request_callback= host_noop,
+};
+
+#define DIE(...) do { fprintf(stderr, "FAIL: " __VA_ARGS__); return 2; } while (0)
+
+int main(int argc, char** argv)
+{
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s <plugin.clap> <out.png>\n", argv[0]);
+        return 1;
+    }
+    const char* bundle_path = argv[1];
+    const char* out_path    = argv[2];
+
+    @autoreleasepool {
+        /* Required before any AppKit drawing, even off-screen. */
+        [NSApplication sharedApplication];
+
+        NSBundle* nb = [NSBundle bundleWithPath:
+                          [NSString stringWithUTF8String:bundle_path]];
+        if (!nb || ![nb executablePath]) DIE("not a bundle: %s\n", bundle_path);
+
+        void* h = dlopen([[nb executablePath] UTF8String], RTLD_LOCAL | RTLD_NOW);
+        if (!h) DIE("dlopen: %s\n", dlerror());
+
+        const clap_plugin_entry_t* e = dlsym(h, "clap_entry");
+        if (!e) DIE("no clap_entry symbol\n");
+
+        /* The bundle ROOT, exactly as a real host passes it -- this is what
+           otr_entry_init() maps into Contents/Resources to find the skin. */
+        if (!e->init(bundle_path)) DIE("entry init returned false\n");
+
+        const clap_plugin_factory_t* f = e->get_factory(CLAP_PLUGIN_FACTORY_ID);
+        if (!f || f->get_plugin_count(f) == 0) DIE("no plugin factory\n");
+
+        const clap_plugin_descriptor_t* d = f->get_plugin_descriptor(f, 0);
+        const clap_plugin_t* p = f->create_plugin(f, &s_host, d->id);
+        if (!p) DIE("create_plugin\n");
+        if (!p->init(p)) DIE("plugin init\n");
+        printf("  plugin      %s\n", d->name);
+
+        const clap_plugin_gui_t* g = p->get_extension(p, CLAP_EXT_GUI);
+        if (!g) DIE("plugin exports NO clap.gui -- this build has no GUI\n");
+
+        if (!g->is_api_supported(p, CLAP_WINDOW_API_COCOA, false))
+            DIE("cocoa window api not supported\n");
+        if (!g->create(p, CLAP_WINDOW_API_COCOA, false)) DIE("gui create\n");
+
+        uint32_t w = 0, ht = 0;
+        g->get_size(p, &w, &ht);
+        printf("  size        %ux%u\n", w, ht);
+
+        NSRect r = NSMakeRect(0, 0, (CGFloat)w, (CGFloat)ht);
+        NSWindow* win = [[NSWindow alloc]
+            initWithContentRect:r
+                      styleMask:NSWindowStyleMaskBorderless
+                        backing:NSBackingStoreBuffered
+                          defer:NO];
+        NSView* parent = [[NSView alloc] initWithFrame:r];
+        [win setContentView:parent];
+
+        clap_window_t cw;
+        memset(&cw, 0, sizeof cw);
+        cw.api   = CLAP_WINDOW_API_COCOA;
+        cw.cocoa = (__bridge void*)parent;
+        if (!g->set_parent(p, &cw)) DIE("gui set_parent\n");
+        g->show(p);
+
+        NSArray<NSView*>* subs = [parent subviews];
+        if ([subs count] == 0) DIE("set_parent added no subview\n");
+        NSView* pv = [subs objectAtIndex:0];
+        printf("  view        %s %.0fx%.0f\n", [[pv className] UTF8String],
+               pv.bounds.size.width, pv.bounds.size.height);
+
+        /* Force the panel through its real drawRect: and keep what came out. */
+        NSBitmapImageRep* rep = [pv bitmapImageRepForCachingDisplayInRect:pv.bounds];
+        if (!rep) DIE("no bitmap rep\n");
+        [pv cacheDisplayInRect:pv.bounds toBitmapImageRep:rep];
+
+        NSData* png = [rep representationUsingType:NSBitmapImageFileTypePNG
+                                        properties:@{}];
+        if (!png || ![png writeToFile:[NSString stringWithUTF8String:out_path]
+                           atomically:YES])
+            DIE("could not write %s\n", out_path);
+
+        /* A panel that is one flat colour is the classic failure -- a blank
+           surface, or a blit with the wrong pixel format. Counting distinct
+           colours turns "it wrote a file" into "it drew something". */
+        NSUInteger distinct = 0;
+        {
+            unsigned seen[4096];
+            memset(seen, 0, sizeof seen);
+            const NSInteger bw = [rep pixelsWide], bh = [rep pixelsHigh];
+            for (NSInteger y = 0; y < bh; y += 4)
+                for (NSInteger x = 0; x < bw; x += 4) {
+                    NSUInteger px[4] = {0,0,0,0};
+                    [rep getPixel:px atX:x y:y];
+                    const unsigned k = (unsigned)(((px[0] >> 4) << 8) |
+                                                  ((px[1] >> 4) << 4) |
+                                                   (px[2] >> 4)) & 4095u;
+                    if (!seen[k]) { seen[k] = 1; distinct++; }
+                }
+        }
+        printf("  wrote       %s (%ld bytes, %lu distinct colours)\n",
+               out_path, (long)[png length], (unsigned long)distinct);
+
+        if (distinct < 8) DIE("panel is essentially blank (%lu colours)\n",
+                              (unsigned long)distinct);
+
+        g->destroy(p);
+        p->destroy(p);
+        e->deinit();
+        printf("PASS\n");
+    }
+    return 0;
+}

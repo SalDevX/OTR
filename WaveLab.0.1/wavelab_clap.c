@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>       /* macOS bundle-layout probe in otr_entry_init() */
 
 #include <clap/clap.h>
 #include <lv2/core/lv2.h>
@@ -433,7 +434,13 @@ static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
 static bool gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h)
 {
     Otr* o = p->plugin_data;
-    if (!o->view) { *w = 1680; *h = 724; return true; }   /* before parenting */
+    /* otr_view_size() answers with the panel's true size for a NULL view too,
+       so there is ONE set of dimensions rather than a second copy here that
+       can drift. It already had: this returned 1680x724 while the panel is
+       1672x726, and hosts call get_size BEFORE set_parent to size the window
+       they are about to hand over -- so the panel opened 8px too wide with its
+       bottom 2px cut off. Rendering it is what showed that; the numbers look
+       equally plausible in the source. */
     otr_view_size(o->view, w, h);
     return true;
 }
@@ -659,6 +666,23 @@ static const clap_plugin_factory_t s_factory = {
 bool otr_entry_init(const char* path)
 {
     if (path) snprintf(s_bundle, sizeof s_bundle, "%s", path);
+#if defined(__APPLE__)
+    /* CLAP hands over the bundle ROOT, and the panel looks for skin/ directly
+       inside whatever it is given -- which is what an LV2 bundle, a plain
+       directory, is. A macOS bundle is not that shape: loose resources at the
+       root are not merely unconventional, codesign refuses to seal them. So if
+       this is a real bundle, step down into Contents/Resources, where the skin
+       is installed. If it is not, s_bundle is left exactly as it arrived and
+       the Linux layout keeps working. */
+    if (path && *path) {
+        char res[sizeof s_bundle];
+        const int n = snprintf(res, sizeof res, "%s/Contents/Resources", path);
+        struct stat st;
+        if (n > 0 && (size_t)n < sizeof res &&
+            stat(res, &st) == 0 && S_ISDIR(st.st_mode))
+            memcpy(s_bundle, res, (size_t)n + 1);
+    }
+#endif
     return true;
 }
 void otr_entry_deinit(void) {}
