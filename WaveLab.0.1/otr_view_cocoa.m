@@ -61,6 +61,7 @@
     double           dragZoom0;      /* zoom at that moment */
     OtrViewResizeFn  resizeFn;
     void*            resizeUd;
+    int              gripHot;        /* pointer is near the corner */
 }
 - (void)rebuildSurface;
 - (double)pointScale;           /* points per logical unit  = zoom */
@@ -235,6 +236,12 @@
     [self setNeedsDisplay:YES];
 }
 
+- (void)viewDidMoveToWindow
+{
+    [super viewDidMoveToWindow];
+    if (self.window) [self watchAncestors];
+}
+
 - (void)viewDidChangeBackingProperties
 {
     [super viewDidChangeBackingProperties];
@@ -290,7 +297,12 @@
     CGDataProviderRelease(prov);
     CGColorSpaceRelease(cs);
 
-    if (self->resizeFn) [self drawGrip];
+    /* Only when the pointer is near it, or while it is being dragged. A
+       permanent grip is clutter on an amplifier panel -- the whole point of
+       the photographic skin is that it looks like hardware, and hardware does
+       not have a resize corner. Hidden until wanted, it costs nothing to look
+       at and is still found by anyone who tries the corner. */
+    if (self->resizeFn && (self->gripHot || self->dragging)) [self drawGrip];
 }
 
 /* ---- input ----------------------------------------------------------- */
@@ -396,6 +408,16 @@ static int otr_buttons_held(NSEvent* e)
 {
     if (self->resizeFn) {
         const NSPoint raw = [self convertPoint:[e locationInWindow] fromView:nil];
+        /* A generous approach zone so the grip appears before the pointer is
+           on top of it -- fading in only once you are already inside a 16pt
+           square would be a hint that arrives too late to be a hint. */
+        const CGFloat vw = self.bounds.size.width, vh = self.bounds.size.height;
+        const int hot = (raw.x >= vw - 3.0 * OTR_GRIP_PT &&
+                         raw.y >= vh - 3.0 * OTR_GRIP_PT);
+        if (hot != self->gripHot) {
+            self->gripHot = hot;
+            [self setNeedsDisplay:YES];
+        }
         if ([self inGrip:raw]) { [[NSCursor crosshairCursor] set]; return; }
         [[NSCursor arrowCursor] set];
     }
@@ -420,6 +442,127 @@ static int otr_buttons_held(NSEvent* e)
 
 /* Hover needs a tracking area, and it has to be rebuilt whenever the view is
    resized or re-parented or the cursor silently stops being reported. */
+/* Subscribe to the ancestors' size changes. Not a diagnostic: on REAPER/macOS
+   this is the ONLY notice the panel gets that the user is resizing the host
+   window, because SWELL sizes its child views explicitly and no autoresizing
+   mask is ever consulted. See ancestorResized: below.
+
+   Re-registers from scratch every time, because a view that is re-parented --
+   which a host does freely when it re-docks or floats a window -- would
+   otherwise accumulate a subscription per move and handle each resize several
+   times over. */
+- (void)watchAncestors
+{
+    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+    [nc removeObserver:self name:NSViewFrameDidChangeNotification object:nil];
+
+    NSView* v = self;
+    for (int i = 0; i < 3 && v; i++) {
+        v = [v superview];
+        if (!v) break;
+        [v setPostsFrameChangedNotifications:YES];
+        [nc addObserver:self selector:@selector(ancestorResized:)
+                   name:NSViewFrameDidChangeNotification object:v];
+    }
+}
+
+/* Take a container size and fit the panel into it, preserving the aspect --
+   whichever dimension runs out first decides. Host-initiated, so it
+   deliberately does NOT call resizeFn: the host already has the size it wants,
+   and telling it again turns a resize into a feedback loop fighting the drag. */
+- (void)fitToContainer:(NSSize)sz
+{
+    if (!self->core || !self->logical_w || !self->logical_h) return;
+    if (sz.width < 1.0 || sz.height < 1.0) return;
+
+    double z = sz.width / (double)self->logical_w;
+    const double zh = sz.height / (double)self->logical_h;
+    if (zh < z) z = zh;
+    z = [self clampZoom:z];
+    if (fabs(z - [self pointScale]) < 1e-4) return;
+
+    self->zoom = z;
+    [self applyFrame];
+}
+
+/* An ancestor changed size. This is how the panel follows a host window drag,
+   and it exists because the obvious mechanism does not work here.
+ *
+ * REAPER on macOS is SWELL, its own Win32 compatibility layer: the views above
+ * us are REAPERSwell_hwnd objects emulating HWNDs, sized by explicit calls, so
+ * the autoresizing mask clap-wrapper sets on its view is never consulted.
+ * Measured during a real drag:
+ *
+ *     ANCESTOR REAPERSwell_hwnd -> 1627x792   (ours 1400x608)
+ *     ANCESTOR REAPERSwell_hwnd -> 1388x763   (ours 1400x608)
+ *
+ * -- the host resizing continuously while the wrapper's view, and so ours,
+ * never moved. The host IS reporting the drag; it was being reported one level
+ * above where anything was listening. AUv2 having no resize protocol is true
+ * and turned out not to matter: the view hierarchy says it anyway. */
+- (void)ancestorResized:(NSNotification*)n
+{
+    NSView* src = [n object];
+    NSView* sup = [self superview];
+    if (!sup || self->dragging) return;      /* our own grip drag wins */
+
+    if (src == sup) {                        /* CLAP/VST3: parent follows */
+        [self fitToContainer:sup.bounds.size];
+        return;
+    }
+    /* Only the container that directly holds our superview is meaningful --
+       higher ancestors include the window frame and its chrome, whose size is
+       not the room we were given. */
+    if ([sup superview] != src) return;
+
+    /* Never drive a window's content view. Its size belongs to the window and
+       AppKit maintains it; the inert view this is written for is a plugin
+       wrapper sitting inside a host's container, never the content view
+       itself. Without this the rule reaches one level too far the moment the
+       hierarchy is shallower than REAPER's -- as it is in the render test,
+       where the parent IS the content view. */
+    if (sup.window && sup == sup.window.contentView) {
+        [self fitToContainer:sup.bounds.size];
+        return;
+    }
+
+    /* The AU case. Our superview is clap-wrapper's view and it is inert: the
+       host resized around it and it did not follow. Nothing else will move it,
+       so move it, and clap-wrapper's own setFrame: hook then reports the new
+       size back through clap.gui, which is exactly the path it was written
+       for and never got to take. */
+    const NSSize want = src.bounds.size;
+    if (fabs(sup.frame.size.width  - want.width)  > 1.0 ||
+        fabs(sup.frame.size.height - want.height) > 1.0) {
+        NSRect f = sup.frame;
+        f.size = want;
+        f.origin = NSMakePoint(0, 0);
+        [sup setFrame:f];
+    }
+    [self fitToContainer:want];
+}
+
+- (void)mouseExited:(NSEvent*)e
+{
+    (void)e;
+    if (self->gripHot) { self->gripHot = 0; [self setNeedsDisplay:YES]; }
+}
+
+/* NSNotificationCenter does not retain its observers, so a view that dies
+   while still subscribed leaves it holding a freed pointer -- and the next
+   host window resize sends a message to it. Nothing about that failure points
+   back here, which is why it is worth being explicit about. */
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (self->tracking) {
+        [self removeTrackingArea:self->tracking];
+        [self->tracking release];
+        self->tracking = nil;
+    }
+    [super dealloc];
+}
+
 - (void)updateTrackingAreas
 {
     [super updateTrackingAreas];
@@ -430,7 +573,8 @@ static int otr_buttons_held(NSEvent* e)
     }
     self->tracking = [[NSTrackingArea alloc]
         initWithRect:self.bounds
-             options:(NSTrackingMouseMoved | NSTrackingActiveInKeyWindow |
+             options:(NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                      NSTrackingActiveInKeyWindow |
                       NSTrackingInVisibleRect)
                owner:self
             userInfo:nil];
@@ -528,6 +672,7 @@ void otr_view_destroy(OtrView* v)
 {
     if (!v) return;
     if (v->view) {
+        [[NSNotificationCenter defaultCenter] removeObserver:v->view];
         [v->view removeFromSuperview];
         if (v->view->cr)   cairo_destroy(v->view->cr);
         if (v->view->surf) cairo_surface_destroy(v->view->surf);
