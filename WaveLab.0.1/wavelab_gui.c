@@ -497,8 +497,17 @@ typedef enum {
     SKIN_TOLEX_1,     /* white crackle      */
     SKIN_TOLEX_2,     /* purple-blue        */
     SKIN_GRILLE,      /* seamless tile, repeated inside the baffle         */
-    SKIN_CABINET,     /* the whole cabinet: covering, corners, and the
-                         shading around both openings, as authored          */
+    /* The whole cabinet -- covering, wrapped corners, and the shading around
+       both openings -- as authored, one image per finish. */
+    SKIN_CABINET,     /* cream   */
+    SKIN_CABINET_1,   /* black   */
+    SKIN_CABINET_2,   /* cobalt  */
+    /* The amp section's metal facing, authored at exactly GP_W x GP_H so it
+       lands 1:1 with no resampling. Cycled like the covering is. */
+    SKIN_PANEL_0,     /* green, the TS-808 finish */
+    SKIN_PANEL_1,     /* red        */
+    SKIN_PANEL_2,     /* blue cobalt*/
+    SKIN_PANEL_3,     /* deep purple*/
     SKIN_N
 } SkinId;
 #define SKIN_NTOLEX 3   /* SKIN_TOLEX_0 .. SKIN_TOLEX_0 + this - 1 */
@@ -511,7 +520,21 @@ static const char* const SKIN_FILE[SKIN_N] = {
     "skin/tolex_blue.png",
     "skin/grille.png",
     "skin/cabinet.png",
+    "skin/cabinet_black.png",
+    "skin/cabinet_blue.png",
+    "skin/panel_green.png",
+    "skin/panel_red.png",
+    "skin/panel_blue.png",
+    "skin/panel_purple.png",
 };
+#define SKIN_NPANEL 4   /* SKIN_PANEL_0 .. SKIN_PANEL_0 + this - 1 */
+
+/* A finish is a CABINET AND A FACING together -- the black cabinet goes with
+   the red panel, and picking them separately would only offer combinations
+   nobody drew. One index chooses both. */
+#define OTR_NTHEME 3
+static const int THEME_CAB[OTR_NTHEME]   = { SKIN_CABINET, SKIN_CABINET_1, SKIN_CABINET_2 };
+static const int THEME_FACE[OTR_NTHEME]  = { 0 /*green*/,  1 /*red*/,      2 /*cobalt*/ };
 
 typedef struct { cairo_surface_t* s[SKIN_N]; } Skin;
 
@@ -652,7 +675,8 @@ typedef struct {
     cairo_surface_t* bg;        /* cached tolex background */
     int bg_h;
     int bg_tolex;               /* which covering u->bg was built from */
-    int tolex_i;                /* selected covering, cycled by the jewel */
+    int tolex_i;                /* selected FINISH (cabinet + facing),
+                                   cycled by the jewel                    */
     float slot[NPRESET][N_PORTS];  /* user presets: the whole amp, per slot */
     int   slot_used[NPRESET];
     unsigned char slot_has[NPRESET][N_PORTS]; /* which ports the slot holds */
@@ -1174,13 +1198,15 @@ static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk)
        only fights gradients that are already there. Falls through to the old
        painted covering if the asset is missing, so a bundle without it still
        renders. */
-    if (sk && sk->s[SKIN_CABINET]) {
-        const double fw = cairo_image_surface_get_width(sk->s[SKIN_CABINET]);
-        const double fh = cairo_image_surface_get_height(sk->s[SKIN_CABINET]);
+    const int themed = (tolex >= 0 && tolex < OTR_NTHEME) ? THEME_CAB[tolex]
+                                                          : SKIN_CABINET;
+    if (sk && sk->s[themed]) {
+        const double fw = cairo_image_surface_get_width(sk->s[themed]);
+        const double fh = cairo_image_surface_get_height(sk->s[themed]);
         if (fw > 1 && fh > 1) {
             cairo_save(cr);
             cairo_scale(cr, WIN_W / fw, WIN_H / fh);
-            cairo_set_source_surface(cr, sk->s[SKIN_CABINET], 0, 0);
+            cairo_set_source_surface(cr, sk->s[themed], 0, 0);
             cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
             cairo_paint(cr);
             cairo_restore(cr);
@@ -1239,19 +1265,38 @@ static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk)
     cairo_restore(cr);              /* drop the rounded clip */
 }
 
-static void green_panel(cairo_t* cr, double x, double y, double w, double h)
+static void green_panel(cairo_t* cr, double x, double y, double w, double h,
+                        const Skin* sk, int pi)
 {
     /* No drop shadow. The cabinet artwork carries the shading around each
        opening, so a second one drawn here landed on top of it as a hard 2px/3px
        line down the right edge and along the bottom -- the plate read as pasted
        on rather than seated in. */
 
-    cairo_pattern_t* g = cairo_pattern_create_linear(x, y, x, y + h);
-    cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.255, 0.185);
-    cairo_pattern_add_color_stop_rgb(g, 0.5, 0.043, 0.180, 0.130);
-    cairo_pattern_add_color_stop_rgb(g, 1.0, 0.028, 0.130, 0.096);
-    rrect(cr, x, y, w, h, 6);
-    cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
+    /* A photographed metal facing if the skin has one, otherwise the painted
+       gradient that shipped before -- so a bundle without the assets still
+       renders, exactly as with the covering. The image is authored at
+       GP_W x GP_H, so it is drawn 1:1 and never resampled at 100% zoom. */
+    cairo_surface_t* face = (sk && pi >= 0) ? sk->s[SKIN_PANEL_0 + pi] : NULL;
+    if (face) {
+        const double fw = cairo_image_surface_get_width(face);
+        const double fh = cairo_image_surface_get_height(face);
+        cairo_save(cr);
+        rrect(cr, x, y, w, h, 6); cairo_clip(cr);
+        cairo_translate(cr, x, y);
+        if (fw > 1 && fh > 1) cairo_scale(cr, w / fw, h / fh);
+        cairo_set_source_surface(cr, face, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+        cairo_paint(cr);
+        cairo_restore(cr);
+    } else {
+        cairo_pattern_t* g = cairo_pattern_create_linear(x, y, x, y + h);
+        cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.255, 0.185);
+        cairo_pattern_add_color_stop_rgb(g, 0.5, 0.043, 0.180, 0.130);
+        cairo_pattern_add_color_stop_rgb(g, 1.0, 0.028, 0.130, 0.096);
+        rrect(cr, x, y, w, h, 6);
+        cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
+    }
 
     cairo_set_source_rgba(cr, 0.85, 0.90, 0.86, 0.18);
     cairo_set_line_width(cr, 1.0);
@@ -2487,7 +2532,9 @@ static void partial_ground(cairo_t* cr, UI* u)
         cairo_paint(cr);
         cairo_restore(cr);
     }
-    green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
+    green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
+                (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
+                    ? THEME_FACE[u->tolex_i] : 0);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
     cab_panel_ground(cr);
 }
@@ -2555,7 +2602,9 @@ static void draw_meter(UI* u)
     cairo_clip(cr);
     tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin,
                  ui_scale(u));
-    green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
+    green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
+                (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
+                    ? THEME_FACE[u->tolex_i] : 0);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
     level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
     level_meter(cr, MET2_X, MET_Y, MET_W, MET_H, "OUT", u->vals[P_OUT_PEAK_UI]);
@@ -2578,7 +2627,9 @@ static void draw(UI* u)
     tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin,
                  ui_scale(u));
 
-    green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
+    green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
+                (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
+                    ? THEME_FACE[u->tolex_i] : 0);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
     for (int i = 0; i < NCTLS; i++)
         if (CTLS[i].panel == PANEL_GREEN) draw_field(cr, u, i);
@@ -3033,7 +3084,10 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
         }
     }
     if (button == 1 && lamp_hit(x, y)) {
-        u->tolex_i = (u->tolex_i + 1) % SKIN_NTOLEX;
+        /* The jewel cycles the FINISH now -- cabinet and facing together.
+           It used to cycle the painted covering, which the cabinet artwork
+           has replaced. */
+        u->tolex_i = (u->tolex_i + 1) % OTR_NTHEME;
         /* tolex_cached is keyed on the choice, so the background rebuilds
            itself on the next draw; the whole window has to repaint because
            every panel sits on top of it. */
@@ -3377,6 +3431,16 @@ void otr_core_destroy(OtrCore* c)
     ui_free_common(&core->u);
     if (core->u.surf) cairo_surface_destroy(core->u.surf);
     free(core);
+}
+
+/* Choose the finish -- cabinet and facing together. Preview/testing entry
+   point; in the plugin the jewel cycles it. */
+void otr_core_set_theme(OtrCore* c, int t)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return;
+    core->u.tolex_i = (t % OTR_NTHEME + OTR_NTHEME) % OTR_NTHEME;
+    core->u.redraw = 1;
 }
 
 void otr_core_size(OtrCore* c, uint32_t* w, uint32_t* h)
