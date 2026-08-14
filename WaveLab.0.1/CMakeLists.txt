@@ -309,6 +309,15 @@ exit 0\n")
     endif()
 endif()
 
+# The app icon, drawn by mkicon.py and compiled to .icns with iconutil. It is
+# committed rather than generated here: the Mac has no pycairo, and an icon is
+# an asset that should not change silently between builds anyway.
+set(WAVELAB_ICON_ARGS)
+set(WAVELAB_ICON "${CMAKE_CURRENT_SOURCE_DIR}/installer/OTR-nodal-DK.icns")
+if(APPLE AND EXISTS "${WAVELAB_ICON}")
+    set(WAVELAB_ICON_ARGS STANDALONE_MACOS_ICON "${WAVELAB_ICON}")
+endif()
+
 set(WAVELAB_STANDALONE_ARGS)
 if(APPLE AND RTAUDIO_SDK_ROOT AND EXISTS "${RTAUDIO_SDK_ROOT}/RtAudio.h")
     set(WAVELAB_STANDALONE_ARGS
@@ -332,6 +341,7 @@ make_clapfirst_plugins(
     PLUGIN_FORMATS    ${WAVELAB_FORMATS}
     ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/assets
     ${WAVELAB_STANDALONE_ARGS}
+    ${WAVELAB_ICON_ARGS}
 
     # AUv2 identity. These four are as permanent as the parameter ids: the
     # subtype and manufacturer codes are what macOS uses to match a saved
@@ -372,4 +382,25 @@ exit 0\n")
         COMMAND "${_otr_strip}"
                 "$<TARGET_FILE_DIR:wavelab_standalone>/../Info.plist"
         COMMENT "WaveLab: removing NSMainNibFile (menu is built in code)")
+endif()
+
+# clap-wrapper copies the .icns into Contents/Resources but leaves
+# CFBundleIconFile as an EMPTY STRING in its Info.plist template -- so the file
+# is there, correct, and never used, and the app shows the blank generic icon.
+# Nothing warns about this; the icon is simply absent.
+if(TARGET wavelab_standalone AND APPLE AND EXISTS "${WAVELAB_ICON}")
+    set(_otr_icon_key "${CMAKE_BINARY_DIR}/set-icon-key.sh")
+    file(WRITE "${_otr_icon_key}"
+"#!/bin/sh\n\
+# Point CFBundleIconFile at the Icon.icns clap-wrapper installed. Set, not\n\
+# Add: the key already exists and is empty, and Add would fail on that.\n\
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile Icon' \"$1\" >/dev/null 2>&1 \\\n\
+  || /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string Icon' \"$1\" >/dev/null 2>&1\n\
+exit 0\n")
+    file(CHMOD "${_otr_icon_key}" PERMISSIONS
+         OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
+    add_custom_command(TARGET wavelab_standalone POST_BUILD
+        COMMAND "${_otr_icon_key}"
+                "$<TARGET_FILE_DIR:wavelab_standalone>/../Info.plist"
+        COMMENT "WaveLab: pointing CFBundleIconFile at Icon.icns")
 endif()
