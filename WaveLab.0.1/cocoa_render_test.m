@@ -31,6 +31,7 @@
 #import <Cocoa/Cocoa.h>
 
 #include <dlfcn.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -129,6 +130,32 @@ int main(int argc, char** argv)
         NSView* pv = [subs objectAtIndex:0];
         printf("  view        %s %.0fx%.0f\n", [[pv className] UTF8String],
                pv.bounds.size.width, pv.bounds.size.height);
+
+        /* Replay clap-wrapper's AUv2 sequence, which is the ONE host path that
+           broke resizing: it calls set_size after set_parent with the size it
+           captured before parenting, so a plugin that auto-fits gets its fit
+           thrown away. Only the AU does this -- the CLAP and VST3 views do
+           not -- which is why the bug looked format-specific. If the panel
+           does not hold its fitted size through this, the AU is broken again
+           however well the other two behave. */
+        const double fitted_w = pv.bounds.size.width;
+        g->set_size(p, w, ht);              /* w,ht are the PRE-parent size */
+        const double after_w = pv.bounds.size.width;
+        printf("  AU replay   set_size(%u,%u) after fit -> %.0fx%.0f\n",
+               w, ht, after_w, pv.bounds.size.height);
+        if (fabs(after_w - fitted_w) > 1.0)
+            DIE("stale set_size resized the panel: %.0f -> %.0f "
+                "(the AU would open oversized)\n", fitted_w, after_w);
+
+        /* And the converse: a size the screen CAN take must still be honoured,
+           or "resizable" would just mean "always fitted" and the clamp would
+           have replaced one stuck size with another. */
+        g->set_size(p, 1200, 0);
+        printf("  resize down set_size(1200) -> %.0fx%.0f\n",
+               pv.bounds.size.width, pv.bounds.size.height);
+        if (fabs(pv.bounds.size.width - 1200.0) > 2.0)
+            DIE("set_size(1200) did not take: got %.0f\n", pv.bounds.size.width);
+        g->set_size(p, w, ht);                    /* back to the fitted size */
 
         /* Force the panel through its real drawRect: and keep what came out. */
         NSBitmapImageRep* rep = [pv bitmapImageRepForCachingDisplayInRect:pv.bounds];

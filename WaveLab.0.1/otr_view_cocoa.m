@@ -56,6 +56,7 @@
 }
 - (void)rebuildSurface;
 - (double)pointScale;           /* points per logical unit  = zoom */
+- (double)clampZoom:(double)z;
 @end
 
 @implementation OtrPanelView
@@ -69,6 +70,48 @@
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { (void)e; return YES; }
 
 - (double)pointScale { return self->zoom > 0.0 ? self->zoom : 1.0; }
+
+/* Every zoom goes through here, from any direction: auto-fit, a restored
+   session, a drag, or a host calling set_size. Besides the usable range it
+   clamps to what the SCREEN can actually show, and that last part is not
+   belt-and-braces -- it is what makes the AU behave.
+ *
+ * clap-wrapper's AUv2 view sizes itself from get_size(), calls set_parent(),
+ * and then calls set_size() again with the size it captured BEFORE parenting:
+ *
+ *     size = get_size();                  // 1672x726, no view exists yet
+ *     [super initWithFrame:size];
+ *     gui->set_parent(...);               // auto-fit happens here -> 0.837
+ *     gui->set_size(plugin, size.width, size.height);   // stale 1672x726
+ *
+ * so the auto-fit was computed correctly and then immediately overwritten,
+ * and the panel went back to being wider than the display. The CLAP and VST3
+ * views never make that call, which is exactly why the AU alone did not
+ * resize. Refusing a size the screen cannot show makes the stale call a
+ * no-op instead of a regression, and is the honest rule regardless: there is
+ * no display on which presenting a panel larger than the screen is right. */
+- (double)clampZoom:(double)z
+{
+    if (!(z > 0.0)) return [self pointScale];          /* also catches NaN */
+    if (z < OTR_ZOOM_MIN) z = OTR_ZOOM_MIN;
+    if (z > OTR_ZOOM_MAX) z = OTR_ZOOM_MAX;
+
+    NSScreen* scr = self.window ? self.window.screen : [NSScreen mainScreen];
+    if (scr) {
+        const NSRect vis = scr.visibleFrame;
+        /* Margins for the host's own window chrome -- an FX window is a title
+           bar and a toolbar wrapped around us, not a bare panel. */
+        if (vis.size.width > 41.0 && self->logical_w) {
+            const double f = (vis.size.width - 40.0) / (double)self->logical_w;
+            if (z > f) z = f;
+        }
+        if (vis.size.height > 81.0 && self->logical_h) {
+            const double f = (vis.size.height - 80.0) / (double)self->logical_h;
+            if (z > f) z = f;
+        }
+    }
+    return z < OTR_ZOOM_MIN ? OTR_ZOOM_MIN : z;
+}
 
 - (void)rebuildSurface
 {
@@ -122,15 +165,24 @@
    The guard keeps applyFrame's own setFrame: from coming back round. */
 - (void)setFrameSize:(NSSize)newSize
 {
-    [super setFrameSize:newSize];
-    if (self->settingFrame || !self->core || self->logical_w == 0) return;
-    if (newSize.width < 1.0) return;
+    if (self->settingFrame || !self->core || self->logical_w == 0 ||
+        newSize.width < 1.0) {
+        [super setFrameSize:newSize];
+        return;
+    }
 
-    double z = newSize.width / (double)self->logical_w;
-    if (z < OTR_ZOOM_MIN) z = OTR_ZOOM_MIN;
-    if (z > OTR_ZOOM_MAX) z = OTR_ZOOM_MAX;
+    /* Width leads and the height is derived, never accepted: the panel is an
+       absolute-coordinate layout and a host that stretches one axis -- which
+       an autoresizing mask will do without asking anyone -- would otherwise
+       leave the frame a different shape from the pixels drawn into it, and
+       drawRect would scale the blit to fit and skew the whole panel. */
+    const double z = [self clampZoom:(newSize.width / (double)self->logical_w)];
+    self->settingFrame = 1;
+    [super setFrameSize:NSMakeSize((CGFloat)(self->logical_w * z),
+                                   (CGFloat)(self->logical_h * z))];
+    self->settingFrame = 0;
+
     if (fabs(z - [self pointScale]) < 1e-6) return;
-
     self->zoom = z;
     [self rebuildSurface];
     [self setNeedsDisplay:YES];
@@ -349,19 +401,26 @@ OtrView* otr_view_create(uintptr_t parent, const char* bundle,
     NSScreen* scr = parentView.window ? parentView.window.screen : [NSScreen mainScreen];
     const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 0, 0);
 
+    (void)vis;
     double fit = otr_view_zoom_to_fit_px(w, h,
         (uint32_t)(pb.size.width  > 1 ? pb.size.width  : 0),
         (uint32_t)(pb.size.height > 1 ? pb.size.height : 0));
-    if (vis.size.width > 1) {
-        /* Leave the window chrome somewhere to live. */
-        const double sfit = otr_view_zoom_to_fit_px(w, h,
-            (uint32_t)(vis.size.width - 40), (uint32_t)(vis.size.height - 80));
-        if (sfit < fit) fit = sfit;
-    }
+    /* clampZoom applies the screen limit, so the margins live in exactly one
+       place and the auto-fit cannot disagree with what a later set_size gets. */
+    pv->zoom = 1.0;
+    fit = [pv clampZoom:fit];
     pv->zoom = fit;
 
     [pv setFrameSize:NSMakeSize((CGFloat)(w * fit), (CGFloat)(h * fit))];
     [pv rebuildSurface];
+
+    /* Follow the container. The AU wrapper gives ITS view a sizable mask so it
+       tracks the host window, but that stops at its own frame -- without a
+       mask of our own the panel would sit at a fixed size inside a container
+       that grows and shrinks around it. setFrameSize: above re-derives the
+       zoom and re-imposes the aspect, so the stretch a mask would normally
+       cause is corrected on the way through. */
+    [pv setAutoresizingMask:(NSViewWidthSizable | NSViewHeightSizable)];
 
     [parentView addSubview:pv];
     v->view = pv;
@@ -416,9 +475,7 @@ void otr_view_size(OtrView* v, uint32_t* w, uint32_t* h)
 void otr_view_set_zoom(OtrView* v, double zoom)
 {
     if (!v || !v->view) return;
-    if (!(zoom > 0.0)) return;                       /* also rejects NaN */
-    if (zoom < OTR_ZOOM_MIN) zoom = OTR_ZOOM_MIN;
-    if (zoom > OTR_ZOOM_MAX) zoom = OTR_ZOOM_MAX;
+    zoom = [v->view clampZoom:zoom];
     if (fabs(zoom - v->view->zoom) < 1e-9) return;
     v->view->zoom = zoom;
     [v->view applyFrame];
