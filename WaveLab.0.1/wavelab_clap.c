@@ -92,6 +92,11 @@ struct Otr {
        because a buffer filled would be a bug the user reports as "it stuck". */
     struct { uint32_t port; float v; } q[256];
     unsigned              q_w, q_r;
+
+    /* Zoom restored from a saved session, 0 when there is none. Kept here
+       rather than in the view because state is loaded long before any window
+       exists, and it has to survive until set_parent can apply it. */
+    float                 zoom_saved;
 };
 
 static const OtrParam* param_by_id(clap_id id)
@@ -252,6 +257,15 @@ static bool st_save(const clap_plugin_t* p, const clap_ostream_t* os)
         struct { uint32_t id; float v; } rec = { q->id, o->ctl[q->port] };
         if (os->write(os, &rec, sizeof rec) != (int64_t)sizeof rec) return false;
     }
+
+    /* The panel zoom, appended AFTER the count the header declares, so it is
+       invisible to anything that reads only what it was promised. That keeps
+       the format compatible both ways -- an older build stops at the last
+       parameter and never sees this, and this build treats its absence as
+       "no preference" and auto-fits. Cheaper and safer than a version bump,
+       which would have made every existing session unreadable. */
+    const float z = o->view ? (float)otr_view_get_zoom(o->view) : o->zoom_saved;
+    if (z > 0.0f) os->write(os, &z, sizeof z);
     return true;
 }
 
@@ -266,6 +280,13 @@ static bool st_load(const clap_plugin_t* p, const clap_istream_t* is)
         if (is->read(is, &rec, sizeof rec) != (int64_t)sizeof rec) return false;
         apply_param(o, rec.id, (double)rec.v, NULL);   /* unknown ids ignored */
     }
+
+    /* Optional trailing zoom. Absent in every state written before this
+       existed, so a short read here is the normal case and must not fail the
+       load -- it just means "no preference, auto-fit". */
+    float z = 0.0f;
+    if (is->read(is, &z, sizeof z) == (int64_t)sizeof z && z > 0.0f)
+        o->zoom_saved = z;
     return true;
 }
 
@@ -422,6 +443,24 @@ static bool gui_set_parent(const clap_plugin_t* p, const clap_window_t* win)
         otr_view_set_value(o->view, (uint32_t)PORTS[i].idx, o->ctl[i]);
     }
 
+    /* A remembered zoom wins over auto-fit: the user chose it. Auto-fit is the
+       fallback for a panel that has never been sized on this machine. */
+    if (o->zoom_saved > 0.0f) otr_view_set_zoom(o->view, o->zoom_saved);
+
+    /* Tell the host the size we settled on, if it differs from the one it
+       built the window at. Without this the auto-fit shrinks the VIEW inside a
+       container still sized for the full panel, which looks like a small panel
+       marooned in a large empty window -- and on the host that started all
+       this, a container too small, still clipping. request_resize is the only
+       way a plugin gets to initiate this; the host may decline, which is
+       fine, the panel is already drawn to fit what it was given. */
+    if (o->host) {
+        uint32_t vw = 0, vh = 0;
+        otr_view_size(o->view, &vw, &vh);
+        const clap_host_gui_t* hg = o->host->get_extension(o->host, CLAP_EXT_GUI);
+        if (hg && hg->request_resize && vw && vh) hg->request_resize(o->host, vw, vh);
+    }
+
     if (o->host) {
         const clap_host_timer_support_t* ht =
             o->host->get_extension(o->host, CLAP_EXT_TIMER_SUPPORT);
@@ -442,15 +481,74 @@ static bool gui_get_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h)
        bottom 2px cut off. Rendering it is what showed that; the numbers look
        equally plausible in the source. */
     otr_view_size(o->view, w, h);
+
+    /* No view yet, but a session remembered a size: answer at that zoom, so
+       the host builds the right window first time instead of building the
+       wrong one and being corrected by request_resize a moment later. */
+    if (!o->view && o->zoom_saved > 0.0f) {
+        *w = (uint32_t)((double)*w * o->zoom_saved + 0.5);
+        *h = (uint32_t)((double)*h * o->zoom_saved + 0.5);
+    }
     return true;
 }
 
-/* Fixed size. The panel is a photograph of an amplifier, laid out in absolute
-   pixels; letting a host stretch it would misplace every knob. */
-static bool gui_can_resize(const clap_plugin_t* p) { (void)p; return false; }
+/* Resizable, but only along its own diagonal. The panel is a photograph of an
+   amplifier laid out in absolute coordinates, so letting a host stretch one
+   axis would misplace every knob -- but refusing to resize at all does not
+   make a host give you more room, it only means you never learn you had less.
+   REAPER opens its FX window 1024 points wide on a 15" MacBook and simply
+   clipped the right-hand third of this panel, Master and Balance included,
+   for as long as this returned false. */
+static bool gui_can_resize(const clap_plugin_t* p) { (void)p; return true; }
+
+static bool gui_get_resize_hints(const clap_plugin_t* p,
+                                 clap_gui_resize_hints_t* hints)
+{
+    Otr* o = p->plugin_data;
+    uint32_t w = 0, h = 0;
+    otr_view_size(o->view, &w, &h);
+    memset(hints, 0, sizeof *hints);
+    hints->can_resize_horizontally = true;
+    hints->can_resize_vertically   = true;
+    /* The aspect the host must preserve, in the panel's own terms. Given this,
+       a well-behaved host constrains the drag itself and adjust_size below
+       only has to tidy up the rounding. */
+    hints->preserve_aspect_ratio   = true;
+    hints->aspect_ratio_width      = w ? w : 1672;
+    hints->aspect_ratio_height     = h ? h : 726;
+    return true;
+}
+
+/* What the plugin would actually do with the size the user is dragging out.
+   Width is authoritative and the height follows, because the panel is much
+   wider than it is tall: on every screen it is width that runs out first. */
+static bool gui_adjust_size(const clap_plugin_t* p, uint32_t* w, uint32_t* h)
+{
+    Otr* o = p->plugin_data;
+    uint32_t lw = 0, lh = 0;
+    otr_view_size(NULL, &lw, &lh);          /* the DESIGNED size, unzoomed */
+    if (!lw || !lh) return false;
+
+    const double z = otr_view_zoom_to_fit(o->view, *w, 0);
+    *w = (uint32_t)((double)lw * z + 0.5);
+    *h = (uint32_t)((double)lh * z + 0.5);
+    return true;
+}
+
+/* macOS is a logical-pixel window API, so per clap/ext/gui.h the host must not
+   call this at all -- and clap-wrapper's AUv2 and VST3 views honour that.
+   Returning false is the documented way to say "I work it out myself", which
+   is exactly what the view does from backingScaleFactor. */
 static bool gui_set_scale(const clap_plugin_t* p, double s) { (void)p; (void)s; return false; }
+
 static bool gui_set_size(const clap_plugin_t* p, uint32_t w, uint32_t h)
-{ (void)p; (void)w; (void)h; return false; }
+{
+    Otr* o = p->plugin_data;
+    if (!o->view) return false;
+    (void)h;                    /* width leads; the aspect fixes the height */
+    otr_view_set_zoom(o->view, otr_view_zoom_to_fit(o->view, w, 0));
+    return true;
+}
 
 static bool gui_show(const clap_plugin_t* p)
 {
@@ -481,8 +579,8 @@ static const clap_plugin_gui_t s_gui = {
     .set_scale         = gui_set_scale,
     .get_size          = gui_get_size,
     .can_resize        = gui_can_resize,
-    .get_resize_hints  = NULL,
-    .adjust_size       = NULL,
+    .get_resize_hints  = gui_get_resize_hints,
+    .adjust_size       = gui_adjust_size,
     .set_size          = gui_set_size,
     .set_parent        = gui_set_parent,
     .set_transient     = gui_set_transient,

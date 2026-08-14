@@ -547,6 +547,16 @@ typedef struct {
     cairo_surface_t* pixs;      /* backbuffer everything is drawn into */
     int              bw, bh, depth;
 
+    /* DEVICE PIXELS PER LOGICAL UNIT. 1.0 everywhere except the macOS core
+       build, where it carries both the user's zoom and the Retina backing
+       factor as a single number -- they are the same quantity and keeping
+       them apart only invites them to disagree.
+       Every surface is allocated at this resolution and every context drawn
+       through gets a matching cairo_scale, so all 762 drawing calls below
+       continue to work in logical units and none of them had to change.
+       The X11 shell pins this at 1.0, which keeps that panel byte-identical. */
+    double           scale;
+
     float vals[N_PORTS];
     float uivals[N_UIV];
 
@@ -1042,23 +1052,81 @@ static void enclosure_frame(cairo_t* cr, int WIN_H)
    once per height and blit it thereafter. */
 static void tolex_paint(cairo_t* cr, int WIN_H, int tolex, const Skin* sk);
 
+/* ---- rendering at a scale -------------------------------------------
+ *
+ * Two rules, applied everywhere, and between them the whole panel scales
+ * without a single drawing call changing:
+ *
+ *   ui_ctx()  a context that will be given LOGICAL coordinates. It gets
+ *             cairo_scale(S), so the code below keeps saying 1672 and 726.
+ *   ui_src()  a source surface that is already at DEVICE resolution, painted
+ *             onto such a context. The pattern matrix has to undo the CTM or
+ *             the cached bitmap lands S times too large.
+ *
+ * The pair is what makes the caches work: pixs, surf, the tolex covering, the
+ * room and the curve are all allocated at S and blitted through ui_src, so
+ * they cancel exactly and stay pixel-for-pixel aligned with the vector work
+ * drawn on top of them. Getting only one of the two right is the failure mode
+ * to watch for -- it does not crash, it quietly draws at the wrong size.
+ *
+ * Knobs need neither: knob.h already caches its bodies at KN_SS (2x) the
+ * logical diameter and kn_draw() rescales to whatever it is asked for, so
+ * they stay sharp on their own for any S up to 2.
+ */
+static double ui_scale(const UI* u) { return (u && u->scale > 0.0) ? u->scale : 1.0; }
+
+/* Logical extent -> allocated pixels. Rounded up, never down: a surface one
+   pixel short of what is drawn into it clips the last row, and at fractional
+   S that is the difference between a clean edge and a dark seam. */
+static int ui_px(double S, int logical)
+{
+    const int n = (int)ceil((double)logical * S - 1e-6);
+    return n > 0 ? n : 1;
+}
+
+static cairo_t* ui_ctx(double S, cairo_surface_t* s)
+{
+    cairo_t* c = cairo_create(s);
+    if (S != 1.0) cairo_scale(c, S, S);
+    return c;
+}
+
+static void ui_src(double S, cairo_t* cr, cairo_surface_t* s, double x, double y)
+{
+    cairo_set_source_surface(cr, s, x, y);
+    if (S != 1.0) {
+        /* pattern coords = S * (user - origin): scale first, then the offset
+           cairo_set_source_surface just baked in. */
+        cairo_matrix_t m;
+        cairo_matrix_init_scale(&m, S, S);
+        cairo_matrix_translate(&m, -x, -y);
+        cairo_pattern_set_matrix(cairo_get_source(cr), &m);
+        /* These blits are 1:1 in device pixels whenever the source was
+           allocated at the same S, so the filter never actually resamples --
+           but GOOD rather than the default keeps it honest at the half-pixel
+           offsets fractional S produces. */
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    }
+}
+
 /* Per-instance, not file-scope: REAPER can open several of these at once and
    a shared surface would be freed under a live instance. */
 static void tolex_cached(cairo_surface_t** bg, int* bgh, int* bgt, cairo_t* cr,
-                         int WIN_H, int tolex, const Skin* sk)
+                         int WIN_H, int tolex, const Skin* sk, double S)
 {
     /* Keyed on the covering as well as the height: switching tolex has to
        rebuild the cached background or the change would never appear. */
     if (!*bg || *bgh != WIN_H || *bgt != tolex) {
         if (*bg) cairo_surface_destroy(*bg);
-        *bg = cairo_image_surface_create(CAIRO_FORMAT_RGB24, WIN_W, WIN_H);
-        cairo_t* bc = cairo_create(*bg);
+        *bg = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+                                         ui_px(S, WIN_W), ui_px(S, WIN_H));
+        cairo_t* bc = ui_ctx(S, *bg);
         tolex_paint(bc, WIN_H, tolex, sk);
         cairo_destroy(bc);
         *bgh = WIN_H; *bgt = tolex;
     }
     cairo_save(cr);
-    cairo_set_source_surface(cr, *bg, 0, 0);
+    ui_src(S, cr, *bg, 0, 0);
     cairo_paint(cr);
     cairo_restore(cr);
 }
@@ -2193,8 +2261,9 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     if (!u->room_bg || u->room_cab != q.cab) {
         if (u->room_bg) cairo_surface_destroy(u->room_bg);
         u->room_bg = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                                ROOM_W, ROOM_H);
-        cairo_t* rc = cairo_create(u->room_bg);
+                                                ui_px(ui_scale(u), ROOM_W),
+                                                ui_px(ui_scale(u), ROOM_H));
+        cairo_t* rc = ui_ctx(ui_scale(u), u->room_bg);
         cairo_translate(rc, -(double)ROOM_X, -(double)ROOM_Y);
         cb_room_static(rc, q.cab, &u->skin);
         cairo_destroy(rc);
@@ -2204,7 +2273,7 @@ static void draw_cabroom(cairo_t* cr, UI* u)
        whole current clip -- the entire 1640x640 window -- for a source that
        only covers 742x282, so it was doing a megapixel of alpha blending to
        deliver a fifth of that. */
-    cairo_set_source_surface(cr, u->room_bg, ROOM_X, ROOM_Y);
+    ui_src(ui_scale(u), cr, u->room_bg, ROOM_X, ROOM_Y);
     cairo_rectangle(cr, ROOM_X, ROOM_Y, ROOM_W, ROOM_H);
     cairo_fill(cr);
 
@@ -2332,8 +2401,9 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         if (crv_stale) {
             if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
             u->crv_bg = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                                   CRV_W, CRV_H);
-            cairo_t* cc = cairo_create(u->crv_bg);
+                                                   ui_px(ui_scale(u), CRV_W),
+                                                   ui_px(ui_scale(u), CRV_H));
+            cairo_t* cc = ui_ctx(ui_scale(u), u->crv_bg);
             cairo_translate(cc, -(double)CRV_X, -(double)CRV_Y);
             cairo_save(cc);
             cairo_set_source_rgba(cc, 0, 0, 0, 0.45);
@@ -2342,7 +2412,7 @@ static void draw_cabroom(cairo_t* cr, UI* u)
             cb_render_curve(cc, u, lo, hi);
             cairo_destroy(cc);
         }
-        cairo_set_source_surface(cr, u->crv_bg, CRV_X, CRV_Y);
+        ui_src(ui_scale(u), cr, u->crv_bg, CRV_X, CRV_Y);
         cairo_rectangle(cr, CRV_X, CRV_Y, CRV_W, CRV_H);
         cairo_fill(cr);
     }
@@ -2395,7 +2465,7 @@ static void draw_partial(UI* u, const int* ids, int count)
             field_box(ids[k], &bx[n], &by[n], &bw[n], &bh[n]), n++;
     if (n == 0) return;
 
-    cairo_t* cr = cairo_create(u->pixs);
+    cairo_t* cr = ui_ctx(ui_scale(u), u->pixs);
     for (int k = 0; k < n; k++) cairo_rectangle(cr, bx[k], by[k], bw[k], bh[k]);
     cairo_clip(cr);
     /* The GROUND, not the last frame.
@@ -2415,10 +2485,10 @@ static void draw_partial(UI* u, const int* ids, int count)
     cairo_destroy(cr);
 
     cairo_surface_flush(u->pixs);
-    cairo_t* wc = cairo_create(u->surf);
+    cairo_t* wc = ui_ctx(ui_scale(u), u->surf);
     for (int k = 0; k < n; k++) cairo_rectangle(wc, bx[k], by[k], bw[k], bh[k]);
     cairo_clip(wc);
-    cairo_set_source_surface(wc, u->pixs, 0, 0);
+    ui_src(ui_scale(u), wc, u->pixs, 0, 0);
     cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
     cairo_paint(wc); cairo_destroy(wc);
     cairo_surface_flush(u->surf);
@@ -2430,6 +2500,9 @@ static void blit_only(UI* u)
 {
     if (!u->pixs) { u->redraw = 1; return; }
     cairo_surface_flush(u->pixs);
+    /* Whole-surface copy between two identically sized DEVICE buffers, so it
+       deliberately stays unscaled -- there are no logical coordinates here to
+       scale, and pairing ui_ctx with ui_src would only cancel out. */
     cairo_t* wc = cairo_create(u->surf);
     cairo_set_source_surface(wc, u->pixs, 0, 0);
     cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
@@ -2441,10 +2514,11 @@ static void draw_meter(UI* u)
 {
     if (!u->pixs) { u->redraw = 1; return; }
     const int WIN_H = win_h(u);
-    cairo_t* cr = cairo_create(u->pixs);
+    cairo_t* cr = ui_ctx(ui_scale(u), u->pixs);
     cairo_rectangle(cr, MET_RX, MET_RY, MET_RW, MET_RH);
     cairo_clip(cr);
-    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin);
+    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin,
+                 ui_scale(u));
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
     level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
@@ -2452,10 +2526,10 @@ static void draw_meter(UI* u)
     cairo_destroy(cr);
 
     cairo_surface_flush(u->pixs);
-    cairo_t* wc = cairo_create(u->surf);
+    cairo_t* wc = ui_ctx(ui_scale(u), u->surf);
     cairo_rectangle(wc, MET_RX, MET_RY, MET_RW, MET_RH);
     cairo_clip(wc);
-    cairo_set_source_surface(wc, u->pixs, 0, 0);
+    ui_src(ui_scale(u), wc, u->pixs, 0, 0);
     cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
     cairo_paint(wc); cairo_destroy(wc);
     cairo_surface_flush(u->surf);
@@ -2463,9 +2537,10 @@ static void draw_meter(UI* u)
 
 static void draw(UI* u)
 {
-    cairo_t* cr = cairo_create(u->pixs ? u->pixs : u->surf);
+    cairo_t* cr = ui_ctx(ui_scale(u), u->pixs ? u->pixs : u->surf);
     const int WIN_H = win_h(u);
-    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin);
+    tolex_cached(&u->bg, &u->bg_h, &u->bg_tolex, cr, WIN_H, u->tolex_i, &u->skin,
+                 ui_scale(u));
 
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H);
     ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
@@ -2563,7 +2638,7 @@ static void draw(UI* u)
        shows it being assembled, which is what flickers. */
     if (u->pixs) {
         cairo_surface_flush(u->pixs);
-        cairo_t* wc = cairo_create(u->surf);
+        cairo_t* wc = ui_ctx(ui_scale(u), u->surf);
 
         /* The backbuffer is exactly the UI's size and never follows the
            container. When the host makes the container bigger, the region
@@ -2580,7 +2655,7 @@ static void draw(UI* u)
             cairo_fill(wc);
         }
 
-        cairo_set_source_surface(wc, u->pixs, 0, 0);
+        ui_src(ui_scale(u), wc, u->pixs, 0, 0);
         cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
         cairo_rectangle(wc, 0, 0, WIN_W, WIN_H);
         cairo_fill(wc);
@@ -2600,8 +2675,12 @@ static void make_backbuf(UI* u, int w, int h)
     if (u->pixs) { cairo_surface_destroy(u->pixs); u->pixs = NULL; }
 #ifdef OTR_GUI_CORE
     /* RGB24, matching the X11 pixmap: the panel is opaque, so there is no
-       alpha to carry and no premultiplication on the way out. */
-    u->pixs = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+       alpha to carry and no premultiplication on the way out.
+       w and h stay LOGICAL -- they are what the drawing code and the early-out
+       above compare against -- while the allocation is at device resolution. */
+    u->pixs = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+                                         ui_px(ui_scale(u), w),
+                                         ui_px(ui_scale(u), h));
     if (cairo_surface_status(u->pixs) != CAIRO_STATUS_SUCCESS) {
         cairo_surface_destroy(u->pixs); u->pixs = NULL; u->redraw = 1; return;
     }
@@ -3237,8 +3316,11 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
 
     u->depth = 24;
     u->ww = WIN_W; u->wh = WIN_H_ONLY;
+    u->scale = 1.0;             /* the view raises this before the first draw */
     make_backbuf(u, WIN_W, win_h(u));
-    u->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, WIN_W, WIN_H_ONLY);
+    u->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+                                         ui_px(ui_scale(u), WIN_W),
+                                         ui_px(ui_scale(u), WIN_H_ONLY));
     if (!u->pixs || cairo_surface_status(u->surf) != CAIRO_STATUS_SUCCESS) {
         otr_core_destroy((OtrCore*)core);
         return NULL;
@@ -3261,6 +3343,61 @@ void otr_core_size(OtrCore* c, uint32_t* w, uint32_t* h)
     (void)c;
     *w = (uint32_t)WIN_W;
     *h = (uint32_t)WIN_H_ONLY;
+}
+
+void otr_core_pixel_size(OtrCore* c, uint32_t* w, uint32_t* h)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    const double S = core ? ui_scale(&core->u) : 1.0;
+    *w = (uint32_t)ui_px(S, WIN_W);
+    *h = (uint32_t)ui_px(S, WIN_H_ONLY);
+}
+
+double otr_core_scale(OtrCore* c)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    return core ? ui_scale(&core->u) : 1.0;
+}
+
+void otr_core_set_scale(OtrCore* c, double s)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (!core) return;
+    if (!(s > 0.0) || s > 8.0) return;        /* also rejects NaN */
+    UI* u = &core->u;
+    if (fabs(s - ui_scale(u)) < 1e-9) return;
+
+    u->scale = s;
+
+    /* EVERY cached surface, because none of them is keyed on the scale and a
+       survivor would be blitted at the wrong size -- silently, since ui_src
+       would still line it up against the new CTM. Dropping the lot is also
+       correct rather than merely safe: they are all pure functions of the
+       panel state, so they simply rebuild on the next frame.
+       The knob caches go through kcache_d, which keys on pixel diameter and
+       would otherwise keep bodies rendered for the old one. */
+    if (u->bg)      { cairo_surface_destroy(u->bg);      u->bg = NULL; }
+    u->bg_h = -1; u->bg_tolex = -1;
+    if (u->room_bg) { cairo_surface_destroy(u->room_bg); u->room_bg = NULL; }
+    u->room_cab = -1;
+    if (u->crv_bg)  { cairo_surface_destroy(u->crv_bg);  u->crv_bg = NULL; }
+    for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
+        if (u->kbody[k]) { cairo_surface_destroy(u->kbody[k]); u->kbody[k] = NULL; }
+    for (unsigned k = 0; k < KN_BUCKETS; k++)
+        if (u->klight[k]) { cairo_surface_destroy(u->klight[k]); u->klight[k] = NULL; }
+    u->kcache_d = -1;
+
+    /* The two output buffers are sized in device pixels, so they have to be
+       reallocated outright. make_backbuf keys on the LOGICAL size, which has
+       not changed, so it has to be forced. */
+    if (u->pixs) { cairo_surface_destroy(u->pixs); u->pixs = NULL; }
+    u->bw = u->bh = -1;
+    make_backbuf(u, WIN_W, win_h(u));
+    if (u->surf) cairo_surface_destroy(u->surf);
+    u->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24,
+                                         ui_px(s, WIN_W),
+                                         ui_px(s, WIN_H_ONLY));
+    u->redraw = 1;
 }
 
 void otr_core_set_value(OtrCore* c, uint32_t port, float value)

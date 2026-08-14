@@ -25,6 +25,8 @@
  */
 #import <Cocoa/Cocoa.h>
 
+#include <math.h>
+
 #include <cairo/cairo.h>
 
 #include <clap/clap.h>
@@ -34,17 +36,26 @@
 
 /* ---- the view -------------------------------------------------------- */
 
+/* Zoom limits. Below ~0.45 the 8pt legends stop being readable at all, and
+   above 2.0 the buffers get large enough to matter (a 2x panel is already
+   3344x1452 and 19 MB) for no gain on any display that exists. */
+#define OTR_ZOOM_MIN 0.45
+#define OTR_ZOOM_MAX 2.00
+
 @interface OtrPanelView : NSView
 {
 @public
     OtrCore*         core;
     cairo_surface_t* surf;      /* image surface, sized in PIXELS  */
     cairo_t*         cr;
-    uint32_t         logical_w, logical_h;   /* in POINTS */
-    double           scale;     /* backing scale: 1.0, or 2.0 on Retina */
+    uint32_t         logical_w, logical_h;   /* the panel's design size */
+    double           backing;   /* 1.0, or 2.0 on Retina */
+    double           zoom;      /* user/host size; 1.0 = designed size */
+    int              settingFrame;   /* re-entry guard for applyFrame */
     NSTrackingArea*  tracking;
 }
 - (void)rebuildSurface;
+- (double)pointScale;           /* points per logical unit  = zoom */
 @end
 
 @implementation OtrPanelView
@@ -57,29 +68,80 @@
    window forward, which reads as a knob that ignores you. */
 - (BOOL)acceptsFirstMouse:(NSEvent*)e { (void)e; return YES; }
 
+- (double)pointScale { return self->zoom > 0.0 ? self->zoom : 1.0; }
+
 - (void)rebuildSurface
 {
     if (self->cr)   { cairo_destroy(self->cr); self->cr = NULL; }
     if (self->surf) { cairo_surface_destroy(self->surf); self->surf = NULL; }
+    if (!self->core) return;
 
-    const int pw = (int)(self->logical_w * self->scale);
-    const int ph = (int)(self->logical_h * self->scale);
-    if (pw <= 0 || ph <= 0) return;
+    /* THE one place the two scales are combined. The core renders at device
+       resolution, so it is told zoom * backing and nothing else in the program
+       has to think about Retina again. */
+    const double dev = [self pointScale] * (self->backing > 0 ? self->backing : 1.0);
+    otr_core_set_scale(self->core, dev);
+
+    /* Ask the core how big that made it rather than recomputing the product
+       here. It rounds up, and a destination one pixel short of the source
+       crops the last row -- which at fractional zoom is a visible dark edge
+       along the bottom of the panel. */
+    uint32_t pw = 0, ph = 0;
+    otr_core_pixel_size(self->core, &pw, &ph);
+    if (pw == 0 || ph == 0) return;
 
     /* RGB24 rather than ARGB32: the panel is opaque, and skipping the alpha
        channel avoids premultiplication entirely on the way to CGImage. */
-    self->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, pw, ph);
+    self->surf = cairo_image_surface_create(CAIRO_FORMAT_RGB24, (int)pw, (int)ph);
     self->cr   = cairo_create(self->surf);
-    /* The core draws in POINTS and knows nothing about Retina. */
-    cairo_scale(self->cr, self->scale, self->scale);
+    /* No cairo_scale here any more: the core now renders at full device
+       resolution, so this is a 1:1 receiver. Scaling it as well would draw
+       the panel twice as large and was exactly the bug that made the macOS
+       panel a blurry 2x upscale of a 1672x726 bitmap. */
+}
+
+/* Frame in POINTS, derived from the zoom. Everything else follows this. */
+- (void)applyFrame
+{
+    const double z = [self pointScale];
+    NSRect f = self.frame;
+    f.size.width  = (CGFloat)(self->logical_w * z);
+    f.size.height = (CGFloat)(self->logical_h * z);
+    self->settingFrame = 1;
+    [self setFrame:f];
+    self->settingFrame = 0;
+    [self rebuildSurface];
+    [self setNeedsDisplay:YES];
+}
+
+/* A host may resize the view directly instead of going through clap.gui --
+   AppKit autoresizing does it without asking anyone. Follow it: derive the
+   zoom back out of the width we were given, so the panel fills the container
+   rather than sitting at its old size inside a new one. Width leads because
+   the panel is far wider than it is tall and width always runs out first.
+   The guard keeps applyFrame's own setFrame: from coming back round. */
+- (void)setFrameSize:(NSSize)newSize
+{
+    [super setFrameSize:newSize];
+    if (self->settingFrame || !self->core || self->logical_w == 0) return;
+    if (newSize.width < 1.0) return;
+
+    double z = newSize.width / (double)self->logical_w;
+    if (z < OTR_ZOOM_MIN) z = OTR_ZOOM_MIN;
+    if (z > OTR_ZOOM_MAX) z = OTR_ZOOM_MAX;
+    if (fabs(z - [self pointScale]) < 1e-6) return;
+
+    self->zoom = z;
+    [self rebuildSurface];
+    [self setNeedsDisplay:YES];
 }
 
 - (void)viewDidChangeBackingProperties
 {
     [super viewDidChangeBackingProperties];
     const double s = self.window ? self.window.backingScaleFactor : 1.0;
-    if (s != self->scale) {
-        self->scale = s;
+    if (s != self->backing) {
+        self->backing = s;
         [self rebuildSurface];
         [self setNeedsDisplay:YES];
     }
@@ -132,9 +194,16 @@
 
 /* ---- input ----------------------------------------------------------- */
 
+/* Event point -> LOGICAL panel coordinates. The core hit-tests against the
+   panel's design coordinates, which is the whole reason none of the drawing
+   or hit-testing code below had to learn about zoom: it is undone here, once,
+   at the boundary. Forget this division and the knobs still turn -- just not
+   the ones under the pointer, which reads as a panel that ignores you. */
 - (NSPoint)ptFor:(NSEvent*)e
 {
-    return [self convertPoint:[e locationInWindow] fromView:nil];
+    const NSPoint p = [self convertPoint:[e locationInWindow] fromView:nil];
+    const double z = [self pointScale];
+    return NSMakePoint(p.x / z, p.y / z);
 }
 
 static int otr_buttons_held(NSEvent* e)
@@ -230,6 +299,21 @@ struct OtrView {
 
 const char* otr_view_api(void) { return CLAP_WINDOW_API_COCOA; }
 
+/* Largest zoom at which logical w x h fits avail_w x avail_h, clamped. A zero
+   available dimension is "unconstrained" rather than "no room", because that
+   is what a host that has not sized its container yet reports, and treating
+   it as no room would collapse the panel to its minimum. */
+static double otr_view_zoom_to_fit_px(uint32_t lw, uint32_t lh,
+                                      uint32_t avail_w, uint32_t avail_h)
+{
+    double z = OTR_ZOOM_MAX;
+    if (avail_w > 0 && lw > 0) { const double f = (double)avail_w / (double)lw; if (f < z) z = f; }
+    if (avail_h > 0 && lh > 0) { const double f = (double)avail_h / (double)lh; if (f < z) z = f; }
+    if (z > OTR_ZOOM_MAX) z = OTR_ZOOM_MAX;
+    if (z < OTR_ZOOM_MIN) z = OTR_ZOOM_MIN;
+    return z;
+}
+
 OtrView* otr_view_create(uintptr_t parent, const char* bundle,
                          OtrViewParamFn on_param, void* userdata)
 {
@@ -250,7 +334,33 @@ OtrView* otr_view_create(uintptr_t parent, const char* bundle,
     pv->core      = v->core;
     pv->logical_w = w;
     pv->logical_h = h;
-    pv->scale     = parentView.window ? parentView.window.backingScaleFactor : 1.0;
+    pv->backing   = parentView.window ? parentView.window.backingScaleFactor : 1.0;
+    pv->zoom      = 1.0;
+
+    /* AUTO-FIT, against the container the host actually handed over and the
+       screen behind it -- not against the OS display-scaling preference,
+       which says nothing about how much room this particular window got.
+       REAPER opens its FX window at 1024 points wide on a 15" MacBook, so a
+       1672-point panel arrives already clipped by a third; the host is not
+       going to grow its window for us, so the panel shrinks to what it was
+       given. A container of zero means the host has not sized it yet, in
+       which case the screen is the only constraint worth applying. */
+    const NSRect pb = parentView.bounds;
+    NSScreen* scr = parentView.window ? parentView.window.screen : [NSScreen mainScreen];
+    const NSRect vis = scr ? scr.visibleFrame : NSMakeRect(0, 0, 0, 0);
+
+    double fit = otr_view_zoom_to_fit_px(w, h,
+        (uint32_t)(pb.size.width  > 1 ? pb.size.width  : 0),
+        (uint32_t)(pb.size.height > 1 ? pb.size.height : 0));
+    if (vis.size.width > 1) {
+        /* Leave the window chrome somewhere to live. */
+        const double sfit = otr_view_zoom_to_fit_px(w, h,
+            (uint32_t)(vis.size.width - 40), (uint32_t)(vis.size.height - 80));
+        if (sfit < fit) fit = sfit;
+    }
+    pv->zoom = fit;
+
+    [pv setFrameSize:NSMakeSize((CGFloat)(w * fit), (CGFloat)(h * fit))];
     [pv rebuildSurface];
 
     [parentView addSubview:pv];
@@ -293,6 +403,37 @@ void otr_view_size(OtrView* v, uint32_t* w, uint32_t* h)
        did: 1680x724 against a real 1672x726, which opened the window 8px wide
        and 2px short of the panel it was framing. */
     otr_core_size(v ? v->core : NULL, w, h);
+
+    /* Then the zoom, because what the host wants is the size of the window it
+       has to provide, not the size the panel was drawn at. */
+    if (v && v->view) {
+        const double z = [v->view pointScale];
+        *w = (uint32_t)((double)*w * z + 0.5);
+        *h = (uint32_t)((double)*h * z + 0.5);
+    }
+}
+
+void otr_view_set_zoom(OtrView* v, double zoom)
+{
+    if (!v || !v->view) return;
+    if (!(zoom > 0.0)) return;                       /* also rejects NaN */
+    if (zoom < OTR_ZOOM_MIN) zoom = OTR_ZOOM_MIN;
+    if (zoom > OTR_ZOOM_MAX) zoom = OTR_ZOOM_MAX;
+    if (fabs(zoom - v->view->zoom) < 1e-9) return;
+    v->view->zoom = zoom;
+    [v->view applyFrame];
+}
+
+double otr_view_get_zoom(OtrView* v)
+{
+    return (v && v->view) ? [v->view pointScale] : 1.0;
+}
+
+double otr_view_zoom_to_fit(OtrView* v, uint32_t w, uint32_t h)
+{
+    uint32_t lw = 0, lh = 0;
+    otr_core_size(v ? v->core : NULL, &lw, &lh);
+    return otr_view_zoom_to_fit_px(lw, lh, w, h);
 }
 
 void otr_view_show(OtrView* v, int visible)

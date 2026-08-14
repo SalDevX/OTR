@@ -47,7 +47,33 @@ void     otr_view_set_value(OtrView*, uint32_t port, float value);
    no idle callback of its own. */
 void     otr_view_idle(OtrView*);
 
+/* Current size in the units the windowing API embeds in -- logical points on
+   Cocoa, physical pixels on X11 -- which is what the host wants for its
+   window. It is the panel's logical size times the zoom, NOT the size of the
+   buffer the core renders into. */
 void     otr_view_size(OtrView*, uint32_t* w, uint32_t* h);
 void     otr_view_show(OtrView*, int visible);
+
+/* ---- zoom -----------------------------------------------------------
+ *
+ * One number, 1.0 = the panel at its designed 1672x726. The display's own
+ * backing factor is NOT part of it: the view multiplies the two together
+ * before handing the result to the core, so a caller never has to know
+ * whether it is talking to a Retina display.
+ *
+ * This exists because the panel is bigger than the window some hosts give it.
+ * REAPER on a 15" MacBook opens its FX window at 1024 points wide, and a
+ * fixed 1672-point panel is simply clipped -- the right-hand third, Master
+ * and Balance included, is unreachable. Refusing to resize does not make a
+ * host give you more room; it only means you never find out you had less.
+ */
+void     otr_view_set_zoom(OtrView*, double zoom);
+double   otr_view_get_zoom(OtrView*);
+
+/* Largest zoom at which the panel fits `w` x `h` of container, clamped to the
+   range the panel stays usable in. Pass 0 for a dimension not to constrain.
+   Returns the zoom without applying it, so a caller can negotiate a size with
+   the host before committing to one. */
+double   otr_view_zoom_to_fit(OtrView*, uint32_t w, uint32_t h);
 
 #endif

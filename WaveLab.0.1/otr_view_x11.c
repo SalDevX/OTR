@@ -164,3 +164,27 @@ void otr_view_show(OtrView* v, int visible)
     else         XUnmapWindow(v->dpy, v->win);
     XFlush(v->dpy);
 }
+
+/* ---- zoom: declined, deliberately -----------------------------------
+ *
+ * This shell does not drive the drawing core at all -- it runs the existing
+ * LV2 X11 panel through its own vtable, unchanged, which is the entire reason
+ * the Linux GUI was not disturbed to gain a macOS one. That panel owns its
+ * window and renders at 1:1, so there is no scale here to set.
+ *
+ * Reporting 1.0 rather than refusing outright is what keeps wavelab_clap.c
+ * free of platform #ifdefs: it asks for a zoom, is told the panel is at its
+ * designed size, and correctly concludes there is nothing to negotiate.
+ * If X11 ever needs this, the honest fix is to move this shell onto
+ * otr_gui_core.h as the header has always said it should, not to bolt a
+ * second scaling path onto the LV2 UI.
+ */
+void otr_view_set_zoom(OtrView* v, double zoom) { (void)v; (void)zoom; }
+
+double otr_view_get_zoom(OtrView* v) { (void)v; return 1.0; }
+
+double otr_view_zoom_to_fit(OtrView* v, uint32_t w, uint32_t h)
+{
+    (void)v; (void)w; (void)h;
+    return 1.0;
+}

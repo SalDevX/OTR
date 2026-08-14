@@ -51,8 +51,23 @@ void     otr_core_destroy(OtrCore*);
 /* Fixed logical size of the panel, in points. The panel is one size always, so
    the core argument is ignored and NULL is explicitly allowed -- callers need
    the dimensions before there is a core to ask, and every hardcoded second copy
-   of these numbers has drifted at least once. */
+   of these numbers has drifted at least once.
+   This is the size the HOST is told about and it never changes with scale. */
 void     otr_core_size(OtrCore*, uint32_t* w, uint32_t* h);
+
+/* Rendering scale, in device pixels per logical unit. It carries the user's
+   zoom and the display's backing factor multiplied together, because they are
+   the same quantity: a panel at 60% zoom on a 2x Retina display renders at
+   1.2, and nothing downstream needs to know how that number was arrived at.
+   Setting it reallocates every surface and drops every cache, so it is a
+   main-thread call to make when the size changes, not per frame. */
+void     otr_core_set_scale(OtrCore*, double);
+double   otr_core_scale(OtrCore*);
+
+/* Size of the buffer otr_core_draw() renders into: the logical size times the
+   scale, rounded up. This is what a view must allocate to receive a frame
+   1:1, and it is the reason otr_core_size() must NOT be used for that. */
+void     otr_core_pixel_size(OtrCore*, uint32_t* w, uint32_t* h);
 
 /* Host -> UI. */
 void     otr_core_set_value(OtrCore*, uint32_t port, float value);
