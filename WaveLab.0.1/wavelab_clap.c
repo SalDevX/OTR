@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>       /* macOS bundle-layout probe in otr_entry_init() */
+#include <dlfcn.h>          /* dladdr(), to find our own bundle in the standalone */
 
 #include <clap/clap.h>
 #include <lv2/core/lv2.h>
@@ -796,13 +797,47 @@ bool otr_entry_init(const char* path)
        this is a real bundle, step down into Contents/Resources, where the skin
        is installed. If it is not, s_bundle is left exactly as it arrived and
        the Linux layout keeps working. */
+    struct stat st;
+    int resolved = 0;
     if (path && *path) {
         char res[sizeof s_bundle];
         const int n = snprintf(res, sizeof res, "%s/Contents/Resources", path);
-        struct stat st;
         if (n > 0 && (size_t)n < sizeof res &&
-            stat(res, &st) == 0 && S_ISDIR(st.st_mode))
+            stat(res, &st) == 0 && S_ISDIR(st.st_mode)) {
             memcpy(s_bundle, res, (size_t)n + 1);
+            resolved = 1;
+        }
+    }
+
+    /* The STANDALONE never gets a usable path. clap-wrapper's app calls
+       entry->init(argv[0]) where argv[0] is the literal
+           const char *argv[2] = {OUTPUT_NAME, 0};
+       -- the product NAME, not a directory. Nothing can be found relative to
+       that, so the skin would silently not load and the app alone would come
+       up with drawn tolex while all three plugin formats looked right.
+       Ask the dynamic linker where this very function lives instead: that is
+       inside the .app (or the .clap), and Contents/Resources is two levels up
+       from Contents/MacOS. */
+    if (!resolved) {
+        Dl_info info;
+        if (dladdr((const void*)&otr_entry_init, &info) && info.dli_fname) {
+            char buf[sizeof s_bundle];
+            const int n = snprintf(buf, sizeof buf, "%s", info.dli_fname);
+            if (n > 0 && (size_t)n < sizeof buf) {
+                /* .../Contents/MacOS/<binary> -> .../Contents/Resources */
+                char* slash = strrchr(buf, '/');            /* drop binary */
+                if (slash) *slash = 0;
+                slash = strrchr(buf, '/');                  /* drop MacOS  */
+                if (slash) {
+                    *slash = 0;
+                    char res[sizeof s_bundle];
+                    const int m = snprintf(res, sizeof res, "%s/Resources", buf);
+                    if (m > 0 && (size_t)m < sizeof res &&
+                        stat(res, &st) == 0 && S_ISDIR(st.st_mode))
+                        memcpy(s_bundle, res, (size_t)m + 1);
+                }
+            }
+        }
     }
 #endif
     return true;

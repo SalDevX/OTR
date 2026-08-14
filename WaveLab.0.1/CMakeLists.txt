@@ -214,6 +214,16 @@ if(WAVELAB_SDK_DIR)
     set(CLAP_SDK_ROOT      "${WAVELAB_SDK_DIR}/clap"         CACHE PATH "" FORCE)
     set(VST3_SDK_ROOT      "${WAVELAB_SDK_DIR}/vst3sdk"      CACHE PATH "" FORCE)
     set(AUDIOUNIT_SDK_ROOT "${WAVELAB_SDK_DIR}/AudioUnitSDK" CACHE PATH "" FORCE)
+    # RtAudio is the standalone's device layer -- CoreAudio on macOS, ALSA/JACK
+    # on Linux -- and it is the ONLY dependency the plugin formats do not
+    # already need, so it is only fatal when a standalone is actually asked for.
+    # RtMidi comes with it: the standalone host opens a MIDI input whether or
+    # not the plugin has any use for one, so both must be present or neither.
+    if(EXISTS "${WAVELAB_SDK_DIR}/rtaudio/RtAudio.h"
+       AND EXISTS "${WAVELAB_SDK_DIR}/rtmidi/RtMidi.h")
+        set(RTAUDIO_SDK_ROOT "${WAVELAB_SDK_DIR}/rtaudio" CACHE PATH "" FORCE)
+        set(RTMIDI_SDK_ROOT  "${WAVELAB_SDK_DIR}/rtmidi"  CACHE PATH "" FORCE)
+    endif()
     message(STATUS "WaveLab: OFFLINE build from ${WAVELAB_SDK_DIR}")
     FetchContent_Declare(clap-wrapper SOURCE_DIR "${WAVELAB_SDK_DIR}/clap-wrapper")
 else()
@@ -243,6 +253,74 @@ if(APPLE)
     list(APPEND WAVELAB_FORMATS AUV2)
 endif()
 
+# ---- the standalone -----------------------------------------------------
+# A real application rather than a plugin: clap-wrapper supplies the host --
+# an AppKit window on macOS, RtAudio underneath it -- and drives the same CLAP
+# entry point the DAW formats use, so it is the same DSP and the same panel
+# with no fourth copy of anything.
+#
+# Off unless RtAudio is available, and deliberately not fatal when it is not:
+# the plugin formats need nothing extra, and a missing standalone dependency
+# must never be able to stop the AU and VST3 from building. That is the same
+# rule WAVELAB_CAIRO_STATIC follows for the GUI.
+#
+# Linux keeps its own JACK standalone in standalone/, which predates this and
+# is not replaced by it: it exists to run the DSP under a real-time JACK graph
+# for measurement, which is a different job from shipping an app.
+# ibtool compiles clap-wrapper's MainMenu.xib and ships ONLY with the full
+# Xcode app, not the Command Line Tools. clap-wrapper asks for it with
+# find_program(... REQUIRED), so on a CLT-only machine the configure aborts and
+# nothing builds -- not even the plugins, which need no menu bar at all.
+#
+# Satisfying that lookup with a stub, and building the menu, the delegate and
+# the window in otr_standalone_nib.m instead, keeps a ~10 GB Xcode install off
+# the requirements list for the sake of a Quit item. Same trade as static cairo
+# and the offline SDK bundle. If ibtool IS present, none of this engages and
+# clap-wrapper's own nib is used.
+set(WAVELAB_STANDALONE_NO_NIB FALSE)
+if(APPLE)
+    # RUN it, do not merely find it. /usr/bin/ibtool exists on every Mac as an
+    # xcode-select shim that forwards to the active developer directory; with
+    # only the Command Line Tools installed it is present, executable, and
+    # fails the moment it is invoked:
+    #
+    #   xcode-select: error: tool 'ibtool' requires Xcode, but active developer
+    #   directory '/Library/Developer/CommandLineTools' is a command line tools
+    #   instance
+    #
+    # find_program() is perfectly happy with that shim, so testing for
+    # existence detects the opposite of what it appears to.
+    execute_process(COMMAND ibtool --version
+                    RESULT_VARIABLE OTR_IBTOOL_RC
+                    OUTPUT_QUIET ERROR_QUIET)
+    if(NOT OTR_IBTOOL_RC EQUAL 0)
+        set(_otr_stub "${CMAKE_BINARY_DIR}/no-ibtool.sh")
+        file(WRITE "${_otr_stub}"
+"#!/bin/sh\n\
+# Stands in for ibtool, which needs full Xcode. The nib it would have compiled\n\
+# is replaced by otr_standalone_nib.m. Exits 0 so the build continues.\n\
+exit 0\n")
+        file(CHMOD "${_otr_stub}" PERMISSIONS
+             OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
+        set(IBTOOL "${_otr_stub}" CACHE FILEPATH "ibtool stub (no Xcode)" FORCE)
+        set(WAVELAB_STANDALONE_NO_NIB TRUE)
+        message(STATUS "WaveLab: no ibtool (no Xcode) -- standalone builds its "
+                       "menu and window in code")
+    endif()
+endif()
+
+set(WAVELAB_STANDALONE_ARGS)
+if(APPLE AND RTAUDIO_SDK_ROOT AND EXISTS "${RTAUDIO_SDK_ROOT}/RtAudio.h")
+    set(WAVELAB_STANDALONE_ARGS
+        STANDALONE_CONFIGURATIONS
+            standalone                       # target suffix
+            "On The Road Wave Lab"           # the .app's name
+            "org.saldev.wavelab.v1")         # which CLAP id it hosts
+    message(STATUS "WaveLab: standalone enabled (RtAudio at ${RTAUDIO_SDK_ROOT})")
+elseif(APPLE)
+    message(STATUS "WaveLab: no standalone -- no rtaudio in the SDK bundle")
+endif()
+
 make_clapfirst_plugins(
     TARGET_NAME       wavelab
     IMPL_TARGET       wavelab-impl
@@ -253,6 +331,7 @@ make_clapfirst_plugins(
     COPY_AFTER_BUILD  FALSE
     PLUGIN_FORMATS    ${WAVELAB_FORMATS}
     ASSET_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/assets
+    ${WAVELAB_STANDALONE_ARGS}
 
     # AUv2 identity. These four are as permanent as the parameter ids: the
     # subtype and manufacturer codes are what macOS uses to match a saved
@@ -264,3 +343,33 @@ make_clapfirst_plugins(
     AUV2_SUBTYPE_CODE      "Wlb1"
     AUV2_INSTRUMENT_TYPE   "aufx"
 )
+
+# ---- standalone: the nib replacement -------------------------------------
+if(TARGET wavelab_standalone AND WAVELAB_STANDALONE_NO_NIB)
+    target_sources(wavelab_standalone PRIVATE otr_standalone_nib.m)
+
+    # NSMainNibFile must go, or NSApplicationMain looks for a MainMenu.nib that
+    # the stubbed ibtool never produced. Deleting the key is what makes the app
+    # start cleanly instead of failing to load a nib on every launch.
+    #
+    # Through a script rather than an inline `sh -c`: a redirection written
+    # into a CMake COMMAND is split into arguments by the time it reaches the
+    # shell, and the first attempt died with
+    #     /bin/sh: /dev/null 2: Operation not permitted
+    # which says nothing at all about the actual mistake. A file takes exactly
+    # one argument and has no quoting to get wrong.
+    set(_otr_strip "${CMAKE_BINARY_DIR}/strip-nib-key.sh")
+    file(WRITE "${_otr_strip}"
+"#!/bin/sh\n\
+# Remove NSMainNibFile from a built .app's Info.plist. PlistBuddy exits\n\
+# non-zero when the key is already gone, which is a fine outcome, not a\n\
+# build failure.\n\
+/usr/libexec/PlistBuddy -c 'Delete :NSMainNibFile' \"$1\" >/dev/null 2>&1\n\
+exit 0\n")
+    file(CHMOD "${_otr_strip}" PERMISSIONS
+         OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
+    add_custom_command(TARGET wavelab_standalone POST_BUILD
+        COMMAND "${_otr_strip}"
+                "$<TARGET_FILE_DIR:wavelab_standalone>/../Info.plist"
+        COMMENT "WaveLab: removing NSMainNibFile (menu is built in code)")
+endif()

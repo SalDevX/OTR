@@ -125,7 +125,8 @@ find "$BUILD/assets" -maxdepth 1 -mindepth 1 | sed 's|^|  |'
 say "== skin =="
 if [ -d "$SRC/skin" ]; then
     n=0
-    for b in "$BUILD/assets/"*.component "$BUILD/assets/"*.vst3 "$BUILD/assets/"*.clap; do
+    for b in "$BUILD/assets/"*.component "$BUILD/assets/"*.vst3 \
+             "$BUILD/assets/"*.clap "$BUILD/assets/"*.app; do
         [ -d "$b/Contents" ] || continue
         mkdir -p "$b/Contents/Resources/skin"
         # Contents of skin/, not the directory: `cp -R skin dest/` does not
@@ -154,6 +155,17 @@ for v in "$BUILD/assets/"*.vst3; do
 done
 for k in "$BUILD/assets/"*.clap; do
     rm -rf "$CLAPDIR/$(basename "$k")"; cp -R "$k" "$CLAPDIR/"; echo "  installed $(basename "$k")"
+done
+
+# ---- the standalone --------------------------------------------------
+# Into ~/Applications rather than /Applications: no sudo, and it is the
+# per-user location Finder already shows alongside the system one.
+APPDIR="$HOME/Applications"
+for a in "$BUILD/assets/"*.app; do
+    mkdir -p "$APPDIR"
+    rm -rf "$APPDIR/$(basename "$a")"
+    cp -R "$a" "$APPDIR/"
+    echo "  installed $(basename "$a") -> $APPDIR"
 done
 
 say "== validate the Audio Unit =="
