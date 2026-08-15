@@ -211,8 +211,49 @@ static void ts_parts_default(TSParts* q)
  *
  * The degenerate case is p[n] == p[n-1] (0/0) -- a held note at a turning
  * point -- where the mean collapses to the point value and we use it. */
+/* ON since 2026-08-15, having been off as a prototype "measured -13..-21 dB
+ * alias, but worsened the honk".
+ *
+ * The alias half of that stands and is better than recorded. The honk half
+ * does not survive being measured again. Retested on the shipped build --
+ * clipper alone, everything else out -- the ODD series, which is the entire
+ * honk and fizz signature of this stage, moves by at most 0.23 dB:
+ *
+ *     probe   drive     H3           H5           H7
+ *     440 Hz   0.30   -9.4 / -9.3  -14.2/-14.2  -18.3/-18.2   (off / on)
+ *     440 Hz   0.99   -9.3 / -9.2  -14.1/-14.0  -18.0/-17.9
+ *     880 Hz   0.30  -14.0 /-13.9  -20.5/-20.4  -25.3/-25.1
+ *     880 Hz   0.99  -14.0 /-13.8  -20.4/-20.2  -25.1/-24.9
+ *
+ * The even harmonics sit at -120 to -128 dB with matched diodes, i.e.
+ * numerically absent, so the several dB they appear to move there is noise
+ * about nothing. In-band magnitude with the stage near-linear: within 0.1 dB
+ * to 6 kHz. Whatever the earlier listening test heard, it was not this.
+ *
+ * WHY IT WAS TURNED ON. The clipper's own aliasing at 4x had never been
+ * measured -- every other stage in this bundle has a table and this one had
+ * only a note that 2x was -37 dB. Measured, probe 3000.73 Hz at -6 dBFS,
+ * worst single alias line:
+ *
+ *     drive        4x        4x+ADAA        8x        8x+ADAA       16x
+ *      0.30      -64.6                    -83.1                   -106.9
+ *      0.60      -60.1                    -81.2                   -104.5
+ *      0.99      -58.3      -75.1         -80.3      -97.5        -103.3
+ *
+ * -58 dB is far outside what the rest of the plugin holds -- the triode
+ * measures -154 dB at drive 1.0 -- and it is inharmonic, so on a chord it
+ * beats against the real partials and modulates as the note decays. That is
+ * what the user reported as a morphing, phasing sizzle on chord attacks, and
+ * it is why this is on rather than left to the oversampler.
+ *
+ * IT IS THE CHEAP FIX, WHICH IS THE POINT. Full chain, p50 cycles per
+ * 256-frame block: 4x 2564520, 4x+ADAA 2602622 (+1.5%), 8x 4097740 (+60%),
+ * 16x 6598036 (+157%). ADAA buys 16.8 dB for 1.5%; the ratio buys 22 dB for
+ * 60%. If -75 dB is ever not enough, 8x+ADAA measures -97.5 and the two
+ * compose exactly as you would expect.
+ */
 #ifndef TS_ADAA
-#define TS_ADAA 0        /* prototype: measured -13..-21 dB alias, but worsened the honk */
+#define TS_ADAA 1
 #endif
 #define TS_ADAA_EPS 1e-6        /* below this dp, fall back to point sampling */
 
