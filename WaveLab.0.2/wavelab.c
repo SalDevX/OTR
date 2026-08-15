@@ -219,7 +219,10 @@ typedef struct {
 #define P_AMP_NFB    84     /* global negative feedback                   */
 #define P_TBL_MISS   85     /* output: clipper table misses per second    */
 #define P_TS_LEVEL   86     /* the pedal's own LEVEL pot                  */
-#define N_PORTS      87     /* was 75, which was wrong and unused: the ports
+#define P_AMP_PRS    87     /* presence: shunts the feedback tap at HF    */
+#define P_OS_HI      88     /* region A at 8x instead of 4x               */
+#define P_AMP_OS     89     /* the power stage at 2x instead of base rate */
+#define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
 /* One record per run() call, for the block log. */
@@ -240,6 +243,9 @@ typedef struct {
     const float* amp_tri;
     const float* amp_nfb;
     const float* ts_level;
+    const float* amp_prs;
+    const float* os_hi;
+    const float* amp_os;
     const float* drive;
     const float* clip_on;
     const float* real_op;
@@ -262,7 +268,25 @@ typedef struct {
     TSStage ts;
     float   last_drive, last_rop;
     double  up_hist[OTR_PH];        /* input history, base rate  */
-    double  dn_hist[OTR_NTAP];      /* clipper output, OS rate   */
+    double  dn_hist[OTR_NTAP8];     /* clipper output, OS rate; sized for 8x */
+    /* Region A's ratio, chosen at run time. up_hist is untouched: both
+       kernels are 40 taps per phase by construction. */
+    /* Region C: the power stage. It runs at base rate by default -- see the
+       note in amp_pp.h, which concluded oversampling bought nothing from a
+       RESIDUAL comparison and was wrong: measured with an incommensurate
+       probe the stage aliases at -39.8 dB at amp_drive 36 and -21.7 at 44.
+       A null test cannot see aliasing, which is the fourth time that has
+       caught us. */
+    double  up3_hist[OTR_PH];       /* 40 taps per phase in every kernel  */
+    double  dn3_hist[OTR_NTAP];     /* sized for the 4x decimator         */
+    int     up3_pos, dn3_pos;
+    float   last_amp_os;
+    int           osC, ntapC;
+    const double* firC;
+
+    int           osA, ntapA;
+    const double* firA;
+    float         last_os_hi;
     int     up_pos, dn_pos;
     /* Second region for the triode, ratio selectable at runtime (OTR_OS2 or
        OTR_OS). The two stages want different ratios -- the clipper needs 4x
@@ -351,7 +375,7 @@ typedef struct {
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
     AmpStage     amp;
-    float        last_amp[16];      /* balance, area, turns, rk, vpp, hyst,
+    float        last_amp[17];      /* balance, area, turns, rk, vpp, hyst,
                                        the five speaker-load fields, then the
                                        supply's two -- MUST match ap[] below,
                                        which it did not when the supply was
@@ -644,6 +668,12 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     pre_init(&p->pre, rate * OTR_OS);
     pre_settle(p);
     p->last_pre_os = 1.0f;
+    /* Region A starts at the ratio the bundle shipped, and last_os_hi
+       agrees with it so the first block does not re-rate. */
+    p->osA = OTR_OS; p->ntapA = OTR_NTAP; p->firA = otr_fir;
+    p->last_os_hi = 0.0f;
+    p->last_amp_os = 0.0f;
+    p->osC = 1; p->ntapC = 1; p->firC = NULL;
     /* Block log, opt-in via the environment so the same installed bundle can
        be instrumented without a separate build:
            OTR_BLOCKLOG=/tmp/blk.csv reaper
@@ -743,6 +773,9 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_SOLVER_NC:  p->solver_nc  = (float*)data; break;
         case P_TBL_MISS:   p->tbl_miss   = (float*)data; break;
         case P_TS_LEVEL:   p->ts_level   = (const float*)data; break;
+        case P_AMP_PRS:    p->amp_prs    = (const float*)data; break;
+        case P_OS_HI:      p->os_hi      = (const float*)data; break;
+        case P_AMP_OS:     p->amp_os     = (const float*)data; break;
         case P_IN_PEAK:    p->in_peak    = (float*)data; break;
         case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
@@ -993,7 +1026,7 @@ static void run(LV2_Handle h, uint32_t n)
     const int amp_on = (p->amp_on && *p->amp_on > 0.5f);
     const double a_in  = pow(10.0, (p->amp_drive  ? *p->amp_drive  : 12.0f) / 20.0);
     const double a_out = pow(10.0, (p->amp_master ? *p->amp_master : -34.0f) / 20.0);
-    const float ap[16] = {
+    const float ap[17] = {
         p->amp_bal   ? *p->amp_bal   : 1.0f,
         p->amp_area  ? *p->amp_area  : 6.0f,
         p->amp_turns ? *p->amp_turns : 3000.0f,
@@ -1009,7 +1042,8 @@ static void run(LV2_Handle h, uint32_t n)
         p->amp_cht   ? *p->amp_cht   : 16.0f,
         p->amp_rload ? *p->amp_rload : 4200.0f,
         (p->amp_tri && *p->amp_tri > 0.5f) ? 1.0f : 0.0f,
-        p->amp_nfb   ? *p->amp_nfb   : 0.0f
+        p->amp_nfb   ? *p->amp_nfb   : 0.0f,
+        p->amp_prs   ? *p->amp_prs   : 0.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);
@@ -1043,6 +1077,11 @@ static void run(LV2_Handle h, uint32_t n)
         q.rload = ap[13];               /* OT primary, plate to plate */
         q.tri   = (ap[14] > 0.5f);      /* triode-connected */
         q.nfb   = ap[15];               /* global feedback  */
+        /* Presence is the shunt cap. 0..1 maps onto 0..2.2uF, which is
+           where it stays a PRESENCE control: past about 3uF it stops
+           lifting the top and starts undoing the loop everywhere
+           (+2.4 dB at 100 Hz at 15uF, measured). */
+        q.prs   = ap[16] * 2.2e-6;
         p->amp.p = q;
         amp_rebuild(&p->amp);           /* clamps to the validated box */
         if (!p->amp_primed) amp_settle(p);
@@ -1118,10 +1157,57 @@ static void run(LV2_Handle h, uint32_t n)
         p->pre_vpp ? *p->pre_vpp : 250.0f,
         p->pre_rl  ? *p->pre_rl  : 220.0f
     };
+    /* Region A's ratio. 4x is what the bundle shipped; 8x is for when the
+       stages are being leaned on, where 4x measured -54.7 dB of fold-back at
+       pre_drive 30 against -74.9 at 8x. It is a switch and not a default
+       because it costs 48% and buys nothing when the stages are not pushed. */
+    const float os_hif = (p->os_hi && *p->os_hi > 0.5f) ? 1.0f : 0.0f;
+    if (os_hif != p->last_os_hi) {
+        p->last_os_hi = os_hif;
+        p->osA   = os_hif > 0.5f ? OTR_OS8   : OTR_OS;
+        p->ntapA = os_hif > 0.5f ? OTR_NTAP8 : OTR_NTAP;
+        p->firA  = os_hif > 0.5f ? otr_fir8  : otr_fir;
+        /* The histories are at the OLD rate and the decimator length just
+           changed; carrying them over is the same class of bug as the
+           reactive-load switch stranding inductor current. Zero ENERGY. */
+        memset(p->dn_hist, 0, sizeof p->dn_hist);
+        memset(p->up_hist, 0, sizeof p->up_hist);
+        p->dn_pos = p->up_pos = 0;
+        /* the clipper is discretised at the oversampled rate, so it has to be
+           re-derived, not just fed faster */
+        p->ts.fs = p->fs * p->osA;
+        ts_rebuild(&p->ts, p->drive ? *p->drive : 0.5f);
+        ts_reset(&p->ts);
+    }
+    /* The power stage's ratio. Same argument as region A and the same
+       reason it is a switch: this stage is 54% of the plugin, so 2x costs
+       about half the whole thing again and buys nothing until it is pushed. */
+    /* 0 / 1 / 2, not a boolean -- it selects base / 2x / 4x. It was a
+       boolean when this was a toggle, which silently pinned 4x to 2x. */
+    float amp_osf = p->amp_os ? *p->amp_os : 0.0f;
+    if (amp_osf < 0.0f) amp_osf = 0.0f;
+    if (amp_osf > 2.0f) amp_osf = 2.0f;
+    if (amp_osf != p->last_amp_os) {
+        p->last_amp_os = amp_osf;
+        /* 0 = base, 1 = 2x, 2 = 4x. Both kernels are 40 taps per phase, so
+           only the decimator length and the ratio change. */
+        if (amp_osf > 1.5f)      { p->osC = OTR_OS;  p->ntapC = OTR_NTAP;  p->firC = otr_fir;  }
+        else if (amp_osf > 0.5f) { p->osC = OTR_OS2; p->ntapC = OTR_NTAP2; p->firC = otr_fir2; }
+        else                     { p->osC = 1;       p->ntapC = 1;         p->firC = NULL;     }
+        p->amp.fs = p->fs * p->osC;
+        amp_rebuild(&p->amp);
+        amp_reset(&p->amp);
+        amp_settle(p);
+        memset(p->up3_hist, 0, sizeof p->up3_hist);
+        memset(p->dn3_hist, 0, sizeof p->dn3_hist);
+        p->up3_pos = p->dn3_pos = 0;
+    }
+    const int amp_ov = (amp_osf > 0.5f);
+
     const float pre_osf = (!p->pre_os || *p->pre_os > 0.5f) ? 1.0f : 0.0f;
     if (pre_osf != p->last_pre_os) {
         p->last_pre_os = pre_osf;
-        pre_set_rate(p, p->fs * (pre_osf > 0.5f ? OTR_OS : OTR_OS2));
+        pre_set_rate(p, p->fs * (pre_osf > 0.5f ? p->osA : OTR_OS2));
     }
     const int pre_ov = (pre_osf > 0.5f);
     if (memcmp(pp, p->last_pre, sizeof pp) != 0 || !p->pre_primed) {
@@ -1190,29 +1276,31 @@ static void run(LV2_Handle h, uint32_t n)
 
         /* ---- region A: OTR_OS (4x) -- clipper, and the triode if 4x ---- */
         if (clip || pre4) {
+            const int osA = p->osA, ntA = p->ntapA;
+            const double* fk = p->firA;
             p->up_hist[p->up_pos] = src;
             if (++p->up_pos == OTR_PH) p->up_pos = 0;
 
-            for (int ph = 0; ph < OTR_OS; ++ph) {
+            for (int ph = 0; ph < osA; ++ph) {
                 double acc = 0.0;
                 int idx = p->up_pos;
                 for (int k = 0; k < OTR_PH; ++k) {
                     idx = (idx == 0) ? OTR_PH - 1 : idx - 1;
-                    acc += otr_fir[k * OTR_OS + ph] * p->up_hist[idx];
+                    acc += fk[k * osA + ph] * p->up_hist[idx];
                 }
-                /* interpolation gain is OTR_OS for a unity-sum prototype */
-                double y = acc * OTR_OS;
+                /* interpolation gain is the ratio, for a unity-sum prototype */
+                double y = acc * osA;
                 if (clip) y = ts_step(&p->ts, y);
                 if (pre4) y = pre_step(&p->pre, y * pre_in) * pre_out;
                 p->dn_hist[p->dn_pos] = y;
-                if (++p->dn_pos == OTR_NTAP) p->dn_pos = 0;
+                if (++p->dn_pos == ntA) p->dn_pos = 0;
             }
 
             double acc = 0.0;
             int idx = p->dn_pos;
-            for (int k = 0; k < OTR_NTAP; ++k) {
-                idx = (idx == 0) ? OTR_NTAP - 1 : idx - 1;
-                acc += otr_fir[k] * p->dn_hist[idx];
+            for (int k = 0; k < ntA; ++k) {
+                idx = (idx == 0) ? ntA - 1 : idx - 1;
+                acc += fk[k] * p->dn_hist[idx];
             }
             src = acc;
         }
@@ -1281,7 +1369,32 @@ static void run(LV2_Handle h, uint32_t n)
         /* the wiper, not the stack output: the pot is in the network now */
         double y = xn[NODE_W] * g;
         if (amp_on) {
-            y = amp_step(&p->amp, y * a_in) * a_out;
+            if (amp_ov) {
+                /* region C: the power stage at 2x */
+                const int osC = p->osC, ntC = p->ntapC;
+                const double* fc = p->firC;
+                p->up3_hist[p->up3_pos] = y * a_in;
+                if (++p->up3_pos == OTR_PH) p->up3_pos = 0;
+                for (int ph = 0; ph < osC; ++ph) {
+                    double acc = 0.0;
+                    int idx = p->up3_pos;
+                    for (int k = 0; k < OTR_PH; ++k) {
+                        idx = (idx == 0) ? OTR_PH - 1 : idx - 1;
+                        acc += fc[k * osC + ph] * p->up3_hist[idx];
+                    }
+                    p->dn3_hist[p->dn3_pos] = amp_step(&p->amp, acc * osC);
+                    if (++p->dn3_pos == ntC) p->dn3_pos = 0;
+                }
+                double acc = 0.0;
+                int idx = p->dn3_pos;
+                for (int k = 0; k < ntC; ++k) {
+                    idx = (idx == 0) ? ntC - 1 : idx - 1;
+                    acc += fc[k] * p->dn3_hist[idx];
+                }
+                y = acc * a_out;
+            } else {
+                y = amp_step(&p->amp, y * a_in) * a_out;
+            }
             const double f = fabs(p->amp.B_prev) / (A_MU0 * p->amp.p.ms);
             if (f > p->flux_pk) p->flux_pk = f;
         }

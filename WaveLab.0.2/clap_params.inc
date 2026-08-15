@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 84 parameters, of which 5 are read-only readouts.
+ * 87 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -188,6 +188,12 @@ static const OtrParam OTR_PARAMS[] = {
       0, 1e+06, 0, CLAP_PARAM_IS_READONLY },
     { 0x2AB10285u,  86, "ts_level", "TS Level", "",
       0, 1, 1, CLAP_PARAM_IS_AUTOMATABLE },
+    { 0xC11C9647u,  87, "amp_presence", "Presence", "Power Amp",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE },
+    { 0xDED98AFBu,  88, "os_hi", "Oversample 8x", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
+    { 0xD9C7317Cu,  89, "amp_os", "Power Amp Oversample 2x", "Power Amp",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

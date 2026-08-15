@@ -112,7 +112,7 @@ static void amp_dump_row(const double* r)
 }
 #endif
 
-#define AN       18
+#define AN       19
 #define A_IN     0      /* drive, positive phase                         */
 #define A_INN    1      /* drive, inverted phase (from a phase inverter) */
 #define A_G1     2
@@ -129,6 +129,9 @@ static void amp_dump_row(const double* r)
 #define A_ROWT   13     /* transformer common-mode current               */
 #define A_S1     14     /* speaker: past the voice coil resistance       */
 #define A_S2     15     /* speaker: past the voice coil inductance       */
+#define A_PRS    18     /* the feedback divider's tap. Presence shunts it to
+                          ground through a cap, so the loop weakens with
+                          frequency and the top comes back.              */
 #define A_HT     17     /* the RAW supply, before the rectifier's own
                           resistance. B+ (A_VPP) is downstream of it now and
                           is free to sag, which is the whole of phase 2. */
@@ -156,6 +159,11 @@ static void amp_dump_row(const double* r)
 #define A_TGG   6.177e-4
 #define A_TXI   1.314
 #define A_TCG   11.99
+
+/* Feedback divider. Only the impedance these present to the presence cap
+   matters -- their ratio is normalised out of the loop gain. */
+#define A_PRS_RF 820.0
+#define A_PRS_RG 100.0
 
 /* Beam-pentode parameters, fitted to all three Class A1 columns of the GE
    6V6-GT sheet ET-T914; rms 3.5% over 12 published numbers. The device
@@ -275,6 +283,7 @@ typedef struct {
     double rht, cht;                /* rectifier resistance, reservoir cap  */
     int    tri;                     /* 1 = screens strapped to the plates   */
     double nfb;                     /* global negative feedback, 0 = none   */
+    double prs;                     /* presence: the shunt cap, farads      */
     double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
     double pg, pc, pmu_s, pmu_p, pgam;          /* pentode                  */
     double pga, pxc, pq;                        /* screen interception      */
@@ -373,7 +382,7 @@ static void amp_defaults(AmpParts* q)
        taste; it is amp-specific and in no datasheet. 16uF is the
        AB763 first filter node. */
     q->rht = 130.0; q->cht = 16e-6;
-    q->tri = 0; q->nfb = 0.0;
+    q->tri = 0; q->nfb = 0.0; q->prs = 0.0;
     q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
     q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
     q->pg = A_PG; q->pc = A_PC; q->pmu_s = A_PMU_S; q->pmu_p = A_PMU_P;
@@ -465,6 +474,7 @@ static int amp_clamp_parts(AmpParts* q)
     if (q->cht != in.cht)     n++;
     if (q->tri != in.tri)     n++;
     if (q->nfb != in.nfb)     n++;
+    if (q->prs != in.prs)     n++;
     if (q->balance != in.balance) n++;
     if (q->ms != in.ms)       n++;
     if (q->ja != in.ja)       n++;
@@ -607,16 +617,45 @@ static void amp_rebuild(AmpStage* s)
      * deliberately not stamped: feedback is a controlled source, not a
      * two-terminal element, and stamping it symmetrically would make it a
      * resistor from the output back to the input. */
+    /* The feedback divider, given its own node so PRESENCE can be a real
+     * component rather than a filter bolted onto the loop:
+     *
+     *     (A1-A2) --[Rf]-- PRS --[Rg]-- gnd
+     *                       +----[Cp]-- gnd     <- presence
+     *
+     * Rf/Rg set the tap; the cap shunts it as frequency rises, so less
+     * comes back and the top lifts. That is a Fender presence control, and
+     * note an AB763 Deluxe Reverb does NOT have one -- it is a Twin and
+     * Bassman fitting. Cp = 0 leaves the divider purely resistive and the
+     * loop flat, which is how it ships.
+     *
+     * Rf and Rg are chosen, not sourced: their RATIO is absorbed into nfb
+     * (the tap is normalised below), so only the impedance they present to
+     * the cap matters, and that sets where presence acts. */
+    if (q->nfb != 0.0) {
+        amp_stamp(G, A_PRS, -1, 1.0 / A_PRS_RG);
+        G[A_PRS][A_PRS] += 1.0 / A_PRS_RF;
+        /* the tap is driven from the plates: a controlled source, so only
+           these two entries and not their transposes */
+        G[A_PRS][A_A1]  -= 1.0 / A_PRS_RF;
+        G[A_PRS][A_A2]  += 1.0 / A_PRS_RF;
+        if (q->prs > 0.0) amp_stamp(Cm, A_PRS, -1, q->prs);
+    } else {
+        G[A_PRS][A_PRS] += 1.0;      /* dangling otherwise, and A singular */
+    }
+
     if (q->nfb != 0.0) {
         /* Sign: the stage INVERTS -- a grid going positive pulls its plate
            down -- so V(A1)-V(A2) is already the opposite phase to u, and the
            loop is closed by ADDING it. Getting this backwards is positive
            feedback, and it announces itself: gain rises instead of falling,
            +17.5 dB at 80 Hz where the loop gain is highest. */
-        G[A_ROWV][A_A1]  -= q->nfb;
-        G[A_ROWV][A_A2]  += q->nfb;
-        G[A_ROWVN][A_A1] += q->balance * q->nfb;
-        G[A_ROWVN][A_A2] -= q->balance * q->nfb;
+        /* Normalised by the divider's DC ratio so `nfb` still means what it
+           did before presence existed: at Cp = 0 this is identical to
+           feeding back nfb*(A1-A2) directly. */
+        const double kn = q->nfb * (A_PRS_RF + A_PRS_RG) / A_PRS_RG;
+        G[A_ROWV][A_PRS]  -= kn;
+        G[A_ROWVN][A_PRS] += q->balance * kn;
     }
     G[A_ROWB][A_HT]   += 1.0; G[A_HT][A_ROWB]   += 1.0;
 

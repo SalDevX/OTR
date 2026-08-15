@@ -504,7 +504,7 @@ static const Ctl CTLS[] = {
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
 #define P_TBL_MISS_UI   85      /* output: clipper table misses per second    */
-#define N_PORTS 87   /* 0..86: ..., table misses, TS level */
+#define N_PORTS 90   /* 0..89: ..., 8x region A, 2x power stage */
 #define N_UIV   2
 
 #define NCOLS 7
