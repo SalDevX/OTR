@@ -212,7 +212,10 @@ typedef struct {
    switches. Index is the automation identity in a host, so inserting one in
    the middle would silently re-point every saved envelope past it. */
 #define P_BASS_BOOST 79
-#define N_PORTS      80     /* was 75, which was wrong and unused: the ports
+#define P_AMP_RHT    80     /* supply resistance: rectifier + transformer */
+#define P_AMP_CHT    81     /* reservoir cap                              */
+#define P_AMP_RLOAD  82     /* OT primary, plate to plate                 */
+#define N_PORTS      83     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
 /* One record per run() call, for the block log. */
@@ -227,6 +230,9 @@ typedef struct {
     const float* level;
     const float* mid_pot;
     const float* bass_boost;
+    const float* amp_rht;
+    const float* amp_cht;
+    const float* amp_rload;
     const float* drive;
     const float* clip_on;
     const float* real_op;
@@ -335,8 +341,11 @@ typedef struct {
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
     AmpStage     amp;
-    float        last_amp[11];      /* balance, area, turns, rk, vpp, hyst,
-                                       then the five speaker-load fields --
+    float        last_amp[14];      /* balance, area, turns, rk, vpp, hyst,
+                                       the five speaker-load fields, then the
+                                       supply's two -- MUST match ap[] below,
+                                       which it did not when the supply was
+                                       added and the memcpy ran off the end --
                                        one list, because both rebuild the
                                        same matrix and there is no reason
                                        to keep two change detectors        */
@@ -725,6 +734,9 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_IN_PEAK:    p->in_peak    = (float*)data; break;
         case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
+        case P_AMP_RHT:    p->amp_rht    = (const float*)data; break;
+        case P_AMP_CHT:    p->amp_cht    = (const float*)data; break;
+        case P_AMP_RLOAD:  p->amp_rload  = (const float*)data; break;
         case P_DIODE_LIFT: p->diode_lift = (const float*)data; break;
         default:
             if (port >= 10 && port < 10 + N_TWEAK)
@@ -963,18 +975,21 @@ static void run(LV2_Handle h, uint32_t n)
     const int amp_on = (p->amp_on && *p->amp_on > 0.5f);
     const double a_in  = pow(10.0, (p->amp_drive  ? *p->amp_drive  : 12.0f) / 20.0);
     const double a_out = pow(10.0, (p->amp_master ? *p->amp_master : -34.0f) / 20.0);
-    const float ap[11] = {
+    const float ap[14] = {
         p->amp_bal   ? *p->amp_bal   : 1.0f,
         p->amp_area  ? *p->amp_area  : 6.0f,
         p->amp_turns ? *p->amp_turns : 3000.0f,
         p->amp_rk    ? *p->amp_rk    : 278.0f,
-        p->amp_vpp   ? *p->amp_vpp   : 350.0f,
+        p->amp_vpp   ? *p->amp_vpp   : 359.0f,
         (p->amp_hyst && *p->amp_hyst > 0.5f) ? 1.0f : 0.0f,
         (p->spk_on && *p->spk_on > 0.5f) ? 1.0f : 0.0f,
         p->spk_znom  ? *p->spk_znom  : 8.0f,
         p->spk_fs    ? *p->spk_fs    : 75.0f,
         p->spk_re    ? *p->spk_re    : 6.9f,
-        p->spk_le    ? *p->spk_le    : 0.68f
+        p->spk_le    ? *p->spk_le    : 0.68f,
+        p->amp_rht   ? *p->amp_rht   : 130.0f,
+        p->amp_cht   ? *p->amp_cht   : 16.0f,
+        p->amp_rload ? *p->amp_rload : 4200.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);
@@ -1001,6 +1016,11 @@ static void run(LV2_Handle h, uint32_t n)
         q.spk.fs    = ap[8];
         q.spk.re    = ap[9];
         q.spk.le    = ap[10] * 1e-3;    /* mH -> H */
+        /* The supply. vpp above is the RAW rail; these two put B+ downstream
+           of the rectifier so it can sag. */
+        q.rht = ap[11];
+        q.cht = ap[12] * 1e-6;          /* uF -> F */
+        q.rload = ap[13];               /* OT primary, plate to plate */
         p->amp.p = q;
         amp_rebuild(&p->amp);           /* clamps to the validated box */
         if (!p->amp_primed) amp_settle(p);

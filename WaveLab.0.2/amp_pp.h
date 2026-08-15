@@ -112,7 +112,7 @@ static void amp_dump_row(const double* r)
 }
 #endif
 
-#define AN       17
+#define AN       18
 #define A_IN     0      /* drive, positive phase                         */
 #define A_INN    1      /* drive, inverted phase (from a phase inverter) */
 #define A_G1     2
@@ -129,6 +129,9 @@ static void amp_dump_row(const double* r)
 #define A_ROWT   13     /* transformer common-mode current               */
 #define A_S1     14     /* speaker: past the voice coil resistance       */
 #define A_S2     15     /* speaker: past the voice coil inductance       */
+#define A_HT     17     /* the RAW supply, before the rectifier's own
+                          resistance. B+ (A_VPP) is downstream of it now and
+                          is free to sag, which is the whole of phase 2. */
 #define A_SCR    16     /* screen supply: B+ through the dropper, with its
                           own decoupling cap. Both screens sit on it, as
                           they do in the amp, so the two tubes share the
@@ -268,7 +271,8 @@ static void amp_dump_row(const double* r)
 typedef struct {
     double rg, rk, ck;              /* grid stopper, cathode bias + bypass  */
     double balance;                 /* drive imbalance between the halves   */
-    double rpri, rload, vpp;        /* primary DCR, reflected load, B+      */
+    double rpri, rload, vpp;        /* primary DCR, reflected load, RAW rail */
+    double rht, cht;                /* rectifier resistance, reservoir cap  */
     double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
     double pg, pc, pmu_s, pmu_p, pgam;          /* pentode                  */
     double pga, pxc, pq;                        /* screen interception      */
@@ -357,7 +361,16 @@ static void amp_defaults(AmpParts* q)
        (a standard value) puts it at 69 mA, which is the GE sheet's own AB1
        idle of 70 mA, with 10.3 W plate and 0.97 W screen. */
     q->balance = 1.0;
-    q->rpri = 60.0; q->rload = 4200.0; q->vpp = 350.0;
+    q->rpri = 60.0; q->rload = 4200.0; q->vpp = 359.0;
+    /* Supply. vpp is the RAW rail now, not B+: the rectifier drops
+       rht*I on the way, so 359 raw leaves B+ at the 350 the bias was
+       set against. 130 ohm is the GZ34 itself, derived from the
+       Philips sheet's choke-input table -- ideal Vdc is 0.9*Vrms with
+       Rt = 0, so the shortfall is the tube, and six operating points
+       give 120-156 ohm. Add the power transformer's own resistance to
+       taste; it is amp-specific and in no datasheet. 16uF is the
+       AB763 first filter node. */
+    q->rht = 130.0; q->cht = 16e-6;
     q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
     q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
     q->pg = A_PG; q->pc = A_PC; q->pmu_s = A_PMU_S; q->pmu_p = A_PMU_P;
@@ -413,6 +426,8 @@ static int amp_clamp_parts(AmpParts* q)
     q->rpri  = amp_clampd(q->rpri,  0.1,   1e5);
     q->rload = amp_clampd(q->rload, 1.0,   1e6);
     q->vpp   = amp_clampd(q->vpp,   1.0,   1000.0);
+    q->rht   = amp_clampd(q->rht,   1.0,   1e5);
+    q->cht   = amp_clampd(q->cht,   1e-9,  1e-2);
 
     /* the phase inverter's balance: 0 would leave one half undriven, and a
        negative value would drive both halves in phase, which is a common-mode
@@ -443,6 +458,8 @@ static int amp_clamp_parts(AmpParts* q)
     if (q->rpri != in.rpri)   n++;
     if (q->rload != in.rload) n++;
     if (q->vpp != in.vpp)     n++;
+    if (q->rht != in.rht)     n++;
+    if (q->cht != in.cht)     n++;
     if (q->balance != in.balance) n++;
     if (q->ms != in.ms)       n++;
     if (q->ja != in.ja)       n++;
@@ -508,6 +525,12 @@ static void amp_rebuild(AmpStage* s)
     /* screen supply: B+ -[Rg2]- SCR -[Cg2]- gnd. The dropper is what turns
        screen current into screen VOLTAGE loss, so the compression is a
        consequence of the circuit rather than something imposed. */
+    /* the rectifier and its reservoir: RAW -[rht]- B+ -[cht]- gnd.
+       No new nonlinear port -- a tube rectifier is a diode drop plus a
+       dynamic resistance, and at these currents the resistance is the
+       part that matters. */
+    amp_stamp(G,  A_HT, A_VPP, 1.0 / q->rht);
+    amp_stamp(Cm, A_VPP, -1,   q->cht);
     amp_stamp(G,  A_VPP, A_SCR, 1.0 / q->rg2);
     amp_stamp(Cm, A_SCR, -1,    q->cg2);
     amp_stamp(Cm, A_K,  -1,    q->ck);
@@ -556,7 +579,7 @@ static void amp_rebuild(AmpStage* s)
 
     G[A_ROWV][A_IN]   += 1.0; G[A_IN][A_ROWV]   += 1.0;
     G[A_ROWVN][A_INN] += 1.0; G[A_INN][A_ROWVN] += 1.0;
-    G[A_ROWB][A_VPP]  += 1.0; G[A_VPP][A_ROWB]  += 1.0;
+    G[A_ROWB][A_HT]   += 1.0; G[A_HT][A_ROWB]   += 1.0;
 
     /* Centre-tapped primary: equal turns on one shared flux, so
            v(a1) + v(a2) - 2 v(ct) = 0

@@ -40,7 +40,7 @@ static const PortDef PORTS[] = {
     { 36, "amp_area", 'C', 6.000000f },
     { 37, "amp_turns", 'C', 3000.000000f },
     { 38, "amp_rk", 'C', 330.000000f },
-    { 39, "amp_vpp", 'C', 350.000000f },
+    { 39, "amp_vpp", 'C', 359.000000f },
     { 40, "amp_hyst", 'C', 1.000000f },
     { 41, "amp_flux", 'C', 0.000000f },
     { 42, "diode_lift", 'C', 0.000000f },
@@ -81,5 +81,8 @@ static const PortDef PORTS[] = {
     { 77, "in_peak", 'C', 0.000000f },
     { 78, "out_peak", 'C', 0.000000f },
     { 79, "bass_boost", 'C', 0.000000f },
+    { 80, "amp_rht", 'C', 130.000000f },
+    { 81, "amp_cht", 'C', 16.000000f },
+    { 82, "amp_rload", 'C', 4200.000000f },
 };
-#define N_PORTDEFS 80
+#define N_PORTDEFS 83

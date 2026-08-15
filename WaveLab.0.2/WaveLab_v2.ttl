@@ -302,7 +302,7 @@ lv2:port
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 39 ; lv2:symbol "amp_vpp" ; lv2:name "B+ (V)" ;
-        lv2:default 350.0 ; lv2:minimum 100.0 ; lv2:maximum 600.0
+        lv2:default 359.0 ; lv2:minimum 100.0 ; lv2:maximum 600.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 40 ; lv2:symbol "amp_hyst" ; lv2:name "Core Hysteresis" ;
@@ -513,4 +513,22 @@ lv2:port
     lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     lv2:portProperty lv2:toggled ;
     rdfs:comment "A low shelf and a soft saturator at the very end of the chain, after the cabinet. The Tube Screamer is a bass-cut pedal by design -- C3 into the inverting leg high-passes the signal before the clipper sees it -- so the drive it adds arrives with the bottom already gone, which through a 1x12 reads as thin. This puts it back where it went missing rather than in front of the pedal. Fixed at a shelf reaching +10.68 dB, its midpoint at 125 Hz with slope S = 0.3, into a rational soft clip at k = 0.31. That slope is deliberately gentle: it is still returning +2 dB at 400 Hz and +0.7 dB at 800, so it lifts the whole bottom of the amp instead of a band of it. The saturator is mostly acting as a compressor at this setting -- 0.3 dB at a tenth of full scale, 1.3 dB at half -- which stops the boosted bottom swamping the transient it is meant to support, and it also lifts the level by 2.4 dB, which is not normalised away because a booster that is level-matched is a tone control. Oversampled 2x: at 1x the shaper measured -41 dB of aliasing on a full-scale 6 kHz sine, which the cabinet's own HF cliff would normally never let happen but CABINET is a switch. Costs nothing at all when off, which is how it ships."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 80 ; lv2:symbol "amp_rht" ; lv2:name "Supply Resistance (ohm)" ;
+    lv2:default 130.0 ; lv2:minimum 1.0 ; lv2:maximum 3000.0 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Everything between the raw rail and B+: the rectifier's own resistance plus whatever the power transformer contributes. The default 130 is the GZ34 alone, derived from the Philips sheet's choke-input table -- with a choke and no external series resistance the ideal DC is 0.9 times Vrms, so the shortfall is the tube, and six operating points from 2x300 to 2x550 give 120 to 156 ohm. Add the transformer's share on top; it is amp-specific and appears in no datasheet, and 400 total is a reasonable Deluxe. Raising this both LOWERS B+ and makes it sag more under load, which is the trade a rectifier choice really is. Measured on this stage: the pair draws 71 mA at idle and 89 mA at full signal, so at 130 ohm B+ sags 2.3 V and at 900 (a 5Y3-ish tweed supply) about 16 V. That is a small effect here by design of the amp, not of the model -- a Deluxe runs close to class A and a 22 mA current swing cannot sag a supply much. Sag is a tweed and 6L6 phenomenon."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 81 ; lv2:symbol "amp_cht" ; lv2:name "Reservoir (uF)" ;
+    lv2:default 16.0 ; lv2:minimum 1.0 ; lv2:maximum 500.0 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "First filter capacitor, after the rectifier and before the screen dropper. 16 uF is the AB763 value. With the supply resistance it sets how fast B+ recovers from a transient: the time constant is the capacitor against the stage's own draw, about 60 ms at the default, which is the region where a supply is felt as bloom rather than heard as a level change. Larger stiffens it."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 82 ; lv2:symbol "amp_rload" ; lv2:name "OT Primary (ohm, p-p)" ;
+    lv2:default 4200.0 ; lv2:minimum 500.0 ; lv2:maximum 20000.0 ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "The load the output transformer presents across the FULL primary, plate to plate. This is the load line, and it matters more to the voice than the rectifier does. With REACTIVE off it is this resistor exactly; with it on, the speaker model is reflected through the same impedance. 4200 is what the amp shipped with. The GE 6V6 sheet quotes 10000 plate-to-plate for push-pull AB1 at 250 V (10 W at 5% THD) and 8000 at 285 V (14 W); a 5E3 tweed Deluxe is about 8000. Lowering it asks the tubes for more current and less voltage swing, which clips earlier and harder; raising it does the opposite. It was fixed at 4200 until 0.2 and was the biggest thing standing between this stage and a tweed voice."
 ] .

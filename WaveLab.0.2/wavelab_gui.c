@@ -452,7 +452,7 @@ static const Ctl CTLS[] = {
 #define P_SOLVER_NC_UI  76      /* output: solver non-convergences per second */
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
-#define N_PORTS 80   /* 0..79: three OUTPUT readouts, then the bass switch */
+#define N_PORTS 83   /* 0..82: readouts, bass switch, supply, OT primary */
 #define N_UIV   2
 
 #define NCOLS 7

@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 77 parameters, of which 4 are read-only readouts.
+ * 80 parameters, of which 4 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -28,7 +28,7 @@ static const OtrParam OTR_PARAMS[] = {
       0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE },
     { 0x9B99E7DDu,   5, "level", "Level", "",
       -24, 24, 12, CLAP_PARAM_IS_AUTOMATABLE },
-    { 0x60A45141u,   6, "mid_pot", "Wide Mid", "Tone Stack",
+    { 0x60A45141u,   6, "mid_pot", "Wide Mid (retired)", "Tone Stack",
       0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
     { 0x1FAEE677u,   7, "drive", "Drive", "Clipper",
       0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE },
@@ -91,9 +91,9 @@ static const OtrParam OTR_PARAMS[] = {
     { 0xB0AEA496u,  37, "amp_turns", "Primary Turns", "Power Amp",
       100, 20000, 3000, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
     { 0xC97FB531u,  38, "amp_rk", "Cathode R (ohm)", "Power Amp",
-      25, 2000, 139, CLAP_PARAM_IS_AUTOMATABLE },
+      25, 2000, 330, CLAP_PARAM_IS_AUTOMATABLE },
     { 0x2FEEBB0Cu,  39, "amp_vpp", "B+ (V)", "Power Amp",
-      100, 600, 350, CLAP_PARAM_IS_AUTOMATABLE },
+      100, 600, 359, CLAP_PARAM_IS_AUTOMATABLE },
     { 0xAB66C172u,  40, "amp_hyst", "Core Hysteresis", "Power Amp",
       0, 1, 1, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
     { 0x6D7ACD65u,  41, "amp_flux", "Core Flux (% sat)", "Power Amp",
@@ -174,6 +174,12 @@ static const OtrParam OTR_PARAMS[] = {
       0, 100, 0, CLAP_PARAM_IS_READONLY },
     { 0x7A02A1D2u,  79, "bass_boost", "Bass Boost", "Bass Boost",
       0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
+    { 0x870222E4u,  80, "amp_rht", "Supply Resistance (ohm)", "Power Amp",
+      1, 3000, 130, CLAP_PARAM_IS_AUTOMATABLE },
+    { 0xB5913F5Fu,  81, "amp_cht", "Reservoir (uF)", "Power Amp",
+      1, 500, 16, CLAP_PARAM_IS_AUTOMATABLE },
+    { 0x661256FCu,  82, "amp_rload", "OT Primary (ohm, p-p)", "Power Amp",
+      500, 20000, 4200, CLAP_PARAM_IS_AUTOMATABLE },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

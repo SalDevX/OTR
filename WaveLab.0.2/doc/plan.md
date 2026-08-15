@@ -411,3 +411,73 @@ whole **+27.6%** over 0.1. Output is unchanged at +6.9 dB.
 
 **Phase 1 is done.** Next is phase 2, B+ sag, which the screen node is
 already waiting for.
+
+## Phase 2 — B+ sag, DONE 2026-08-15, and I was wrong about its size
+
+New node `A_HT` (the raw rail) feeding B+ through the rectifier's resistance,
+with the reservoir on B+: `A_HT -[rht]- A_VPP -[cht]- gnd`. `AN` 17 -> 18. No
+new nonlinear port -- a tube rectifier is a diode drop plus a dynamic
+resistance and at these currents the resistance is the part that matters.
+Two new control ports, `amp_rht` (80) and `amp_cht` (81).
+
+`amp_vpp` changes meaning: it is the RAW rail now, not B+. Default raised
+350 -> 359 so B+ lands at the 349.8 the phase-1 bias was set against. Idle is
+therefore unchanged: 71.14 mA, plate 10.53 W, screen 1.02 W.
+
+### The rectifier's resistance, derived rather than guessed
+
+The Philips GZ34 sheet has no forward-drop curve, but its CHOKE-INPUT table
+gives it away: with a choke and `Rt = 0` the ideal DC is `0.9 * Vrms`, so the
+shortfall is the tube. Six operating points:
+
+```
+  Vtr      Io      ideal   sheet   drop    R_eff
+  2x300  250 mA    270.0   240.0   30.0    120 ohm
+  2x350  250 mA    315.0   283.0   32.0    128
+  2x400  250 mA    360.0   326.0   34.0    136
+  2x450  250 mA    405.0   370.0   35.0    140
+  2x500  250 mA    450.0   415.0   35.0    140
+  2x550  225 mA    495.0   460.0   35.0    156
+```
+
+**~130 ohm for the GZ34 itself.** The power transformer's share is
+amp-specific and in no datasheet; 400 total is a reasonable Deluxe.
+
+### The null test for this phase
+
+At `rht -> 0` the supply model reduces EXACTLY to the previous fixed B+:
+peak 0.5849, rms -4.66 dBFS, identical to the phase-1 build. The mechanism is
+provably inert when it should be.
+
+### Honest correction: this is a small effect, and the plan said otherwise
+
+The plan called sag "the highest dynamics-per-line in the project" and "what
+feel mostly is". Measured, over a whole take:
+
+```
+  rht 1    stiff                 rms -4.66 dBFS
+  rht 130  GZ34                      -4.74      (-0.08 dB)
+  rht 400  GZ34 + transformer        -4.81      (-0.15)
+  rht 900  5Y3-sized                 -4.85      (-0.19)
+```
+
+The reason is in the datasheet, not the model: this stage idles at 70 mA and
+draws 92 mA at full signal -- a **22 mA swing**, because a Deluxe runs close
+to class A. Sag needs current swing. It is a tweed and 6L6 phenomenon, and a
+GZ34 Deluxe is a stiff amp, correctly.
+
+### What actually compresses this amp, measured
+
+The cathode bias, and it has been there since 0.1: the shared 330 ohm
+resistor moves the bias **-23.48 -> -27.84 V** under sustained drive, a
+4.4 V shift. Shrinking the bypass cap REDUCES that (a small cap follows the
+signal instead of accumulating a DC shift), so 100 uF is not holding anything
+back and no extra port is wanted. That mechanism, not the supply, is why the
+amp already breathes.
+
+### Still open for a tweed voice
+
+A 5E3 feel is a different AMP, not a different supply: 250 ohm shared
+cathode, no fixed bias, a 5Y3, and a smaller transformer. Every one of those
+is now a port, so it is a preset rather than code -- worth trying, and worth
+measuring before believing.
