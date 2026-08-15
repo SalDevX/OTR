@@ -1,0 +1,637 @@
+/* OnTheRoad -- cabinet, microphone and room, synthesised rather than sampled.
+ *
+ * WHY NOT A SAMPLED IR SET. Mic position is the control that matters on a
+ * real session -- an inch across the cone is a bigger change than swapping
+ * the mic -- and a sampled library can only give it to you in the handful of
+ * places somebody stood a microphone. Continuous position needs a model. So
+ * the response here is assembled from the physics, on a frequency grid, and
+ * converted to a minimum-phase FIR whenever a control moves:
+ *
+ *   driver LF alignment  x  baffle step  x  cone breakup  x  HF cliff
+ *     x  piston directivity off the cone axis
+ *     x  proximity boost and 1/r level
+ *     x  microphone response and its own polar rolloff
+ *     +  discrete early reflections for the room
+ *
+ * Every one of those is a closed-form magnitude, so the whole curve is a
+ * product of terms and the parameters mean what they say. Nothing is fitted
+ * to a measurement of one particular cabinet, which is also the honest
+ * limitation: this is a plausible 12" guitar cabinet, not a cloned one.
+ *
+ * MINIMUM PHASE. A real cabinet measurement is very nearly minimum phase
+ * once the bulk propagation delay is removed, so building the phase from the
+ * magnitude by the real-cepstrum fold costs nothing in realism and gives an
+ * IR with all its energy at the front -- which is what keeps it short enough
+ * to convolve directly. The propagation delay is deliberately NOT restored
+ * for the direct sound (it is inaudible on its own and would waste taps),
+ * but the reflections carry their true delay relative to it, because that
+ * difference is the entire perceptual content of "room".
+ *
+ * COST. One 1024-tap dot product a sample, ~1% of the current per-sample
+ * budget. The FFT work happens only when a control moves, and the result is
+ * faded into the live coefficients over a few blocks so nothing clicks.
+ */
+
+#ifndef OTR_CAB_H
+#define OTR_CAB_H
+
+#include <math.h>
+#include <string.h>
+
+#define CAB_NTAP  1024              /* 21.3 ms at 48k                      */
+#define CAB_NFFT  4096              /* 4x the IR, so the cepstrum does not
+                                       time-alias back onto itself          */
+#define CAB_HIST  (2 * CAB_NTAP)    /* written twice, so the read is linear */
+
+/* ---- parameters ---------------------------------------------------- */
+
+typedef struct {
+    int    cab;      /* 0 = 1x12 open back, 1 = 2x12 open, 2 = 4x12 closed */
+    int    mic;      /* 0 = dynamic, 1 = ribbon, 2 = condenser             */
+    double dist;     /* mic distance from the baffle, m                    */
+    double axis;     /* lateral offset from the cone centre, m             */
+    double angle;    /* mic tilt off its own axis, degrees                 */
+    double room;     /* early reflection level, 0..1                       */
+    double lowcut;   /* Hz, post high-pass                                 */
+    double highcut;  /* Hz, post low-pass                                  */
+    double fs_drv;   /* driver free-air resonance, from spk.h              */
+} CabParts;
+
+static void cab_defaults(CabParts* q)
+{
+    q->cab = 1; q->mic = 2;
+    q->dist = 0.025; q->axis = 0.0; q->angle = 0.0;
+    q->room = 0.15;
+    q->lowcut = 70.0; q->highcut = 18000.0;
+    q->fs_drv = 75.0;
+}
+
+static double cab_clampd(double v, double lo, double hi)
+{
+    if (!(v == v)) return lo;
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static int cab_clamp_parts(CabParts* q)
+{
+    CabParts in = *q;
+    int n = 0;
+    if (q->cab < 0) q->cab = 0;
+    if (q->cab > 2) q->cab = 2;
+    if (q->mic < 0) q->mic = 0;
+    if (q->mic > 2) q->mic = 2;
+    q->dist    = cab_clampd(q->dist,    0.005, 3.0);
+    q->axis    = cab_clampd(q->axis,   -0.20,  0.20);
+    q->angle   = cab_clampd(q->angle,   0.0,   90.0);
+    q->room    = cab_clampd(q->room,    0.0,   1.0);
+    q->lowcut  = cab_clampd(q->lowcut,  20.0,  500.0);
+    q->highcut = cab_clampd(q->highcut, 1000.0, 20000.0);
+    q->fs_drv  = cab_clampd(q->fs_drv,  20.0,  400.0);
+    if (q->cab != in.cab || q->mic != in.mic) n++;
+    if (q->dist != in.dist)       n++;
+    if (q->axis != in.axis)       n++;
+    if (q->angle != in.angle)     n++;
+    if (q->room != in.room)       n++;
+    if (q->lowcut != in.lowcut)   n++;
+    if (q->highcut != in.highcut) n++;
+    return n;
+}
+
+/* ---- per-cabinet geometry ------------------------------------------ */
+
+typedef struct {
+    double baffle_w;    /* baffle width, m -- sets the baffle step        */
+    double cone_a;      /* effective piston radius, m                     */
+    double fb_ratio;    /* box tuning as a multiple of the driver Fs      */
+    double fb_q;        /* alignment Q                                    */
+    int    open;        /* open back: dipole notch and less low end       */
+} CabGeom;
+
+static void cab_geom(int which, CabGeom* g)
+{
+    switch (which) {
+    case 0:  /* 1x12 open back combo */
+        g->baffle_w = 0.50; g->cone_a = 0.125;
+        g->fb_ratio = 1.35; g->fb_q = 1.05; g->open = 1; break;
+    case 1:  /* 2x12 open back */
+        g->baffle_w = 0.70; g->cone_a = 0.125;
+        g->fb_ratio = 1.25; g->fb_q = 1.10; g->open = 1; break;
+    default: /* 4x12 closed back */
+        /* A sealed box always tunes ABOVE the driver's free-air Fs, but by
+           less the bigger it is -- Fc = Fs sqrt(1 + Vas/Vb). A 4x12 is
+           ~110 litres against a combo's ~40, so it lands lower than the
+           small open-back cabinets above despite being the sealed one.
+           Tuning it high made the biggest cabinet the thinnest, which is
+           the opposite of what it is famous for. */
+        g->baffle_w = 0.75; g->cone_a = 0.125;
+        g->fb_ratio = 1.18; g->fb_q = 0.85; g->open = 0; break;
+    }
+}
+
+/* ---- magnitude terms ------------------------------------------------
+ * All return a linear magnitude at frequency f. Written as closed forms
+ * rather than as biquads because the curve is only ever evaluated on an
+ * FFT grid, never run as a filter -- so there is no reason to accept
+ * bilinear warping or to care about pole placement.
+ */
+
+/* Nth-order Butterworth low-pass magnitude */
+static double cab_lp(double f, double fc, double order)
+{
+    return 1.0 / sqrt(1.0 + pow(f / fc, 2.0 * order));
+}
+
+/* second-order high-pass with an alignment Q */
+static double cab_hp2(double f, double fc, double q)
+{
+    const double r = f / fc, r2 = r * r;
+    const double d = (1.0 - r2) * (1.0 - r2) + (r / q) * (r / q);
+    return r2 / sqrt(d);
+}
+
+/* peaking bell, gain in dB, bandwidth as a Q */
+static double cab_bell(double f, double fc, double q, double gdb)
+{
+    const double a = pow(10.0, gdb / 20.0) - 1.0;
+    const double r = f / fc;
+    /* a resonance-shaped weight that is 1 at fc and falls away either side */
+    const double w = 1.0 / (1.0 + q * q * (r - 1.0 / r) * (r - 1.0 / r));
+    return 1.0 + a * w;
+}
+
+/* first-order shelf: unity above fc, rising at 6 dB/oct below it, capped */
+static double cab_prox(double f, double fc, double maxdb)
+{
+    const double cap = pow(10.0, maxdb / 20.0);
+    const double g = sqrt(1.0 + (fc / f) * (fc / f));
+    return g > cap ? cap : g;
+}
+
+/* Off-axis loss.
+ *
+ * The textbook answer is the rigid-piston far field, 2 J1(x)/x with
+ * x = k a sin(theta), and for a mic out in the room that is right. Used on
+ * its own it is badly wrong for the case people actually care about. The
+ * formula only holds beyond the Rayleigh distance a^2/lambda, which for a
+ * 12" cone at 4 kHz is 18 cm -- so a microphone 2 cm off the grille is
+ * deep in the NEAR field, where it is not listening to the cone as a whole
+ * at all. It hears mostly the patch in front of it, and the interference
+ * pattern that produces those J1 nulls has not formed yet.
+ *
+ * Modelling only the far field put a 16 dB notch at 2 kHz on a perfectly
+ * ordinary close-mic position, which is not a thing that happens.
+ *
+ * So: both terms, blended in the log domain by how far into the far field
+ * this frequency and distance actually are. Near field is a smooth HF loss
+ * that grows as the mic moves off the dust cap toward the surround -- the
+ * centre of the cone radiates the top end, the outer cone does not -- with
+ * no nulls. Far field is the piston. The crossover is a^2 f / c, so it
+ * happens at a different distance for every frequency, which is itself the
+ * correct behaviour.
+ */
+static double cab_directivity(double f, double a, double r, double theta,
+                              double offset)
+{
+    const double rayleigh = a * a * f / 343.0;
+    double w = r / (r + rayleigh);          /* 0 = near field, 1 = far      */
+    if (w > 1.0) w = 1.0;
+
+    /* far field: rigid piston */
+    double dfar = 1.0;
+    const double st = sin(theta);
+    if (st > 1e-6) {
+        const double x = 2.0 * M_PI * f / 343.0 * a * st;
+        if (x > 1e-6) {
+            dfar = 2.0 * j1(x) / x;         /* libm Bessel, 1st kind        */
+            if (dfar < 0.0) dfar = -dfar;
+            /* past the first null the lobes are tiny and a paper cone is
+               not rigid anyway, so hold a floor rather than pretend */
+            if (dfar < 0.02) dfar = 0.02;
+        }
+    }
+
+    /* near field: how far across the cone, 0 at the dust cap, 1 at the rim */
+    double u = fabs(offset) / a;
+    if (u > 1.5) u = 1.5;
+    const double fc = 11000.0 * exp(-1.55 * u);
+    const double dnear = cab_lp(f, fc, 1.4);
+
+    const double db = w * 20.0 * log10(dfar) + (1.0 - w) * 20.0 * log10(dnear);
+    return pow(10.0, db / 20.0);
+}
+
+/* Microphone on-axis response */
+static double cab_micresp(int mic, double f)
+{
+    switch (mic) {
+    case 0:  /* moving coil, 57-ish: presence peak, tight bottom, dead top */
+        return cab_hp2(f, 55.0, 0.8)
+             * cab_bell(f, 5500.0, 1.1, 5.0)
+             * cab_bell(f, 350.0, 1.4, -1.5)
+             * cab_lp(f, 14000.0, 2.0);
+    case 1:  /* ribbon: flat and extended low, gentle early HF slope */
+        return cab_hp2(f, 35.0, 0.7)
+             * cab_bell(f, 4000.0, 0.8, 1.5)
+             * cab_lp(f, 8500.0, 1.6);
+    default: /* condenser: flat, small air lift */
+        return cab_hp2(f, 25.0, 0.7)
+             * cab_bell(f, 10000.0, 0.9, 2.5)
+             * cab_lp(f, 20000.0, 3.0);
+    }
+}
+
+/* How directional the mic itself is, and how much proximity it develops.
+   A pressure-gradient capsule (ribbon, figure of eight) has the strongest
+   proximity effect; a cardioid dynamic less; an omni-leaning condenser
+   least. Same physics, different first-order gradient content. */
+static double cab_micprox_fc(int mic, double r)
+{
+    /* Proximity corner ~ c/(2 pi r), but r must be the distance at which
+       the wavefront's CURVATURE is measured, not the gap to the grille.
+       Proximity is a response to a curved wavefront, and a 12" cone at
+       2 cm is radiating an almost flat one -- which is exactly why close
+       miking a guitar cabinet does not produce the enormous bass lift that
+       close miking a mouth does. Using the geometric distance gave +12 dB
+       at 100 Hz on a normal 57 position. Folding in the source radius
+       through sqrt(r^2 + a^2) keeps the effect real, keeps it decreasing
+       with distance, and puts it at a believable size. */
+    const double a = 0.125;
+    const double rc = sqrt(r * r + a * a);
+    const double base = 343.0 / (2.0 * M_PI * rc);
+    switch (mic) {
+    case 0:  return base * 0.45;
+    case 1:  return base * 0.80;
+    default: return base * 0.20;
+    }
+}
+
+static double cab_micpolar(int mic, double f, double angdeg)
+{
+    if (angdeg < 1.0) return 1.0;
+    const double t = angdeg * M_PI / 180.0;
+    /* cardioid-ish pattern, plus the HF beaming every real capsule has */
+    const double pat = (mic == 1) ? fabs(cos(t))          /* figure of 8 */
+                                  : 0.5 + 0.5 * cos(t);   /* cardioid    */
+    const double beam = cab_lp(f, 6000.0 / (0.3 + sin(t)), 1.2);
+    const double g = pat * (0.55 + 0.45 * beam);
+    return g < 0.02 ? 0.02 : g;
+}
+
+/* The loudspeaker itself: box alignment, baffle step, cone breakup and the
+   cliff. The breakup peaks are what a listener identifies as "guitar
+   speaker" -- a driver that is flat to 10 kHz sounds like a hi-fi and no
+   amount of amp modelling rescues it. */
+static double cab_driver(const CabParts* q, const CabGeom* g, double f)
+{
+    const double fb = q->fs_drv * g->fb_ratio;
+    double m = cab_hp2(f, fb, g->fb_q);
+
+    /* Baffle step: below the frequency whose wavelength the baffle can no
+       longer support, the cabinet radiates into 4 pi instead of 2 pi and
+       loses 6 dB. First-order transition, 0.5 well below and 1.0 well
+       above. */
+    const double fstep = 343.0 / (M_PI * g->baffle_w);
+    const double rs = f / fstep;
+    m *= 0.5 + 0.5 * rs / sqrt(1.0 + rs * rs);
+
+    if (g->open) {
+        /* open back: a dipole cancellation notch where the path round the
+           baffle is half a wavelength, and less weight under it */
+        const double fnull = 343.0 / (2.0 * g->baffle_w);
+        m *= cab_bell(f, fnull, 2.2, -4.0);
+        m *= cab_bell(f, fnull * 0.55, 1.6, 2.0);
+    }
+
+    /* cone breakup: the presence bite, then the cliff */
+    m *= cab_bell(f, 900.0,  1.6, -2.5);
+    m *= cab_bell(f, 1800.0, 1.5,  3.5);
+    m *= cab_bell(f, 3000.0, 2.2,  5.0);
+    m *= cab_bell(f, 4200.0, 3.0, -4.0);
+    m *= cab_lp(f, 4800.0, 3.2);
+    return m;
+}
+
+/* The complete on-axis-plus-geometry magnitude at f, direct sound only. */
+static double cab_mag(const CabParts* q, const CabGeom* g, double f)
+{
+    const double r     = sqrt(q->dist * q->dist + q->axis * q->axis);
+    const double theta = atan2(fabs(q->axis), q->dist);
+
+    double m = cab_driver(q, g, f);
+    m *= cab_directivity(f, g->cone_a, r, theta, q->axis);
+    m *= cab_micresp(q->mic, f);
+    m *= cab_micpolar(q->mic, f, q->angle);
+    m *= cab_prox(f, cab_micprox_fc(q->mic, r), 8.0);
+    /* post filters */
+    m *= cab_hp2(f, q->lowcut, 0.71);
+    m *= cab_lp(f, q->highcut, 2.0);
+    return m;
+}
+
+/* ---- FFT ------------------------------------------------------------
+ * Radix-2 in place, iterative. This runs only when a control moves, never
+ * per sample, so it is written for clarity and not for speed. */
+
+static void cab_fft(double* re, double* im, int n, int inverse)
+{
+    for (int i = 1, j = 0; i < n; i++) {
+        int bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+            double t = re[i]; re[i] = re[j]; re[j] = t;
+            t = im[i]; im[i] = im[j]; im[j] = t;
+        }
+    }
+    for (int len = 2; len <= n; len <<= 1) {
+        const double ang = 2.0 * M_PI / len * (inverse ? 1.0 : -1.0);
+        const double wr = cos(ang), wi = sin(ang);
+        for (int i = 0; i < n; i += len) {
+            double cr = 1.0, ci = 0.0;
+            for (int k = 0; k < len / 2; k++) {
+                const int a = i + k, b = i + k + len / 2;
+                const double xr = re[b] * cr - im[b] * ci;
+                const double xi = re[b] * ci + im[b] * cr;
+                re[b] = re[a] - xr; im[b] = im[a] - xi;
+                re[a] += xr;        im[a] += xi;
+                const double nr = cr * wr - ci * wi;
+                ci = cr * wi + ci * wr; cr = nr;
+            }
+        }
+    }
+    if (inverse)
+        for (int i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+
+/* ---- the engine ------------------------------------------------------ */
+
+/* h[] and target[] hold the impulse response REVERSED -- h[i] is tap
+   NTAP-1-i. That is what lets cab_step be a straight dot product against a
+   contiguous history window instead of walking one array backwards, which
+   no vectoriser will touch. Everything that reasons about the IR as an IR
+   works in the `ir` scratch buffer and reverses on the way out. */
+typedef struct {
+    float  h[CAB_NTAP];         /* live coefficients, reversed              */
+    float  target[CAB_NTAP];    /* what the current parameters ask for      */
+    float  hist[CAB_HIST];      /* each sample written twice; see cab_step  */
+    int    pos;
+    int    fading;              /* coefficients not yet settled on target   */
+    double fs;
+    CabParts p;
+    int    nclamp;
+    /* Rebuild scratch. In the struct rather than static-local because two
+       plugin instances can rebuild concurrently in different host threads,
+       and too large to sit on the audio thread's stack. */
+    double re[CAB_NFFT], im[CAB_NFFT];
+    double ir[CAB_NTAP], dry[CAB_NTAP];
+} Cab;
+
+/* Build target[] from p. Allocates nothing and touches no live state, so it
+   is safe to call from run() -- but it does a pair of 4096-point FFTs and a
+   few thousand transcendentals, so it is called only when something moved. */
+static void cab_rebuild(Cab* c)
+{
+    c->nclamp = cab_clamp_parts(&c->p);
+    CabGeom g; cab_geom(c->p.cab, &g);
+
+    double* const re = c->re;
+    double* const im = c->im;
+    const int half = CAB_NFFT / 2;
+
+    /* Log magnitude on the half spectrum, mirrored -- the cepstrum needs a
+       real, even log|H|, which is exactly what a magnitude-only curve is.
+
+       Evaluated on a LOG-SPACED table and interpolated onto the linear FFT
+       grid, rather than called on all 2049 bins. cab_mag costs about 25
+       transcendentals a call, so the direct version was ~50 000 pow/log/exp
+       /Bessel evaluations and it dominated the whole rebuild: 2.331 ms, or
+       44% of one 256-frame block, executed on the AUDIO THREAD every time a
+       control moved. Dragging a knob fired it on consecutive blocks and
+       produced exactly the dropouts it was meant to avoid.
+
+       Interpolating is not a compromise here: every feature of this curve
+       is log-spaced (octave-wide bells, first-order shelves, Butterworth
+       skirts), so 192 points resolve it far better than 2049 linear ones
+       resolve the bottom two octaves. Checked against the direct version
+       below. */
+    {
+        static const int NLG = 192;
+        double lf[192], lm[192];
+        const double fmin = 10.0, fmax = c->fs * 0.5;
+        const double lstep = log(fmax / fmin) / (NLG - 1);
+        for (int i = 0; i < NLG; i++) {
+            const double f = fmin * exp(lstep * i);
+            double m = cab_mag(&c->p, &g, f);
+            if (m < 1e-7) m = 1e-7;
+            lf[i] = log(f);
+            lm[i] = log(m);
+        }
+        const double l0 = lf[0], linv = 1.0 / lstep;
+        for (int k = 0; k <= half; k++) {
+            const double f = (double)k * c->fs / (double)CAB_NFFT;
+            double v;
+            if (k == 0 || f <= fmin) {
+                /* below the table the response is a steep high-pass skirt;
+                   extrapolate down it rather than holding a level, so DC
+                   does not get lifted into the impulse response */
+                v = lm[0] + (log(f > 1e-3 ? f : 1e-3) - l0) * 2.0;
+            } else {
+                double x = (log(f) - l0) * linv;
+                if (x > NLG - 1.0001) x = NLG - 1.0001;
+                const int i = (int)x;
+                const double fr = x - (double)i;
+                v = lm[i] + fr * (lm[i + 1] - lm[i]);
+            }
+            re[k] = v;
+            im[k] = 0.0;
+        }
+    }
+    for (int k = half + 1; k < CAB_NFFT; k++) {
+        re[k] = re[CAB_NFFT - k]; im[k] = 0.0;
+    }
+
+    /* real cepstrum, fold the anticausal half onto the causal one */
+    cab_fft(re, im, CAB_NFFT, 1);
+    for (int k = 1; k < half; k++)   { re[k] *= 2.0; im[k] *= 2.0; }
+    for (int k = half + 1; k < CAB_NFFT; k++) { re[k] = 0.0; im[k] = 0.0; }
+
+    /* Back to the spectrum and exponentiate: H_min = exp(FFT(folded)).
+       The cepstrum is real, so its transform is conjugate-symmetric and only
+       the lower half needs the three transcendentals -- the upper half is
+       the mirror. Halves 12 288 exp/cos/sin calls to 6 147. */
+    cab_fft(re, im, CAB_NFFT, 0);
+    for (int k = 0; k <= half; k++) {
+        const double e = exp(re[k]);
+        const double xr = e * cos(im[k]), xi = e * sin(im[k]);
+        re[k] = xr; im[k] = xi;
+        if (k > 0 && k < half) { re[CAB_NFFT - k] = xr; im[CAB_NFFT - k] = -xi; }
+    }
+    cab_fft(re, im, CAB_NFFT, 1);
+
+    /* take the head, with a raised-cosine fade over the last eighth so the
+       truncation does not ripple the top end */
+    const int fade = CAB_NTAP / 8;
+    for (int i = 0; i < CAB_NTAP; i++) {
+        double w = 1.0;
+        if (i >= CAB_NTAP - fade)
+            w = 0.5 + 0.5 * cos(M_PI * (double)(i - (CAB_NTAP - fade)) / fade);
+        c->ir[i] = re[i] * w;
+    }
+
+    /* ---- room: discrete early reflections -------------------------
+     * Floor bounce first and always, because a cab sits on a floor and the
+     * mic is a foot off it; then the back wall behind the amp and one side.
+     * Each is delayed by its true extra path length, attenuated by 1/r and
+     * by an absorption low-pass, and the floor one is inverted because the
+     * reflection is off a rigid boundary at grazing incidence. Their delays
+     * relative to the direct sound are the whole point -- that comb is what
+     * a room sounds like. */
+    if (c->p.room > 1e-4) {
+        const double r0 = sqrt(c->p.dist * c->p.dist + c->p.axis * c->p.axis);
+        const double paths[3] = { 0.85, 2.30, 3.60 };   /* extra metres */
+        const double gains[3] = { -0.55, 0.40, 0.28 };
+        const double lps[3]   = { 6500.0, 3500.0, 2500.0 };
+        /* Each reflection is a delayed, absorbed copy of the DIRECT sound,
+           so it has to be read from a snapshot. Reading c->ir while writing
+           into it made every reflection feed the next one and turned the
+           room control into a runaway echo. */
+        memcpy(c->dry, c->ir, sizeof c->dry);
+        for (int rfl = 0; rfl < 3; rfl++) {
+            const double extra = paths[rfl];
+            const int d = (int)(extra / 343.0 * c->fs + 0.5);
+            if (d <= 0 || d >= CAB_NTAP - 4) continue;
+            const double amp = c->p.room * gains[rfl]
+                             * (r0 / (r0 + extra));     /* 1/r on the path */
+            /* one-pole absorption: soft boundaries eat the top of every
+               bounce, which is why a reflection never sounds like the
+               direct sound arriving twice */
+            const double a = exp(-2.0 * M_PI * lps[rfl] / c->fs);
+            const double s = 1.0 - a;
+            double y = 0.0;
+            for (int i = 0; i < CAB_NTAP - d; i++) {
+                y = s * c->dry[i] + a * y;
+                c->ir[i + d] += amp * y;
+            }
+        }
+    }
+
+    /* Normalise so that moving the mic changes tone, not level. The 1/r
+       term is deliberately dropped: it is real, but a player dragging a mic
+       across a cone wants to hear the tone change without riding a fader to
+       keep up.
+
+       Getting this right took three goes, and the two failures are worth
+       recording because both are the obvious thing to do:
+
+         peak tap -> +13.5 dB on the dust cap, +17.6 dB at the rim. The
+           largest tap says nothing about the gain of a 1024-tap filter.
+         unit energy -> still +5.4 / +9.5 dB, and still louder at the rim
+           than on the cap. Unit energy is unity gain for WHITE noise, and
+           a guitar amplifier's output is nothing like white. A darker IR
+           packs the same energy into a narrower low band, so it comes out
+           louder on real material -- backwards.
+
+       What "the same level" actually means to an ear is the same midband
+       gain, so that is what is normalised: the geometric mean of |H| over
+       150 Hz to 2 kHz is forced to unity.
+
+       Taken from the ANALYTIC magnitude, not by transforming the finished
+       impulse response. The minimum-phase construction preserves magnitude
+       to within 0.05 dB from 100 Hz up (measured), so the two are the same
+       number -- but the DFT version evaluated 20 bins across 1024 taps,
+       which is 41 000 sin/cos calls, and cost 0.477 ms of a 5.3 ms block on
+       the audio thread. Twenty cab_mag calls cost nothing.
+
+       The room reflections are deliberately excluded from the reference:
+       they are a comb, so their contribution to any single bin is arbitrary
+       and would make the Room control shift the level. */
+    double lg = 0.0;
+    int nf = 0;
+    for (double f = 150.0; f <= 2000.0; f *= 1.15) {
+        double m = cab_mag(&c->p, &g, f);
+        if (m < 1e-9) m = 1e-9;
+        lg += log(m);
+        nf++;
+    }
+    /* cab_mag is the response of a unit impulse through the magnitude
+       curve; the IR carries the same gain, so the scale that takes the
+       analytic midband to unity takes the IR there too. */
+    const double sc = (nf > 0) ? exp(-lg / nf) : 1.0;
+    for (int i = 0; i < CAB_NTAP; i++)
+        c->target[CAB_NTAP - 1 - i] = (float)(c->ir[i] * sc);   /* reversed */
+    c->fading = 1;
+}
+
+static void cab_init(Cab* c, double fs)
+{
+    memset(c, 0, sizeof *c);
+    c->fs = fs;
+    cab_defaults(&c->p);
+    cab_rebuild(c);
+    memcpy(c->h, c->target, sizeof c->h);
+    c->fading = 0;
+}
+
+static void cab_reset(Cab* c)
+{
+    memset(c->hist, 0, sizeof c->hist);
+    c->pos = 0;
+}
+
+/* Ease the live coefficients toward the target once per block. A minimum-
+   phase FIR interpolated toward another minimum-phase FIR is not itself the
+   response of any intermediate mic position, but the parameter steps are
+   small and the alternative -- swapping coefficient sets between two
+   samples -- clicks. Called once a block, so 1024 operations per 256
+   samples: four per sample, against the 1024 the convolution already does. */
+static inline void cab_fade(Cab* c)
+{
+    if (!c->fading) return;
+    float worst = 0.0f;
+    for (int i = 0; i < CAB_NTAP; i++) {
+        const float d = c->target[i] - c->h[i];
+        c->h[i] += d * 0.25f;
+        const float ad = d < 0 ? -d : d;
+        if (ad > worst) worst = ad;
+    }
+    if (worst < 1e-7f) {
+        memcpy(c->h, c->target, sizeof c->h);
+        c->fading = 0;
+    }
+}
+
+/* The history is written at pos and at pos+NTAP, so the taps are always
+   contiguous from a single base pointer and the dot product vectorises
+   without a wrap test in the inner loop. */
+static inline float cab_step(Cab* c, float x)
+{
+    c->hist[c->pos] = x;
+    c->hist[c->pos + CAB_NTAP] = x;
+    if (++c->pos == CAB_NTAP) c->pos = 0;
+
+    const float* v = &c->hist[c->pos];      /* oldest .. newest, in order */
+    const float* h = c->h;                  /* reversed, so this pairs up  */
+
+    /* Eight partial sums rather than one.
+     *
+     * Floating point addition is not associative, so a compiler may not
+     * re-order a single-accumulator reduction, and without that it cannot
+     * vectorise -- 1024 scalar FMAs a sample, which measured slower than
+     * the entire rest of the plugin put together. Splitting the reduction
+     * by hand states that the regrouping is wanted, and eight accumulators
+     * is exactly one AVX2 vector, so the loop becomes 128 vector FMAs.
+     * The grouping is fixed and explicit, so the result is deterministic
+     * and identical on every run -- unlike -ffast-math, which would buy
+     * the same thing by letting the compiler regroup everything else too.
+     */
+    float a0=0.f,a1=0.f,a2=0.f,a3=0.f,a4=0.f,a5=0.f,a6=0.f,a7=0.f;
+    for (int i = 0; i < CAB_NTAP; i += 8) {
+        a0 += h[i+0]*v[i+0]; a1 += h[i+1]*v[i+1];
+        a2 += h[i+2]*v[i+2]; a3 += h[i+3]*v[i+3];
+        a4 += h[i+4]*v[i+4]; a5 += h[i+5]*v[i+5];
+        a6 += h[i+6]*v[i+6]; a7 += h[i+7]*v[i+7];
+    }
+    return ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7));
+}
+
+#endif /* OTR_CAB_H */

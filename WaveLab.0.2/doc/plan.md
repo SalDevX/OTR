@@ -1,0 +1,350 @@
+# Wave Lab 0.2 — plan: the power section becomes a real amp
+
+One sentence: **0.1 is a validated circuit everywhere except the output tubes,
+which are triode-connected stand-ins, and the supply, which does not exist.**
+This fork fixes those two and closes the feedback loop around them.
+
+0.1 is untouched and stays installed. 0.2 has its own bundle
+(`OnTheRoadWaveLab_v2.lv2`) and URI (`urn:saldev:otrwavelab_v2`) so both load
+in one session and can be A/B'd on the same take.
+
+---
+
+## The baseline, and the rule
+
+The fork was verified before anything was planned: same input, same settings,
+**144000 samples, 0 differing, max diff 0** against 0.1.
+
+**Every phase below is measured against that baseline, and the null is the
+first thing run after every change.** A phase that cannot say what it changed,
+in dB or cycles, is not finished.
+
+## The measurement that started it
+
+`amp_pp.h`'s own header says the tubes are "a triode-connected 6V6" and that
+"a proper pentode model with a screen port is future work". Measured on the
+shipped device function:
+
+```
+PLATE CURVES  Ip (mA) vs Vp at fixed Vgk         rp @250V
+  Vgk    150    200    250    300    350
+ -20.0   0.00   0.69  15.24  34.81  57.09        2.8 k
+ -15.0   0.55  14.89  34.39  56.62  80.85        2.4 k
+ -10.0  14.54  33.97  56.15  80.35 106.17        2.1 k
+
+operating point Vg -12.5 / Vp 250:  Ip 45.00 mA   (datasheet 45)
+transconductance                     4.36 mA/V    (datasheet 3.75)
+plate resistance                     2.25 k       (pentode 52 k)
+```
+
+The operating point is exact. **The plate resistance is 23x too low**, and the
+curves show why: plate current swings 0 -> 57 mA across a 200 V plate sweep
+where a real pentode barely moves. That is the whole difference between an amp
+that compresses gradually and one that holds current, then clips hard.
+
+It also means we model a tube making roughly a third of its real power.
+
+---
+
+## Phase 0 — the reference, before any device code
+
+Same order the triode and the clipper were done in, and the clipper only got
+its reference this week.
+
+- Assemble the 6V6GT target: `Vp 250 / Vg2 250 / Vg1 -12.5` -> `Ip 45 mA`,
+  `Ig2 4.5 mA`, `gm 3.75 mA/V`, `rp ~52 k`; plus plate curves over
+  `Vp 50..400` at `Vg1 0..-25` and the knee position.
+- Stand it up in ngspice as B-sources, the way `pre.h` was validated.
+- **Do not write the device function until the target table exists.**
+
+## Phase 1 — pentode with a screen port
+
+What changes in `amp_pp.h`:
+
+1. A **screen node per tube**: B+ through the screen resistor, decoupled by a
+   cap to ground. This is what makes screen-grid compression fall out rather
+   than be imposed.
+2. **Cathode current controlled by `Vg1k` and `Vg2k`**, not `Vg1k` and `Vpk`.
+   That alone flattens the plate curves, because the plate stops setting the
+   current.
+3. **Split the cathode current** into plate and screen with a partition that
+   saturates in `Vpk`, so current holds until the plate collapses to the knee
+   and then folds — the pentode corner.
+
+Nonlinear ports go **5 -> 7**, so the Newton block roughly doubles its linear
+algebra.
+
+**Done when:** the four datasheet numbers above are matched, the curves are
+flat to within the datasheet's own spread, and the null against 0.1 shows a
+difference that is *explained* rather than merely present.
+
+**Cost gate:** measure cycles/sample in the host, not with `ps` (see
+`xruns-were-cpu-frequency`). If it does not fit, the screen port tabulates —
+`milestone7-tabulation.md` already covers the machinery, and a screen port is a
+better tabulation candidate than the plate.
+
+**Risk, stated up front:** this changes the voice. More output, harder edge,
+more aggression when you dig in. It should sound like a louder blackface, not
+like 0.1. That is the reason for the fork.
+
+## Phase 2 — B+ sag
+
+`amp_vpp` is a constant today; the supply does not exist. A GZ34 and a
+reservoir cap make B+ a state variable that droops under load and recovers.
+
+- The screen supply hangs off it through the screen resistor, so **screen sag
+  arrives free once phase 1 has landed** — which is the argument for this order.
+- Cheap in ports: the rectifier can be a diode drop plus dynamic resistance
+  feeding an RC, adding no nonlinear port to the tube block.
+
+**Done when:** droop under a sustained load matches the published GZ34 curve,
+and the attack envelope of a hard strum measurably blooms against 0.1.
+
+Highest dynamics-per-line in the project. It is what "feel" mostly is.
+
+## Phase 3 — negative feedback and presence
+
+The reactive speaker load (`spk_*`) is already modelled, which is the expensive
+half. Closing an NFB loop from the output back to the phase inverter makes
+damping **frequency dependent** — tight everywhere except around the speaker's
+impedance peak, which is a large part of why a real amp feels alive.
+
+**Done when:** output impedance vs frequency is measured with and without the
+loop, and the response change around the driver resonance is quantified.
+
+## Phase 4 — the cheap wins
+
+Each roughly an hour, none of them risky:
+
+- `cab_micpolar` is under-modelled: 45 degrees of tilt gives ~1 dB of spectral
+  change where a real 57 loses 4-6 dB at 5-8 kHz. Measured 2026-08-15.
+- `tbl_miss` in `ts.h` is never read by anything. It earned its keep during the
+  fizz hunt; publish it beside `solver_nc`.
+- `panel_purple` is installed and unreachable — no fourth cabinet to pair it
+  with.
+
+## Phase 5 — reverb and tremolo
+
+Honest gaps against the name, but they are **product features, not realism**,
+and they do not interact with phases 1-3. After the power section, not before.
+
+---
+
+## What is deliberately not on this list
+
+**Added harmonic resonances.** The reason 0.1 survives being played loud
+through a real cabinet is that every harmonic falls out of a solved network.
+A bolted-on resonator responds to level the way a filter does instead of the
+way a tube does, and that is the single change most likely to make this sound
+like every other plugin. Everything above adds circuit.
+
+**More TS-808 work.** As of 2026-08-15 the clipper matches ngspice to 0.8 dB
+and its topology matches the factory drawing MP-D01201A element for element.
+The tone shaping wanted from it is already on the stack: MID up / TREBLE down
+measures 11 dB of harmonic tilt.
+
+## Rules carried in from the fizz hunt
+
+Written down because each one cost real time this week:
+
+- **A harmonic test tone cannot measure aliasing** — folded products land on
+  the harmonics. Use an incommensurate probe (3000.73 Hz).
+- **A two-tone test is worse** — the intermodulation grid is dense enough that
+  masking it masks the aliases too.
+- **A level-independent error is a linear error.** A constant dB offset across
+  a 500:1 input range is never a nonlinear defect. That fact turned a false
+  8.5 dB "clipper bug" into a five-minute fix: the netlist was missing the tone
+  stack that sits after the stage.
+- **The plugin's output is never a single stage.** Anything compared against a
+  netlist must include the tone stack and `level`, or characterise them first
+  with `clip_on=0`.
+
+## Still blocking, from 0.1
+
+The bass booster, the switch artwork and the panel colour work are finished and
+installed but uncommitted: they sit in the same hunks as in-progress meter and
+block-log work, and `bass_boost` is port 79 only because those took 77 and 78.
+Needs a decision on commit order before 0.2 diverges further.
+
+---
+
+# Progress
+
+## Phase 0 — DONE 2026-08-15
+
+Reference pinned to the GE 6V6-GT sheet ET-T914, committed beside this file.
+See `phase0-6v6-reference.md`. One remembered number was wrong (gm 3750 vs the
+sheet's 4100 at the 250 V point), which is the whole argument for the phase.
+
+## Phase 1 — device and solver wiring, DONE 2026-08-15
+
+`amp_pentode()` in `amp_pp.h`, fitted to all three Class A1 columns, rms 3.5%
+over 12 published numbers, worst 6.2%. Analytic Jacobian verified against
+central differences: worst 6.8e-6.
+
+Wired in: new node `A_SCR` (screen supply, B+ through a 1k dropper with a 16uF
+cap, both screens on it), `AN` 16 -> 17, nonlinear ports **5 -> 7** (grid 1,
+screen and plate per tube, plus the core).
+
+**The bias had to move.** `amp_rk` 139 -> 330 ohm. A pentode's standing current
+is set by the screen, not the plate, so the old resistor idled the pair at
+125 mA and **18.9 W of plate dissipation against a 12 W maximum**. At 330:
+
+```
+  Vg1k -23.34   Vg2k 320.52   Vpk 325.70
+  per tube:  Ig2 3.07 mA   Ip 32.29 mA
+  plate 10.5 W (max 12)   screen 0.98 W (max 2.0)
+  pair idle 70.71 mA      <- the sheet's own AB1 figure is 70 mA
+```
+
+Measured against 0.1 on the same take, same settings:
+
+```
+                    peak     rms          cycles/block p50
+  0.1 triode-conn  0.2876  -10.82 dBFS       2 611 560
+  0.2 pentode      0.6335   -3.96 dBFS       3 197 378   +22.4%
+```
+
+**+6.9 dB.** A 6V6 makes ~4.5 W as a pentode against ~1.5 W triode-connected,
+so ~+6 dB is what the tube data predicts, and the stage found it from
+datasheet-fitted parameters and a bias resistor picked for idle current. That
+is the strongest evidence the wiring is right.
+
+Cost came in at +22%, not the ~2x predicted from 5 -> 7 ports: the 7x7 LU is
+only part of the per-sample work. No tabulation needed.
+
+### Two traps hit and worth recording
+
+1. **`s->x[]` is not the node voltages.** Only the rows in `xr` are written
+   back (`amp_step`, the last line), so `x[A_P1]` and `x[A_VPP]` read 0 and an
+   operating-point dump looks catastrophically broken. The port voltages are
+   in `s->v[]`. Running the same dump against 0.1 -- which demonstrably works
+   -- is what showed the instrument was wrong rather than the change.
+2. **A Jacobian check needs a step matched to the arithmetic.** At h = 1e-6
+   the grid-conduction column looked 1.3% wrong; at 1e-2 it is 2.4e-5. The
+   analytic derivative agrees with libm to 3.8e-9. `amp_pow` is a fast
+   exp2/log2 pair and finite differences of it are noisy at small h. The same
+   check incidentally verified the SHIPPED triode's Jacobian, which nothing
+   had ever done.
+
+### Still to validate
+
+The stage-level datasheet target is not yet checked: push-pull AB1, 10 kohm
+plate-to-plate, **10 W at 5% THD** (and 14 W at 285 V into 8 kohm). That needs
+a drive sweep into a defined load, and it is the honest test of whether the
+pair behaves, not just the device.
+
+Level-matched harmonic comparison is also still open. At equal INPUT the
+pentode reads cleaner (H2 -18.4 vs -16.3) simply because it has more gain and
+headroom; character has to be compared at equal OUTPUT.
+
+### Phase 1 stage-level validation — a real gap, found and diagnosed
+
+The device matches the sheet where it was fitted. **The stage does not**, and
+the reason is a hole in phase 0.
+
+Push-pull AB1, 250 V, 10k plate-to-plate, +/-15 V grid, Rk 214 (which puts the
+idle at the sheet's own -15 V / 70 mA):
+
+```
+   drive Vpk   power W   THD %   Ip peak   Ig2 peak   min Vpk
+      10.0       4.33     4.11     59.4     14.45       92.8
+      15.0       6.55     9.73     68.8     23.74       66.8    <- sheet: 10 W at 5%
+```
+
+**6.55 W at 9.7% where the sheet says 10 W at 5%**, and the diagnosis is in the
+same row: screen current peaks at **23.7 mA per tube** where the sheet's
+max-signal figure is 13 mA for the PAIR. That current is stolen from the plate.
+It is simultaneously the missing 3.5 W and a screen dissipating 5.5 W into a
+2.0 W rating.
+
+Ruled out first: stiffening the screen supply (1k -> 1 ohm dropper) recovers
+only 0.15 W, so it is not supply sag.
+
+**Root cause: phase 0 had no knee-region data.** All three Class A1 columns sit
+at Vp >> knee, so `p ~ 1` at every fitted point and the knee parameter carried
+no information. Its shape was an assumption, and the knee is exactly where a
+power amp lives when it is loud.
+
+Sweeping it shows the tension, which is the signature of a wrong FORM rather
+than a wrong parameter -- no value satisfies both:
+
+```
+    kr     idle Ig2   mean Ig2   power W
+   0.020     0.75       2.40      9.56     power right, screen far too low
+   0.100     2.37       6.03      7.03     screen right (2.5/6.5), power low
+```
+
+**Page 4 of the sheet has the missing data** -- Average Plate Characteristics
+at Ec1 = 0 V for Ec2 = 100/150/200/250. Read off the Ec2 = 250 curve:
+
+```
+  Vp     10   20   25   50  100  150  200  300  400
+  Ip    ~55  ~90  ~98 ~104 ~108 ~110 ~112 ~114 ~116   mA
+```
+
+92% of plateau by Vp = 50 V. Ours reaches 69% there. The knee POSITION scales
+as ~0.1*Vg2 across all four curves, so `kr ~ 0.1` is right; the `atan` shape
+approaches its asymptote far too slowly. `1-exp(-t)`, `tanh(t)` and `t/(t+k)`
+were all checked against those points by hand and none is sharp enough either.
+
+### Next, concretely
+
+1. Digitise the four Ec1 = 0 curves from page 4 (and the triode-connection
+   curves below them, which independently check the shipped 0.1 tube).
+2. Refit with those points added -- `fit-6v6-pentode.py` takes a list, so the
+   change is rows plus a partition shape with enough freedom for a sharp knee.
+3. Re-run this AB1 test. **Done when it makes 10 W at ~5% THD with the pair's
+   screen current under 13 mA**, and the 285 V / 8k / 14 W line as a check.
+
+Until then 0.2 is a pentode that is right at idle and soft at the top of its
+swing -- which the user reports as louder and harder-edged, correctly, but it
+is leaving about 35% of its power in the screen.
+
+### The knee refit — a negative result, recorded rather than fudged
+
+Adding the page-4 knee shape as constraints and freeing the partition exponent
+(`p = 1 - exp(-t^n)` instead of `atan`) makes the fit WORSE, not better:
+
+```
+                       rms |log residual|
+  electricals only            0.0349
+  + knee constraints          0.0821     and n = 0.19, i.e. SOFTER not sharper,
+                                         with C degenerating to 3.7e4
+```
+
+Still short at the knee: 0.894 of plateau at Vp = 50 against the graph's 0.92,
+and rp errors grow to +15%.
+
+**The form is the limit.** One function `p(vp)` is being asked to do two jobs:
+set the knee, and set the screen's plate-voltage dependence above it. A sharp
+knee forces the screen share to collapse to the constant `a` just above the
+knee, which then cannot reproduce the Vp dependence the three columns show.
+No parameter choice satisfies both, which is exactly what the earlier `kr`
+sweep was already saying.
+
+**The fix is to separate the two mechanisms**, not to keep fitting:
+
+- plate: `ip = ik * fp(vp/vg2)` with `fp` sharp -- the beam-forming cutoff
+- screen: `ig2 = ik * fs(vp/vg2)` with `fs` gentle -- interception
+- and conservation handled by construction, e.g. normalising `fp + fs` rather
+  than deriving one from the other.
+
+That is a genuine modelling step and wants its own pass, not a parameter tweak
+at the end of a long session.
+
+### Digitising the curves, for whoever tries next
+
+Automated extraction from page 4 was attempted and is NOT reliable on this
+scan: the graph has a heavy grid mesh that produces runs as thick as the
+curves, the printed labels ("250", "200") are detected as curve segments, and
+the near-vertical knee defeats any y-continuity tracker -- the Ec2 = 200 and
+150 tracks merged. Frame calibration is sound and worth keeping:
+
+```
+  page 4 at 300 dpi: x 421 -> 2121 maps Vp 0 -> 500 V
+                     y 1326 -> 121  maps Ip 0 -> 140 mA
+```
+
+Row-scanning through the knee (where the curve is near-vertical) rather than
+column-scanning is the obvious next attempt.
