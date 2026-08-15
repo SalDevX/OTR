@@ -89,7 +89,7 @@ Four tables, each tuned for **where it is drawn** rather than sharing one value:
 | | |
 |---|---|
 | `cab_ink()` | text on the CABINET. Fixed dark grey was right on cream and invisible on black |
-| `THEME_ACCENT` | selected voicing button. Sampled from the artwork but brought to a common weight — the red facing is `rgb(227,5,5)` at its centre and a button that bright reads as a warning light |
+| ~~`THEME_ACCENT`~~ | selected voicing button. Sampled from the artwork but brought to a common weight — the red facing is `rgb(227,5,5)` at its centre and a button that bright reads as a warning light. **Removed in section 9**: the switch that replaced that button is artwork with its own lit lens |
 | `THEME_SEG` | selected CAB/MIC segment, brighter: it sits on the dark cab plate |
 | `THEME_TRACE` | the response curve, brighter still: one pixel wide on that same plate |
 | `THEME_CAB_GROUND` | the cab plate, tinted but close to neutral — it carries the room, the curve and nine controls |
@@ -105,7 +105,9 @@ printed lettering. `badge()` is kept and marked unused: it is the only
 chrome-bezel-with-inset-panel in the file.
 
 VOICING moved hard left into the freed space; PRESETS to the right, held 90px
-off the edge. The printed brand ends up centred between them.
+off the edge. The printed brand ends up centred between them. *(Superseded the
+same day — both rows are switches inside the facing now, section 9. The band
+they occupied is bare cabinet.)*
 
 The right-hand knob column had been **flush with the cab panel's edge, 0px
 clear**, since long before this work. `CB_RMARGIN 32` restores the 2.99% the
@@ -160,9 +162,131 @@ else can verify beats a number only I can see.
 
 1. `panel_purple` is installed but unreachable — no purple cabinet to pair it
    with. A fourth finish is a two-line change.
-2. Button design and placement for voicing and banks is the user's next pass.
+2. ~~Button design and placement for voicing and banks is the user's next
+   pass.~~ Done — section 9.
 3. macOS has not been rebuilt against any of this; `build-au.sh` needs
    `cabinet*.png` and `panel_*.png` in the bundle's skin copy.
 4. `skin/` now holds ~45MB of working files that were committed with the
    assets — two leopard JPEGs, `tolex_turtle.svg` (17MB), `tolex_velvet.svg`
    (8MB), `amp-design-artwork.svg` (17MB). Probably should not be in git.
+
+## 9. The voicing and bank switches
+
+The user drew a selector switch and delivered three states at 47×35 with
+alpha:
+
+    skin/voicing-and-banks_switch-OFF_47x35.png
+    skin/voicing-and-banks_switch-ON_47x35.png          green lens
+    skin/voicing-and-banks_switch-BANK_ON(red)_47x35.png  red lens
+
+The bank's red is **authored, not a tint** of the green. A photographed lamp
+recoloured in code keeps the wrong highlights.
+
+Both rows moved off the cabinet and **into the amp facing**, on the strip
+between the knob readouts and the etched maker line. The chrome voicing
+buttons, the carry-strap preset housing, the `VOICING` and `PRESETS` headers,
+the voicing blurb and the "click recalls • Shift-click stores" hint are all
+gone with them — see `wavelab_gui.c`, `preset_strap` and the voicing block in
+`draw`. `THEME_ACCENT` went too: nothing selected is drawn by hand any more.
+
+### Reading the placement out of the reference
+
+`NEW_SWITCHES_LOCATION_REFERENCE.png` is a 1:1 screenshot with the switches
+pasted on, so **every position in it converts back exactly**. Content bbox
+1161 px wide for a 1720 px window → scale 0.675, origin x=84, y=0. Confirmed
+independently: the green panel measures 128..1200, and `GP_X`..`GP_X+GP_W`
+through that transform is 128.6..1200.9.
+
+Then template-match the OFF artwork against the band, sweeping the scale.
+Correlation peaks at **18×13 reference px → 27×20 logical**, 0.57 of the
+artwork, and locates all eight switches:
+
+| | x (logical) | pitch |
+|---|---|---|
+| voicing | 167.4, 277.0, 389.6, 500.7 | 111 |
+| banks | 1097.8, 1136.3, 1177.8, 1217.8 | 40 |
+
+Both rows at y 223.7. The rendered build lands within **1.7 px** of every one.
+
+Two things fell out of the numbers that guessing would have missed:
+
+- The voicing cells are on a **fixed pitch with the name right-aligned into
+  the cell**, not name-gap-switch-gap-name. The names are unequal, so laying
+  out from them puts the four switches at four unrelated x — which is not what
+  the reference shows.
+- The label cap height measures 7.4 logical px, which is sans **bold 10** —
+  the same font, size and ink (0.87, 0.89, 0.84) as a knob's caption. That was
+  the user's annotation on the reference: *use the same font we use for
+  parameter*.
+
+### Three states from two images
+
+A bank is empty, stored, or recalled, and there are only two images for it.
+The switch carries recalled (red lens); the **letter above it** carries
+stored, at full ink against 0.40 when empty. Same idea on the voicing row:
+the selected name is full ink, the others 0.62.
+
+### The store hint
+
+Removing the strap took the `Shift-click stores` line with it, and storing is
+the one action on this row nobody can discover by trying: a plain click
+recalls, and nothing says a modifier exists. So hovering any bank prints
+**`Shift+Click to store`** in the run of facing between bank D and the IN
+meter — 143 px free, 105 px of text at sans bold 11, ink `(0.80, 0.83, 0.78)`
+at α0.52. Printed on the panel rather than drawn as a tooltip.
+
+It went in at the DELUXE/SUPER legends' own 8.5 and α0.40, which looked right
+in a render and drew *"I have to use a magnifier to see it lol"* from the
+user. The legends get away with that size because they label a switch you are
+already looking at; this is transient text you read once, from playing
+distance. Sized to the etched maker line instead.
+
+A hover change already forces a full redraw (`only_field` is false when
+`slot_hover` moves), so it appears and clears on its own.
+
+The user asked for this as "Shift+Right Click to store". The binding in
+`on_press` is Shift and the **left** button; right-click clears. The hint
+prints what is wired.
+
+### Notes
+
+- The artwork is authored above the size it is drawn at on purpose. At the
+  macOS core build's 2× it renders at 54×40 device px — upscaled by 15%
+  rather than by 100%.
+- Nothing partial-repaints over these rows: the deepest green-panel field box
+  is a knob's, ending at y 209, and the switches start at 224.
+- `PRE_X0` is written in the amp row's coordinates (`1128 - AG_DX + CDX`) so
+  it follows if that row is ever moved again.
+- The `(red)` in the filename survives the Makefile's install loop and
+  `build-au.sh`'s quoted `cp -R`, so it was left as authored.
+
+## 10. The pedal plate follows the finish
+
+`ts_subpanel` filled itself with two hard-coded dark greens, so the Tube
+Screamer stayed green on the red and cobalt cabinets while everything around
+it changed. It now reads its colour off the facing artwork —
+`facing_mean()` averages the facing under the plate and the fill runs 0.85 of
+that at the top to 0.58 at the bottom, which is the ratio the two old greens
+held. Green comes out within a few steps of 255 of what it was; red and cobalt
+follow on their own, and `panel_purple` will too when a cabinet exists for it.
+
+**Two approaches that look right and are not**, both tried and measured:
+
+1. **A black overlay** — the obvious reading of "inherit it", and what the
+   user suggested. It carries the facing's own shading *into* the plate, and
+   the facing has a heavy shadow down its left edge: measured, OVERDRIVE's
+   ground came out at 24 against LEVEL's 55. The plate has to stay **flat**.
+   Being flat while the facing around it falls off is most of what makes it
+   read as recessed.
+2. **Referencing the facing mid-panel**, where the amp's knobs sit. The
+   finishes do not share a luminance profile — the red artwork is dark under
+   the pedal (0.316) and bright in the middle (0.493), so a mid-panel
+   reference put the plate at 84 against a local facing of 82 and the plate
+   disappeared. The reference has to be local to the plate.
+
+Fitting the factors needed the facing sampled *under* the plate, which is
+covered in any render. `alpha 0.0` on the fill exposes it.
+
+Note the green facing has **no red channel at all** under the pedal (R=0.0000),
+while the old fill had R=0.036 — a per-channel ratio cannot be recovered from
+it, which is why one factor is applied to all three channels.

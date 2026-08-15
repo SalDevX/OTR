@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 76 parameters, of which 4 are read-only readouts.
+ * 77 parameters, of which 4 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -166,12 +166,14 @@ static const OtrParam OTR_PARAMS[] = {
       1000, 20000, 18000, CLAP_PARAM_IS_AUTOMATABLE },
     { 0xADB2F4BBu,  75, "ts_asym", "Clipper Diode Mismatch", "Clipper",
       -0.9, 0.9, 0, CLAP_PARAM_IS_AUTOMATABLE },
-    { 0xF69F69C4u,  76, "solver_nc", "Solver Non-convergences /s", "",
+    { 0xF69F69C4u,  76, "solver_nc", "Solver Non-convergences /s", "Health",
       0, 1e+06, 0, CLAP_PARAM_IS_READONLY },
-    { 0x38350EACu,  77, "in_peak", "Input Peak", "",
+    { 0x38350EACu,  77, "in_peak", "Input Peak", "Health",
       0, 100, 0, CLAP_PARAM_IS_READONLY },
-    { 0x3507F7B3u,  78, "out_peak", "Output Peak", "",
+    { 0x3507F7B3u,  78, "out_peak", "Output Peak", "Health",
       0, 100, 0, CLAP_PARAM_IS_READONLY },
+    { 0x7A02A1D2u,  79, "bass_boost", "Bass Boost", "Bass Boost",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

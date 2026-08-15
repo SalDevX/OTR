@@ -22,7 +22,9 @@
 #include "pre.h"
 #include "fir.h"
 #include "cab.h"
+#include "bass.h"
 #include <math.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,8 +201,22 @@ typedef struct {
    trouble was invisible and had to be inferred from CPU symptoms. Publishing
    it makes the plugin say so instead. */
 #define P_SOLVER_NC  76
-#define N_PORTS      77     /* was 75, which was wrong and unused: the ports
+/* Input and output level, published for the panel meters. Output ports rather
+   than atom keys on the scope object: the scope already carries ONE peak, for
+   whichever end scope_src points at, and metering both ends at once is a
+   different question from what the scope answers. A plain float port is also
+   two lines here against a forge, a URID map and a parser on the UI side. */
+#define P_IN_PEAK    77
+#define P_OUT_PEAK   78
+/* Appended AFTER the three readouts rather than slotted in beside the other
+   switches. Index is the automation identity in a host, so inserting one in
+   the middle would silently re-point every saved envelope past it. */
+#define P_BASS_BOOST 79
+#define N_PORTS      80     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
+
+/* One record per run() call, for the block log. */
+typedef struct { double t; float ms; uint32_t n; } OtrBlk;
 
 typedef struct {
     const float* in;
@@ -210,6 +226,7 @@ typedef struct {
     const float* mid;
     const float* level;
     const float* mid_pot;
+    const float* bass_boost;
     const float* drive;
     const float* clip_on;
     const float* real_op;
@@ -297,6 +314,9 @@ typedef struct {
     const float* amp_hyst;
     float*       amp_flux;          /* output: core flux, % of saturation */
     float*       solver_nc;         /* output: non-convergences per second */
+    float*       in_peak;           /* output: input level, linear peak     */
+    float*       out_peak;          /* output: output level, linear peak    */
+    double       in_pk, out_pk;     /* decayed peaks, for the meters        */
     long         nc_last;           /* summed nonconv at the last publish  */
     long         nc_win;            /* samples accumulated toward 1 s      */
     float        nc_rate;           /* last published value, held between  */
@@ -338,12 +358,29 @@ typedef struct {
     const float* cab_highcut;
     const float* ts_asym;
     Cab          cab;
+    Bass         bboost;   /* the BASS knob owns `bass`; this is the stage */
     float        last_cab[9];
     int          cab_primed;
     int          cab_dirty;         /* a change is pending a rebuild        */
     double       cab_wait;          /* samples since the last rebuild       */
     int          amp_primed;
     double       flux_pk;           /* decayed peak, for the meter         */
+
+    /* ---- block log ---------------------------------------------------
+     * What run() actually experiences, recorded from INSIDE the host.
+     * Everything about the spike hunt so far has been measured from the
+     * outside -- ps, jackd, sysfs -- and every theory built that way died.
+     * This records the only thing nobody has looked at: the block sizes the
+     * host asks for, when it asks, and how long each one takes.
+     *
+     * Off unless OTR_BLOCKLOG names a file, so the shipping path pays one
+     * predictable branch. When on it is still RT-safe: clock_gettime is
+     * vDSO, the array is preallocated at instantiate, and the file is
+     * written in cleanup(). No malloc, no lock, no I/O in run(). */
+    OtrBlk*      blog;
+    unsigned     blog_n, blog_cap;
+    const char*  blog_path;
+    double       blog_t0;
 } OTR;
 
 /* ---- small dense helpers ------------------------------------------- */
@@ -554,6 +591,7 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     amp_init(&p->amp, rate);
     amp_settle(p);
     cab_init(&p->cab, rate);
+    bass_init(&p->bboost, rate);
     /* The triode is the one stage that genuinely needs oversampling, and it is
        measured rather than assumed. Alias energy relative to the fundamental,
        bin-centred unwindowed FFT, decimator at constant taps per phase:
@@ -587,6 +625,39 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     pre_init(&p->pre, rate * OTR_OS);
     pre_settle(p);
     p->last_pre_os = 1.0f;
+    /* Block log, opt-in via the environment so the same installed bundle can
+       be instrumented without a separate build:
+           OTR_BLOCKLOG=/tmp/blk.csv reaper
+       Sized for about 20 minutes at 512 frames; if the host uses smaller
+       blocks it fills sooner and simply stops recording rather than wrapping,
+       because the FIRST minutes are the ones with the startup transient in
+       them and those are worth keeping. */
+    {
+        /* Two ways in, because the environment variable did not survive being
+           launched from a desktop icon -- which is how a host normally starts.
+           The marker file needs nothing remembered at launch time:
+               touch /tmp/otr-blocklog
+           and the log lands next to it as /tmp/otr-blocklog.csv. */
+        static char bpbuf[512];
+        const char* bp = getenv("OTR_BLOCKLOG");
+        if (!(bp && *bp)) {
+            FILE* mk = fopen("/tmp/otr-blocklog", "r");
+            if (mk) {
+                fclose(mk);
+                snprintf(bpbuf, sizeof bpbuf, "/tmp/otr-blocklog.csv");
+                bp = bpbuf;
+            }
+        }
+        if (bp && *bp) {
+            p->blog_cap  = 1u << 18;                 /* 262144 blocks */
+            p->blog      = (OtrBlk*)calloc(p->blog_cap, sizeof *p->blog);
+            p->blog_path = p->blog ? bp : NULL;
+            p->blog_n    = 0;
+            p->blog_t0   = 0.0;
+            if (p->blog) fprintf(stderr, "wavelab: block log -> %s\n", bp);
+        }
+    }
+
     return (LV2_Handle)p;
 }
 
@@ -651,6 +722,9 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_AMP_HYST:   p->amp_hyst   = (const float*)data; break;
         case P_AMP_FLUX:   p->amp_flux   = (float*)data; break;
         case P_SOLVER_NC:  p->solver_nc  = (float*)data; break;
+        case P_IN_PEAK:    p->in_peak    = (float*)data; break;
+        case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
+        case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
         case P_DIODE_LIFT: p->diode_lift = (const float*)data; break;
         default:
             if (port >= 10 && port < 10 + N_TWEAK)
@@ -671,6 +745,7 @@ static void activate(LV2_Handle h)
     memset(p->dn2_hist, 0, sizeof p->dn2_hist);
     p->up2_pos = p->dn2_pos = 0;
     cab_reset(&p->cab);         /* convolution history only; keeps the IR */
+    bass_reset(&p->bboost);       /* shelf state and both FIR histories */
     ts_reset(&p->ts);
     memset(p->ring, 0, sizeof p->ring);
     p->ring_w = 0;
@@ -745,9 +820,18 @@ static void scope_emit(OTR* p)
     lv2_atom_forge_pop(&p->forge, &fr);
 }
 
+/* vDSO, no syscall -- safe on the audio thread. */
+static double otr_now(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
+}
+
 static void run(LV2_Handle h, uint32_t n)
 {
     OTR* p = (OTR*)h;
+    const double blk_t0 = (p->blog && p->blog_n < p->blog_cap) ? otr_now() : 0.0;
 
 #ifdef OTR_HAVE_MXCSR
     const unsigned mxcsr = _mm_getcsr();
@@ -761,7 +845,12 @@ static void run(LV2_Handle h, uint32_t n)
     const float t  = p->treble ? *p->treble : 0.5f;
     const float b  = p->bass   ? *p->bass   : 0.5f;
     const float m  = p->mid    ? *p->mid    : 0.5f;
-    const float mp = (p->mid_pot && *p->mid_pot > 0.5f) ? 1.0f : 0.0f;
+    /* mid_pot is retired. It widened the amp's MID range, and the switch it
+       sat behind is now the BASS booster's -- so the tone stack is built with
+       the mid pot in its NORMAL position always, whatever the port says. The
+       port stays in the TTL so old sessions and old automation still load;
+       it simply no longer does anything. */
+    const float mp = 0.0f;
 
     /* Component values. Ports carry schematic units; scale to SI here. */
     static const float DEF[N_TWEAK] = {
@@ -923,6 +1012,10 @@ static void run(LV2_Handle h, uint32_t n)
      * is nothing as a one-off, and the result is faded into the live
      * coefficients over the following blocks rather than swapped in. */
     const int cab_on = (p->cab_on && *p->cab_on > 0.5f);
+    /* Hoisted like cab_on: a port read per sample would be the same answer
+       48000 times, and the branch is what keeps the stage free when it is
+       off -- which is how it ships. */
+    const int bass_on = (p->bass_boost && *p->bass_boost > 0.5f);
     const float cp[9] = {
         p->cab_type   ? *p->cab_type   : 1.0f,
         p->mic_type   ? *p->mic_type   : 0.0f,
@@ -1002,9 +1095,15 @@ static void run(LV2_Handle h, uint32_t n)
         if (!p->pre_primed) pre_settle(p);
     }
 
+    /* Block peaks for the two level meters, taken at the very ends of the
+       chain: blk_in before anything touches the signal, blk_out on what is
+       actually handed back to the host. */
+    double blk_in = 0.0, blk_out = 0.0;
+
     for (uint32_t i = 0; i < n; ++i) {
         double rhs[N], xn[N];
         double src = (double)p->in[i];
+        { const double a = fabs(src); if (a > blk_in) blk_in = a; }
 
         /* ---- ONE oversampled region, not two ---------------------------
          *
@@ -1148,7 +1247,15 @@ static void run(LV2_Handle h, uint32_t n)
            thing in the room. It runs whether or not the power stage does --
            a pedal into a cab with no amp is a real signal path. */
         if (cab_on) y = cab_step(&p->cab, (float)y);
+        /* The bass booster is after the cabinet for the same reason the
+           cabinet is last: it is a shelf you would patch in after the amp,
+           and it is putting back the bottom the pedal's input cap took out
+           in the first place. In front of the cab it would only be feeding
+           the cone's own low-end alignment, which is not where the body is
+           missing. */
+        if (bass_on) y = bass_step(&p->bboost, (float)y);
         p->out[i] = (float)y;
+        { const double a = fabs(y); if (a > blk_out) blk_out = a; }
 
         if (scope_on) {
             p->ring[p->ring_w] = scope_in ? p->in[i] : p->out[i];
@@ -1186,6 +1293,26 @@ static void run(LV2_Handle h, uint32_t n)
         p->flux_pk *= pow(0.5, (double)n / (p->fs * 1.5));
     }
 
+    /* Level meters. Peak, not RMS: what a player wants off these is whether
+       the stage in front is being driven and whether the output is about to
+       clip, and both of those are peak questions.
+
+       The decay is deliberately FASTER than the flux meter's 1.5 s. That one
+       is showing core saturation, where the point is that a transient stays
+       readable after it has gone; a level meter that hangs that long simply
+       reads wrong while you play. 250 ms is the usual PPM-ish fallback and
+       tracks playing dynamics without flickering. The rise is instant --
+       a peak meter that misses the transient is not a peak meter. */
+    {
+        const double dec = pow(0.5, (double)n / (p->fs * 0.25));
+        p->in_pk  *= dec;
+        p->out_pk *= dec;
+        if (blk_in  > p->in_pk)  p->in_pk  = blk_in;
+        if (blk_out > p->out_pk) p->out_pk = blk_out;
+        if (p->in_peak)  *p->in_peak  = (float)p->in_pk;
+        if (p->out_peak) *p->out_peak = (float)p->out_pk;
+    }
+
     if (scope_on) {
         p->since_emit += n;
         if (p->since_emit >= p->fs / SCOPE_HZ) {
@@ -1194,6 +1321,15 @@ static void run(LV2_Handle h, uint32_t n)
         }
     }
     if (p->notify && p->map) lv2_atom_forge_pop(&p->forge, &seq);
+
+    if (blk_t0 != 0.0 && p->blog_n < p->blog_cap) {
+        const double t1 = otr_now();
+        if (p->blog_t0 == 0.0) p->blog_t0 = blk_t0;
+        p->blog[p->blog_n].t  = blk_t0 - p->blog_t0;
+        p->blog[p->blog_n].ms = (float)((t1 - blk_t0) * 1e3);
+        p->blog[p->blog_n].n  = n;
+        p->blog_n++;
+    }
 
 #ifdef OTR_HAVE_MXCSR
     _mm_setcsr(mxcsr);
@@ -1207,6 +1343,22 @@ static void run(LV2_Handle h, uint32_t n)
 
 static void cleanup(LV2_Handle h)
 {
+    {   /* dump the block log before anything is freed */
+        OTR* p = (OTR*)h;
+        if (p && p->blog && p->blog_path && p->blog_n) {
+            FILE* f = fopen(p->blog_path, "w");
+            if (f) {
+                fprintf(f, "t_s,ms,frames\n");
+                for (unsigned i = 0; i < p->blog_n; i++)
+                    fprintf(f, "%.6f,%.4f,%u\n",
+                            p->blog[i].t, (double)p->blog[i].ms, p->blog[i].n);
+                fclose(f);
+                fprintf(stderr, "wavelab: wrote %u blocks to %s\n",
+                        p->blog_n, p->blog_path);
+            }
+        }
+        if (p && p->blog) { free(p->blog); p->blog = NULL; }
+    }
 #ifdef OTR_ITERSTATS
     { const OTR* p = (const OTR*)h;
       const PreStage* s = &p->pre;

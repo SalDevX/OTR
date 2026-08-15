@@ -848,15 +848,35 @@ static inline double ts_step(TSStage* s, double u)
         return s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2];
     }
 
-    /* ---- macromodel, linear region: one lookup instead of a 3x3 solve --
+    /* ---- macromodel: the full 3x3 Newton solve --------------------------
      *
-     * See ts_rebuild for the algebra. p_eff is one multiply-add, the table
-     * gives v0 with no exp() at all, and the two eliminated ports come back
-     * by substitution. Then the result is CHECKED: if the input stage turns
-     * out to be slewing or the compensation node is near a rail, the two
-     * linearisations were not valid, and the full Newton solve below runs
-     * instead. Nothing is approximated -- the fast path is either exact or
-     * it is not taken. */
+     * Reached only when the JRC4558 macromodel is in circuit, which since
+     * 2026-08-07 means only when D1/D2 are lifted: real_opamp is retired and
+     * ignored, and wavelab.c forces the macromodel for the lift case alone,
+     * because the nullor has no output limit there (measured peak 830.8
+     * against 0.646). The stock voice never reaches this branch -- it takes
+     * the nullor table above.
+     *
+     * A linear-region fast path was once described here as though it were
+     * implemented. It never was, and it is not worth adding. Recorded so it
+     * does not get re-derived: ts_devices has a DIAGONAL Jacobian, so the
+     * ports couple only through K, and if the input stage is not slewing
+     * (tanh(gm v1/ilim) ~ gm v1/ilim) and the comp node is off the rail
+     * (i2 ~ 0), ports 1 and 2 substitute out exactly, leaving a scalar fixed
+     * point in v0 alone:
+     *
+     *     v1    = (p1 + K10 i0) / (1 - K11 gm)
+     *     p_eff =  p0 + K01 gm p1 / (1 - K11 gm)
+     *     K_eff =  K00 + K01 gm K10 / (1 - K11 gm)
+     *     v0    =  p_eff + K_eff i0(v0)
+     *
+     * which is the same form as the nullor and would tabulate with the same
+     * machinery, K_eff being constant per refactor. Two reasons it is not
+     * built. It is a CPU optimisation and cannot change the sound -- by
+     * construction it must not. And the branch it accelerates only runs
+     * under diode lift, where the whole point of the macromodel is the rail
+     * clamp -- so the fast path would bail exactly when the mod is doing its
+     * job, and idle through the quiet passages that were never the cost. */
 
     /* Extrapolate the port trajectory rather than restarting from the last
        solution. At 4x oversampling the ports move very little between

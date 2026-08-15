@@ -69,14 +69,17 @@ static const PortDef PORTS[] = {
     { 65, "spk_le", 'C', 0.680000f },
     { 66, "cab_on", 'C', 1.000000f },
     { 67, "cab_type", 'C', 1.000000f },
-    { 68, "mic_type", 'C', 0.000000f },
+    { 68, "mic_type", 'C', 2.000000f },
     { 69, "mic_dist", 'C', 2.500000f },
-    { 70, "mic_axis", 'C', 5.000000f },
+    { 70, "mic_axis", 'C', 0.000000f },
     { 71, "mic_angle", 'C', 0.000000f },
     { 72, "cab_room", 'C', 0.150000f },
     { 73, "cab_lowcut", 'C', 70.000000f },
-    { 74, "cab_highcut", 'C', 12000.000000f },
+    { 74, "cab_highcut", 'C', 18000.000000f },
     { 75, "ts_asym", 'C', 0.000000f },
     { 76, "solver_nc", 'C', 0.000000f },
+    { 77, "in_peak", 'C', 0.000000f },
+    { 78, "out_peak", 'C', 0.000000f },
+    { 79, "bass_boost", 'C', 0.000000f },
 };
-#define N_PORTDEFS 77
+#define N_PORTDEFS 80

@@ -59,10 +59,10 @@ typedef struct {
 
 static void cab_defaults(CabParts* q)
 {
-    q->cab = 1; q->mic = 0;
-    q->dist = 0.025; q->axis = 0.05; q->angle = 0.0;
+    q->cab = 1; q->mic = 2;
+    q->dist = 0.025; q->axis = 0.0; q->angle = 0.0;
     q->room = 0.15;
-    q->lowcut = 70.0; q->highcut = 12000.0;
+    q->lowcut = 70.0; q->highcut = 18000.0;
     q->fs_drv = 75.0;
 }
 

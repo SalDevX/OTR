@@ -5,8 +5,10 @@ GUI    = WaveLab_v1_gui.so
 CFLAGS = -O3 -fPIC -Wall -Wextra -mavx2 -mfma
 LDFLAGS = -shared -lm
 
-GUI_CFLAGS = $(shell pkg-config --cflags cairo x11)
-GUI_LIBS   = $(shell pkg-config --libs cairo x11)
+# xext is for XShapeCombineMask: the top-level (standalone) window is shaped
+# to the same rounded rect the covering is clipped to.
+GUI_CFLAGS = $(shell pkg-config --cflags cairo x11 xext)
+GUI_LIBS   = $(shell pkg-config --libs cairo x11 xext)
 
 all: $(PLUG) $(GUI)
 

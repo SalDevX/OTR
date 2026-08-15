@@ -54,6 +54,10 @@ GROUPS = [
     ("d_",      "Clipper/Diode"),
     ("op_",     "Clipper/Op-Amp"),
     ("scope_",  "Scope"),
+    # Its own group rather than Tone Stack: it is after the cabinet, not in
+    # the amp. Prefix-safe -- the BASS knob's symbol is "bass", which does
+    # not start with "bass_boost".
+    ("bass_boost", "Bass Boost"),
 ]
 TONE = {"treble", "bass", "mid", "mid_pot", "stack_type", "mid_fix", "bright",
         "bright_pf", "volume", "vol_pot", "rt_k", "rb_k", "rm_k", "rs_k",

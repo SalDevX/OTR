@@ -128,40 +128,60 @@
                                     is at SC_Y 528, in the plate), so there is
                                     room. MET_Y is TOG_Y + 46 and follows. */
 
-/* voicing row */
-#define MODE_Y  (272 + CDY)        /* +76, follows the taller panel */
-#define MODE_W  130
-/* Hard left, in the space the OnTheRoad plate used to occupy. */
-#define MODE_X0 GP_X
-#define NVOICE  4          /* here rather than beside the table: the preset
-                              strap's x derives from where this row ends */
-#define MODE_GAP 8
-#define NVOICE_SPAN (NVOICE * MODE_W + (NVOICE - 1) * MODE_GAP)
-
-/* ---- preset strap ---------------------------------------------------
- * The amp's carry handle, moved off the top edge to sit beside the VOICING
- * row and repurposed as the housing for four user slots. Same two chrome
- * mounting plates and the same dark strap between them, so it still reads as
- * a piece of the cabinet rather than a widget that wandered in.
+/* ---- voicing and bank switches --------------------------------------
+ * One authored switch, used twice: the four voicings on the left and the
+ * four preset banks on the right. Both rows sit INSIDE the amp facing, on
+ * the strip between the knob readouts and the etched maker line, which is
+ * where a real panel puts its small selectors.
  *
- * It is deliberately NOT the voicing row. A voicing is a CIRCUIT -- component
+ * They used to be a row of chrome buttons and the carry strap, out on the
+ * cabinet below the panel. The artwork made both redundant: the cabinet is
+ * a photograph now and widgets drawn on top of it read as stickers.
+ *
+ * The art is 47x35 and drawn at SW_W, keeping its own aspect. Authored
+ * above the size it is used at on purpose -- the macOS core build draws
+ * through a Retina scale and needs the pixels to do it with.
+ */
+#define SW_ART_W 47.0
+#define SW_ART_H 35.0
+#define SW_W     27.0
+#define SW_H     (SW_W * SW_ART_H / SW_ART_W)
+
+/* One strip serves both rows. 41 up from the panel's bottom edge clears the
+   etched line's rule, which sits at GP_H - 18. */
+#define MODE_Y  (GP_Y + GP_H - 41)
+#define NVOICE  4
+/* Cells on a fixed pitch with each NAME RIGHT-ALIGNED into its cell, so the
+   switches stand in a row and the names hang off them. Laying the row out
+   from the names instead -- name, gap, switch, gap, name -- puts the four
+   switches at four unrelated x, because the names are unequal. */
+#define MODE_PITCH   111
+#define MODE_X0      (127 + CDX)   /* the first SWITCH. FACTORY's name then
+                                      begins under the OVERDRIVE knob. */
+#define MODE_LBL_GAP 7
+#define MODE_SW_X(k) (MODE_X0 + (k) * MODE_PITCH)
+/* How far back of its switch a cell takes a click. The widest name,
+   BLUES-DRIVE, is 70 px at sans bold 10, plus the gap; and it must stay
+   under the pitch less the switch or a cell would swallow its neighbour. */
+#define MODE_LBL_HIT 80
+
+/* ---- preset banks ---------------------------------------------------
+ * Deliberately NOT the voicing row. A voicing is a CIRCUIT -- component
  * values only, and its recall is narrowed on purpose (see apply_voicing). A
  * preset is the whole amp as you left it: every input control port, switches,
  * mic position and cab included. The two want different rules, which is why
- * they are two strips and not one.
+ * they are two rows and not one -- and why the banks light red where a
+ * voicing lights green.
  */
 #define NPRESET     4
-#define PRE_SLOT_W  56
-#define PRE_GAP      6
-#define PRE_PAD     10
-#define PRE_H       28
+#define PRE_PITCH   40
 #define PRE_Y       MODE_Y
-/* Right-hand side, but held off the edge -- flush with the panels looked
-   pinned to the corner. */
-#define PRE_INSET   90
-#define PRE_X0      (GP_X + GP_W - PRE_STRAP_W - PRE_INSET)
-#define PRE_STRAP_W (NPRESET * PRE_SLOT_W + (NPRESET - 1) * PRE_GAP + 2 * PRE_PAD)
-#define PRE_SLOT_X(k) (PRE_X0 + PRE_PAD + (k) * (PRE_SLOT_W + PRE_GAP))
+/* Written in the amp row's own coordinates, like the knobs above it, so it
+   follows if AG_DX is ever retuned: the four sit under V1a..AMP and stop
+   143 px short of the IN meter. AG_DX is defined further down with that row;
+   a macro only has to exist by the time it is USED. */
+#define PRE_X0      (1128 - AG_DX + CDX)
+#define PRE_SLOT_X(k) (PRE_X0 + (k) * PRE_PITCH)
 
 /* fold-out tab for the component plate */
 #define TAB_X (380 + CDX)
@@ -341,6 +361,12 @@ typedef struct {
 #define CB(c) (CX(c) + LBL_W + BTN_W)
 #define CY(r) (ROW_Y0 + (r) * ROW_H)
 
+/* The bass booster's on/off. Appended past the three readouts rather than
+   slotted in beside the other switches -- see the note on P_BASS_BOOST in
+   wavelab.c. Defined here rather than with the other P_*_UI below it,
+   because the table underneath refers to it. */
+#define P_BASS_BOOST_UI 79
+
 static const Ctl CTLS[] = {
 /* --- green panel: what you play with -------------------------------
  *
@@ -359,10 +385,14 @@ static const Ctl CTLS[] = {
 /* No legend: the TUBE SCREAMER rule brackets this switch, which says what it
    belongs to more clearly than the word CLIPPER did. Same as BOOST below. */
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
-/* Labelled BOOST after the TSA15H's own switch. The port is still mid_pot
-   and still widens the MID control's range -- the legend was renamed, the
-   circuit was not. */
-{ 6,MINIX(1),MINIX(1),MINI_Y,K_MINI,PANEL_GREEN,"",     "","BOOST","NORMAL",0.f,0.f,1.f,1.f},
+/* Was mid_pot, which widened the MID control's range. That is retired -- the
+   tone stack is built with the mid pot NORMAL always now -- and the switch
+   drives the BASS BOOSTER instead: a low shelf and a soft saturator after the
+   cabinet, putting back the bottom the pedal's input cap takes out. It keeps
+   the caption this time, because unlike the two switches inside the TUBE
+   SCREAMER bracket nothing else on the panel says what it does. */
+{ P_BASS_BOOST_UI,MINIX(1),MINIX(1),MINI_Y,K_MINI,PANEL_GREEN,
+  "BASS",     "","BOOST","NORMAL",0.f,0.f,1.f,1.f},
 
 /* the amp, each switch beside its knob */
 { 3,AG_BASS, AG_BASS, KNOB_Y,K_KNOB, PANEL_GREEN,"BASS",  "", NULL,NULL, 0.5f,0.f,1.f,0.01f},
@@ -415,13 +445,14 @@ static const Ctl CTLS[] = {
 {-2,545,600,SC_CTL_Y,K_TOGGLE,PANEL_OFF,"TRACE","",   "HELD","RUN", 0.f,0.f,1.f,1.f},
 };
 #define NCTLS   ((int)(sizeof CTLS / sizeof CTLS[0]))
-/* the tone-stack switch: it decides whether MID and BOOST are connected
-   at all, so several places have to react to it, not just its own box */
+/* the tone-stack switch: it decides whether MID is connected at all, so
+   several places have to react to it, not just its own box. It used to take
+   BOOST with it, back when that switch was the mid pot. */
 #define P_STACK_TYPE_UI 51
 #define P_SOLVER_NC_UI  76      /* output: solver non-convergences per second */
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
-#define N_PORTS 79   /* 0..78: three OUTPUT readouts at the end */
+#define N_PORTS 80   /* 0..79: three OUTPUT readouts, then the bass switch */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -443,7 +474,10 @@ typedef struct {
     const char* name;
     const char* blurb;
     float comp[NPCOMP];
-    float play[8];       /* treble bass mid level widemid drive clip realIC */
+    float play[8];       /* treble bass mid level widemid drive clip realIC.
+                            Never applied -- apply_voicing writes comp only,
+                            deliberately. widemid is doubly dead: that port
+                            was retired with the bass booster. */
 } Voicing;
 static const Voicing VOICINGS[NVOICE] = {
  /* The state a fresh instance loads in, i.e. every component at its TTL
@@ -512,6 +546,12 @@ typedef enum {
     SKIN_PANEL_1,     /* red        */
     SKIN_PANEL_2,     /* blue cobalt*/
     SKIN_PANEL_3,     /* deep purple*/
+    /* The selector switch, one image per state. Same body for both rows;
+       only the lens differs, and the bank's red is authored rather than a
+       tint of the green so the lit glass keeps its own highlights. */
+    SKIN_SW_OFF,
+    SKIN_SW_ON,       /* green -- the voicing in circuit */
+    SKIN_SW_BANK,     /* red   -- the bank recalled      */
     SKIN_N
 } SkinId;
 #define SKIN_NTOLEX 3   /* SKIN_TOLEX_0 .. SKIN_TOLEX_0 + this - 1 */
@@ -530,6 +570,9 @@ static const char* const SKIN_FILE[SKIN_N] = {
     "skin/panel_red.png",
     "skin/panel_blue.png",
     "skin/panel_purple.png",
+    "skin/voicing-and-banks_switch-OFF_47x35.png",
+    "skin/voicing-and-banks_switch-ON_47x35.png",
+    "skin/voicing-and-banks_switch-BANK_ON(red)_47x35.png",
 };
 #define SKIN_NPANEL 4   /* SKIN_PANEL_0 .. SKIN_PANEL_0 + this - 1 */
 
@@ -548,15 +591,11 @@ static void cab_ink(cairo_t* cr, int th, double a)
     else         cairo_set_source_rgba(cr, 0.84, 0.85, 0.82, a);
 }
 
-/* The accent for a SELECTED button: the amp facing's own hue. Sampled from the
-   artwork and brought to a common weight rather than copied literally -- the
-   red facing is rgb(227,5,5) at its centre, and a button that bright reads as
-   a warning light rather than a selection. */
-static const double THEME_ACCENT[OTR_NTHEME][6] = {
-    { 0.075, 0.290, 0.205,   0.032, 0.150, 0.108 },  /* green  */
-    { 0.400, 0.045, 0.040,   0.200, 0.020, 0.018 },  /* red    */
-    { 0.105, 0.215, 0.290,   0.050, 0.105, 0.150 },  /* cobalt */
-};
+/* THEME_ACCENT, the per-finish fill for a selected button, went with the
+   chrome voicing buttons on 2026-08-15. The switch that replaced them is
+   artwork with its own lit lens, and tinting a photographed green lamp to
+   the finish would only make it look like a badly printed one. The segments
+   in the cab room, which are still drawn, keep their own table below. */
 
 /* The cab plate, tinted toward the finish. Kept close to neutral on purpose:
    it carries the room view, the response curve and nine controls, and a plate
@@ -569,8 +608,8 @@ static const double THEME_CAB_GROUND[OTR_NTHEME][6] = {
 
 /* The response trace. A LIT version of the accent -- it has to sit on the dark
    plate and stay readable at one pixel wide, which the button fill would not. */
-/* A selected CAB/MIC segment. Brighter than the voicing button's fill, because
-   it sits on the dark cab plate rather than on the cabinet. */
+/* A selected CAB/MIC segment. The last drawn selection left in the UI, and
+   bright because it sits on the dark cab plate. */
 static const double THEME_SEG[OTR_NTHEME][3] = {
     { 0.240, 0.400, 0.280 },   /* green  */
     { 0.460, 0.170, 0.150 },   /* red    */
@@ -786,7 +825,7 @@ static void setv(UI* u, const Ctl* c, float v)
      * Bass spiked the CPU even though the tone stack refactor behind them is
      * about a microsecond. */
     const int i = (int)(c - CTLS);
-    /* The tone-stack switch changes whether MID and BOOST are connected, so
+    /* The tone-stack switch changes whether MID is connected, so
        it has to repaint more than itself. */
     if (c->port == P_STACK_TYPE_UI) { u->redraw = 1; return; }
     if (c >= CTLS && i < NCTLS && ctl_visible(u, i)) {
@@ -945,12 +984,14 @@ static int active_voicing(const UI* u)
     return -1;
 }
 
+/* The name is part of the button, not a caption beside it -- a 27x20 switch
+   on its own is a small thing to aim at. */
 static int mode_hit(int mx, int my)
 {
-    if (my < MODE_Y || my >= MODE_Y + 28) return -1;
+    if (my < MODE_Y - 4 || my >= MODE_Y + SW_H + 4) return -1;
     for (int k = 0; k < NVOICE; k++) {
-        const int x = MODE_X0 + k * (MODE_W + 8);
-        if (mx >= x && mx < x + MODE_W) return k;
+        const double x = MODE_SW_X(k);
+        if (mx >= x - MODE_LBL_HIT && mx < x + SW_W) return k;
     }
     return -1;
 }
@@ -1359,11 +1400,99 @@ static void green_panel(cairo_t* cr, double x, double y, double w, double h,
 /* The pedal's own patch of panel, a shade deeper than the amp's, with the
    script under it. Purely cosmetic, but it is what makes the three TS
    controls read as one unit rather than as the first three of eleven. */
-static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h)
+/* The AVERAGE colour of the amp facing under a rectangle of it, the rectangle
+ * given in panel-local coordinates. This is how the pedal takes its colour
+ * from the finish: read it off the artwork rather than keep a fourth table in
+ * step by hand, so a facing drawn tomorrow works with no code change.
+ *
+ * The mean, not a sample: the facing is photographed metal, and one pixel of
+ * it could be a highlight or a scratch.
+ *
+ * Every 8th pixel each way is ~1000 samples off the 482x141 region, about 3us,
+ * which is nothing against the two full-window artwork blits in the same
+ * frame. Not worth a cache and the invalidation that comes with one.
+ */
+static void facing_mean(const Skin* sk, int pi, double px, double py,
+                        double pw, double ph, double* out)
 {
+    /* What the painted fallback facing averages to, for a bundle with no
+       skin: its three stops, weighted. Times the caller's 0.85/0.58 this
+       lands close to the greens that shipped before any artwork existed. */
+    out[0] = 0.049; out[1] = 0.188; out[2] = 0.137;
+
+    cairo_surface_t* f = (sk && pi >= 0) ? sk->s[SKIN_PANEL_0 + pi] : NULL;
+    if (!f) return;
+    const cairo_format_t fmt = cairo_image_surface_get_format(f);
+    if (fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24) return;
+    cairo_surface_flush(f);
+    const unsigned char* d = cairo_image_surface_get_data(f);
+    if (!d) return;
+
+    const int fw = cairo_image_surface_get_width(f);
+    const int fh = cairo_image_surface_get_height(f);
+    const int st = cairo_image_surface_get_stride(f);
+    if (fw < 8 || fh < 8) return;
+
+    /* The facing is authored at GP_W x GP_H, but may be a 2x export. */
+    const double sx = fw / (double)GP_W, sy = fh / (double)GP_H;
+    int x0 = (int)(px * sx), x1 = (int)((px + pw) * sx);
+    int y0 = (int)(py * sy), y1 = (int)((py + ph) * sy);
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > fw) x1 = fw;
+    if (y1 > fh) y1 = fh;
+    if (x1 - x0 < 8 || y1 - y0 < 8) return;
+
+    double r = 0, g = 0, b = 0;
+    long n = 0;
+    for (int yy = y0; yy < y1; yy += 8) {
+        const unsigned char* row = d + (size_t)yy * (size_t)st;
+        for (int xx = x0; xx < x1; xx += 8) {
+            /* 0xAARRGGBB in a native 32-bit word, so B G R A in memory on
+               a little-endian machine, and ARGB32 is PREMULTIPLIED. */
+            const unsigned char* p = row + 4 * (size_t)xx;
+            const double a = (fmt == CAIRO_FORMAT_ARGB32) ? p[3] / 255.0 : 1.0;
+            if (a <= 0.0) continue;
+            b += p[0] / 255.0 / a;
+            g += p[1] / 255.0 / a;
+            r += p[2] / 255.0 / a;
+            n++;
+        }
+    }
+    if (n < 1) return;
+    out[0] = r / n; out[1] = g / n; out[2] = b / n;
+}
+
+static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h,
+                        const Skin* sk, int pi)
+{
+    /* The pedal's plate INHERITS THE FINISH. It was two hard-coded dark
+       greens before, which stayed green on the red and cobalt cabinets while
+       everything around them changed.
+       It is the mean of the facing THE PLATE COVERS, darkened -- 0.85 of it
+       at the top, 0.58 at the bottom, which is the ratio the old pair of
+       greens held. Green is left within a few steps of 255 of what it was.
+
+       Two things that look equally reasonable and are not:
+
+       - Referencing the facing's MID-PANEL colour, where the amp's knobs sit.
+         The finishes do not share a luminance profile: the red artwork is
+         dark under the pedal and very bright in the middle, so the plate came
+         out no darker than its own surroundings and vanished.
+       - A black overlay -- what "inherit it" first suggests. It carries the
+         facing's own shading INTO the plate, and the facing has a heavy
+         shadow down its left edge, so OVERDRIVE ended up sitting in a corner
+         two thirds as bright as LEVEL. The plate has to stay FLAT: being flat
+         while the facing around it falls off is most of what makes it read as
+         recessed, with the two bevel strokes below doing the rest. */
+    double m[3];
+    facing_mean(sk, pi, x - GP_X, y - GP_Y, w, h, m);
+
     cairo_pattern_t* g = cairo_pattern_create_linear(x, y, x, y + h);
-    cairo_pattern_add_color_stop_rgb(g, 0.0, 0.036, 0.152, 0.112);
-    cairo_pattern_add_color_stop_rgb(g, 1.0, 0.022, 0.104, 0.078);
+    cairo_pattern_add_color_stop_rgb(g, 0.0, m[0] * 0.85, m[1] * 0.85,
+                                             m[2] * 0.85);
+    cairo_pattern_add_color_stop_rgb(g, 1.0, m[0] * 0.58, m[1] * 0.58,
+                                             m[2] * 0.58);
     rrect(cr, x, y, w, h, 5);
     cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
 
@@ -1450,80 +1579,94 @@ static void jewel(cairo_t* cr, double cx, double cy, int lit)
     cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
 }
 
-/* The carry handle, in its new job. Chrome mounting plates either end and the
-   dark strap between them -- the same shapes it had on the top edge, so it
-   still reads as cabinet hardware rather than a toolbar. */
+/* One switch, from the artwork, at SW_W x SW_H. `id` picks the state.
+   Falls back to a plain body and lens if that file did not load, which is
+   the same bargain every other skin part makes: the panel still works with
+   an empty skin/ directory, it is just not photographed. */
+static void art_switch(cairo_t* cr, const Skin* sk, int id, double x, double y,
+                       int hov)
+{
+    if (sk->s[id]) {
+        cairo_save(cr);
+        cairo_translate(cr, x, y);
+        cairo_scale(cr, SW_W / SW_ART_W, SW_H / SW_ART_H);
+        cairo_set_source_surface(cr, sk->s[id], 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+        cairo_paint(cr);
+        cairo_restore(cr);
+    } else {
+        cairo_set_source_rgba(cr, 0.055, 0.055, 0.055, 0.94);
+        rrect(cr, x, y, SW_W, SW_H, 3.5); cairo_fill(cr);
+        if (id != SKIN_SW_OFF) {
+            if (id == SKIN_SW_BANK) cairo_set_source_rgb(cr, 0.93, 0.16, 0.12);
+            else                    cairo_set_source_rgb(cr, 0.36, 0.95, 0.32);
+            rrect(cr, x + SW_W * 0.52, y + SW_H * 0.20, SW_W * 0.30,
+                  SW_H * 0.60, 2); cairo_fill(cr);
+        }
+    }
+    /* The artwork has no hover state of its own, and a switch you cannot
+       see the pointer on reads as a picture. */
+    if (hov) {
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.13);
+        rrect(cr, x, y, SW_W, SW_H, 3.5); cairo_fill(cr);
+    }
+}
+
+/* The four user banks. The letter sits ABOVE its switch here rather than
+   inside a slot, because the switch is the whole control now.
+   Three states, two images: an EMPTY bank is the dark switch under a dimmed
+   letter, a stored one the same switch under a lit letter, and the one you
+   recalled is the only switch showing red. */
 static void preset_strap(cairo_t* cr, UI* u)
 {
-    const double x = PRE_X0, y = PRE_Y, w = PRE_STRAP_W, h = PRE_H;
-
-    chrome(cr, x - 16, y + 6, 18, 15, 3);
-    chrome(cr, x + w - 2, y + 6, 18, 15, 3);
-    cairo_pattern_t* hg = cairo_pattern_create_linear(0, y, 0, y + h);
-    cairo_pattern_add_color_stop_rgb(hg, 0.0, 0.18, 0.17, 0.17);
-    cairo_pattern_add_color_stop_rgb(hg, 0.4, 0.09, 0.09, 0.09);
-    cairo_pattern_add_color_stop_rgb(hg, 1.0, 0.14, 0.13, 0.13);
-    rrect(cr, x, y, w, h, 8);
-    cairo_set_source(cr, hg); cairo_fill(cr); cairo_pattern_destroy(hg);
-
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 9);
-    cab_ink(cr, u->tolex_i, 0.85);
-    cairo_move_to(cr, x, y - 12);
-    cairo_show_text(cr, "PRESETS");
+    cairo_set_font_size(cr, 10);
 
     for (int k = 0; k < NPRESET; k++) {
-        const double sx = PRE_SLOT_X(k), sy = y + 4, sw = PRE_SLOT_W, sh = h - 8;
+        const double sx = PRE_SLOT_X(k);
         const int used = u->slot_used[k], sel = (u->slot_active == k);
-        const int hov  = (u->slot_hover == k);
 
-        /* A filled slot is lit, an empty one is a recess. The difference has
-           to survive at a glance or the strip is decoration. */
-        if (used) {
-            cairo_pattern_t* g = cairo_pattern_create_linear(sx, sy, sx, sy + sh);
-            if (sel) {
-                cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.290, 0.205);
-                cairo_pattern_add_color_stop_rgb(g, 1.0, 0.032, 0.150, 0.108);
-            } else {
-                cairo_pattern_add_color_stop_rgb(g, 0.0, 0.150, 0.150, 0.140);
-                cairo_pattern_add_color_stop_rgb(g, 1.0, 0.085, 0.085, 0.080);
-            }
-            rrect(cr, sx, sy, sw, sh, 3);
-            cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
-        } else {
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.55);
-            rrect(cr, sx, sy, sw, sh, 3); cairo_fill(cr);
-        }
-        if (hov) {
-            cairo_set_source_rgba(cr, 1, 1, 1, 0.22);
-            cairo_set_line_width(cr, 1.2);
-            rrect(cr, sx + 0.5, sy + 0.5, sw - 1, sh - 1, 3); cairo_stroke(cr);
-        }
+        art_switch(cr, &u->skin, sel ? SKIN_SW_BANK : SKIN_SW_OFF,
+                   sx, PRE_Y, u->slot_hover == k);
 
         char nm[2] = { (char)('A' + k), 0 };
-        cairo_set_font_size(cr, 11);
         cairo_text_extents_t te; cairo_text_extents(cr, nm, &te);
-        if (used) cairo_set_source_rgb(cr, sel ? 0.96 : 0.82, sel ? 0.95 : 0.82,
-                                           sel ? 0.88 : 0.78);
-        else      cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.55);
-        cairo_move_to(cr, sx + (sw - te.width) / 2 - te.x_bearing, sy + sh - 6);
+        if (used) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else      cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.40);
+        cairo_move_to(cr, sx + (SW_W - te.width) / 2 - te.x_bearing, PRE_Y - 6);
         cairo_show_text(cr, nm);
     }
 
-    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, 10);
-    cab_ink(cr, u->tolex_i, 0.85);
-    cairo_move_to(cr, x, y + h + 16);
-    cairo_show_text(cr, "click recalls  \xe2\x80\xa2  Shift-click stores  "
-                        "\xe2\x80\xa2  right-click clears");
+    /* Storing is the one thing about this row you cannot discover by trying
+       it -- a plain click recalls, and nothing on the panel says a modifier
+       exists. It appears on hover, in the run of panel between the last bank
+       and the IN meter, and it is printed rather than drawn as a tooltip:
+       same weight, size and ink as the DELUXE/SUPER legends beside the bat
+       switches, so it reads as part of the facing.
+       Set at the legends' own 8.5 first, which was legible in a render and
+       needed a magnifier on the panel: it is transient text you read once,
+       not a legend beside a switch you already know. Size 11 -- the etched
+       maker line's -- with the ink carried up to match. Room is 143 px and
+       the line is 105 at this size, so it still clears the IN meter by 26. */
+    if (u->slot_hover >= 0) {
+        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
+                               CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 11);
+        cairo_set_source_rgba(cr, 0.80, 0.83, 0.78, 0.52);
+        cairo_move_to(cr, PRE_SLOT_X(NPRESET - 1) + SW_W + 12,
+                      PRE_Y + SW_H / 2 + 3);
+        /* Shift and the LEFT button: see on_press. Right-click clears. */
+        cairo_show_text(cr, "Shift+Click to store");
+    }
 }
 
 static int preset_hit(int mx, int my)
 {
-    if (my < PRE_Y + 4 || my >= PRE_Y + PRE_H - 4) return -1;
+    /* Up to the letter, which is part of the button as the voicing names are */
+    if (my < PRE_Y - 16 || my >= PRE_Y + SW_H + 4) return -1;
     for (int k = 0; k < NPRESET; k++) {
         const double sx = PRE_SLOT_X(k);
-        if (mx >= sx && mx < sx + PRE_SLOT_W) return k;
+        if (mx >= sx - 5 && mx < sx + SW_W + 5) return k;
     }
     return -1;
 }
@@ -1726,7 +1869,10 @@ static int hover_shows(int i)
 static int ctl_active(const UI* u, int i)
 {
     const int port = CTLS[i].port;
-    if (port == 4 || port == 6)          /* MID knob, BOOST switch */
+    /* Only MID now. BOOST used to be dimmed alongside it because both hung
+       off the mid leg the stack switch replaces; it is the bass booster's
+       switch since 2026-08-15 and has nothing to do with the tone stack. */
+    if (port == 4)
         return !(u->vals[P_STACK_TYPE_UI] > 0.5f);
     return 1;
 }
@@ -2599,7 +2745,8 @@ static void partial_ground(cairo_t* cr, UI* u)
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
                 (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
                     ? THEME_FACE[u->tolex_i] : 0);
-    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
+    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H, &u->skin,
+                THEME_FACE[theme_of(u->tolex_i)]);
     cab_panel_ground(cr, u);
 }
 
@@ -2669,7 +2816,8 @@ static void draw_meter(UI* u)
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
                 (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
                     ? THEME_FACE[u->tolex_i] : 0);
-    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
+    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H, &u->skin,
+                THEME_FACE[theme_of(u->tolex_i)]);
     level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
     level_meter(cr, MET2_X, MET_Y, MET_W, MET_H, "OUT", u->vals[P_OUT_PEAK_UI]);
     cairo_destroy(cr);
@@ -2694,7 +2842,8 @@ static void draw(UI* u)
     green_panel(cr, GP_X, GP_Y, GP_W, GP_H, &u->skin,
                 (u->tolex_i >= 0 && u->tolex_i < OTR_NTHEME)
                     ? THEME_FACE[u->tolex_i] : 0);
-    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H);
+    ts_subpanel(cr, TSP_X, TSP_Y, TSP_W, TSP_H, &u->skin,
+                THEME_FACE[theme_of(u->tolex_i)]);
     for (int i = 0; i < NCTLS; i++)
         if (CTLS[i].panel == PANEL_GREEN) draw_field(cr, u, i);
     /* Pilot lamp: past BALANCE, centred on the knob row, which is where an amp
@@ -2723,46 +2872,35 @@ static void draw(UI* u)
     cairo_line_to(cr, GP_X + GP_W - 40, ey - 4);
     cairo_stroke(cr);
 
-    /* The OnTheRoad plate that used to sit here is gone. The cabinet artwork
-       carries the name on the finishes that want it, and the space it freed on
-       the left is where the VOICING row now starts. */
+    /* The OnTheRoad plate that used to sit here is gone -- the cabinet artwork
+       carries the name on the finishes that want it. The band it stood in is
+       bare covering now: the voicing row that briefly took its place has moved
+       up into the facing, below. */
 
+    /* The voicing row. Same font, size and ink as a knob's caption, because
+       it is the same kind of thing: the name of a control on the facing.
+       No VOICING header over it any more -- four named switches in a row on
+       an amp panel do not need to be told they are a selector, and the strip
+       is only as tall as the etched line leaves it. */
+    const int act = active_voicing(u);
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10);
-    cab_ink(cr, u->tolex_i, 1.0);
-    cairo_move_to(cr, MODE_X0, MODE_Y - 12);
-    cairo_show_text(cr, "VOICING");
-
-    const int act = active_voicing(u);
     for (int k = 0; k < NVOICE; k++) {
-        const double x = MODE_X0 + k * (MODE_W + 8);
-        const int sel = (act == k), hov = (u->mode_hover == k);
-        chrome(cr, x, MODE_Y, MODE_W, 28, 5);
-        if (sel) {
-            cairo_pattern_t* g = cairo_pattern_create_linear(x, MODE_Y, x, MODE_Y + 28);
-            const double* ac = THEME_ACCENT[(u->tolex_i >= 0 &&
-                               u->tolex_i < OTR_NTHEME) ? u->tolex_i : 0];
-            cairo_pattern_add_color_stop_rgb(g, 0.0, ac[0], ac[1], ac[2]);
-            cairo_pattern_add_color_stop_rgb(g, 1.0, ac[3], ac[4], ac[5]);
-            rrect(cr, x + 2, MODE_Y + 2, MODE_W - 4, 24, 3);
-            cairo_set_source(cr, g); cairo_fill(cr); cairo_pattern_destroy(g);
-        } else {
-            cairo_set_source_rgba(cr, 0.10, 0.10, 0.10, hov ? 0.32 : 0.50);
-            rrect(cr, x + 2, MODE_Y + 2, MODE_W - 4, 24, 3); cairo_fill(cr);
-        }
-        cairo_set_font_size(cr, 10);
-        cairo_text_extents_t te; cairo_text_extents(cr, VOICINGS[k].name, &te);
-        cairo_set_source_rgb(cr, sel ? 0.96 : 0.80, sel ? 0.95 : 0.80, sel ? 0.88 : 0.78);
-        cairo_move_to(cr, x + (MODE_W - te.width) / 2 - te.x_bearing, MODE_Y + 18);
-        cairo_show_text(cr, VOICINGS[k].name);
-    }
+        const double x = MODE_SW_X(k);
+        const int sel = (act == k);
 
-    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_ITALIC, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, 10);
-    cab_ink(cr, u->tolex_i, 0.85);
-    cairo_move_to(cr, MODE_X0, MODE_Y + 44);
-    cairo_show_text(cr, act >= 0 ? VOICINGS[act].blurb
-                                 : "CUSTOM \xe2\x80\x94 components edited by hand");
+        cairo_text_extents_t te; cairo_text_extents(cr, VOICINGS[k].name, &te);
+        /* Right-aligned into the cell, and centred on the switch rather than
+           sitting on its bottom edge. */
+        if (sel) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else     cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
+        cairo_move_to(cr, x - MODE_LBL_GAP - te.width - te.x_bearing,
+                      MODE_Y + SW_H / 2 + 3.5);
+        cairo_show_text(cr, VOICINGS[k].name);
+
+        art_switch(cr, &u->skin, sel ? SKIN_SW_ON : SKIN_SW_OFF,
+                   x, MODE_Y, u->mode_hover == k);
+    }
 
     preset_strap(cr, u);
 
