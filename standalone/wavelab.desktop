@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wave Lab
+GenericName=Guitar Amplifier
+Comment=Nodal-DK guitar amp, pedal, power stage and cabinet
+Exec=wavelab
+Icon=wavelab
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=guitar;amp;amplifier;cabinet;overdrive;LV2;
+StartupNotify=false

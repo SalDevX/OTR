@@ -22,6 +22,8 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <jack/jack.h>
+#include <pulse/simple.h>
+#include <pulse/error.h>
 #include <lv2/core/lv2.h>
 #include <lv2/urid/urid.h>
 #include <lv2/ui/ui.h>
@@ -44,6 +46,7 @@
 
 #define RING     32768                 /* power of two */
 #define ATOM_CAP 8192
+#define PA_MAX_FRAMES 4096         /* ceiling for --frames */
 
 typedef struct { double t, ms; uint32_t n; } Rec;
 
@@ -52,6 +55,7 @@ static jack_port_t          *g_in, *g_out;
 static const LV2_Descriptor* g_desc;
 static LV2_Handle            g_h;
 static float                 g_ctrl[N_PORTDEFS];
+static float                 g_ui_seen[N_PORTDEFS]; /* last value the UI was told */
 static uint8_t               g_atom[ATOM_CAP];
 
 static Rec           g_ring[RING];
@@ -106,7 +110,34 @@ static void ui_write(LV2UI_Controller c, uint32_t port, uint32_t size,
     if (proto != 0 || size != sizeof(float)) return;   /* control ports only */
     if (port >= (uint32_t)N_PORTDEFS) return;
     g_stage[port] = *(const float*)buf;
+    /* The pump below only pushes what CHANGED, so record the UI's own write
+       as already seen. Without this a drag would be echoed straight back at
+       the UI every frame, which is a feedback path and not a useful one. */
+    g_ui_seen[port] = *(const float*)buf;
     __atomic_store_n(&g_stage_dirty, 1, __ATOMIC_RELEASE);
+}
+
+/* Push whatever moved into the UI.
+ *
+ * This did not exist. The values were pushed ONCE at gui_open -- "so the
+ * knobs show where the DSP actually is" -- and never again, so every OUTPUT
+ * control port was frozen at its opening value for the life of the window.
+ * That is why the level meters read nothing: in_peak and out_peak are written
+ * by the DSP every block and nobody was carrying them across. solver_nc had
+ * been silently dead the same way.
+ *
+ * Change-driven rather than pushing all 79 every frame, which also picks up
+ * a hot-reloaded --conf file for free. */
+static void ui_pump(void)
+{
+    if (!g_ui || !g_ui->port_event || !g_uih) return;
+    for (int i = 0; i < N_PORTDEFS; i++) {
+        if (i == 0 || i == 1 || i == 31) continue;   /* audio, audio, atom */
+        const float v = g_ctrl[i];
+        if (v == g_ui_seen[i]) continue;
+        g_ui_seen[i] = v;
+        g_ui->port_event(g_uih, (uint32_t)i, sizeof(float), 0, &v);
+    }
 }
 
 static double now(void)
@@ -117,10 +148,15 @@ static int port_by_name(const char* s)
 { for (int i = 0; i < N_PORTDEFS; i++) if (!strcmp(PORTS[i].sym, s)) return i;
   return -1; }
 
-/* ---- realtime ---------------------------------------------------------- */
-static int process(jack_nframes_t n, void* arg)
+/* ---- realtime ----------------------------------------------------------
+ *
+ * One block of work, independent of who is driving it. Extracted from the
+ * JACK callback so the PulseAudio backend can call exactly the same path --
+ * the whole point of this program is that a block time is the plugin's block
+ * time, and that stops being true the moment the two backends measure
+ * different things. */
+static void render_block(float* in, float* out, uint32_t n)
 {
-    (void)arg;
     const double t0 = now();
 
     if (g_stage_dirty) {                 /* one memcpy, no allocation */
@@ -128,8 +164,6 @@ static int process(jack_nframes_t n, void* arg)
         g_stage_dirty = 0;
     }
 
-    float* in  = (float*)jack_port_get_buffer(g_in,  n);
-    float* out = (float*)jack_port_get_buffer(g_out, n);
     g_desc->connect_port(g_h, 0, in);
     g_desc->connect_port(g_h, 1, out);
 
@@ -147,7 +181,46 @@ static int process(jack_nframes_t n, void* arg)
         r->t = t0 - g_t0; r->ms = (t1 - t0) * 1e3; r->n = n;
         __atomic_store_n(&g_w, w + 1, __ATOMIC_RELEASE);
     }
+}
+
+static int process(jack_nframes_t n, void* arg)
+{
+    (void)arg;
+    render_block((float*)jack_port_get_buffer(g_in,  n),
+                 (float*)jack_port_get_buffer(g_out, n), n);
     return 0;
+}
+
+/* ---- PulseAudio backend -------------------------------------------------
+ *
+ * The fallback for machines with no JACK graph at all. Blocking read, render,
+ * blocking write, on one thread -- pa_simple's whole reason to exist.
+ *
+ * This also covers PipeWire's Pulse server, so between this and JACK the two
+ * backends reach every desktop this is likely to meet. Deliberately NOT an
+ * ALSA-hardware backend as well: on any machine running a sound server,
+ * opening the device directly either fails or takes it away from everything
+ * else, which is a worse experience than the fallback it replaces. */
+static pa_simple* g_pa_in;
+static pa_simple* g_pa_out;
+static uint32_t   g_pa_frames = 256;
+
+static void* pulse_thread(void* a)
+{
+    (void)a;
+    static float in[PA_MAX_FRAMES], out[PA_MAX_FRAMES];
+    const size_t bytes = (size_t)g_pa_frames * sizeof(float);
+    while (__atomic_load_n(&g_go, __ATOMIC_ACQUIRE)) {
+        int err = 0;
+        if (pa_simple_read(g_pa_in, in, bytes, &err) < 0) {
+            fprintf(stderr, "pulse read: %s\n", pa_strerror(err)); break;
+        }
+        render_block(in, out, g_pa_frames);
+        if (pa_simple_write(g_pa_out, out, bytes, &err) < 0) {
+            fprintf(stderr, "pulse write: %s\n", pa_strerror(err)); break;
+        }
+    }
+    return NULL;
 }
 
 static int on_xrun(void* a) { (void)a; fprintf(stderr, "XRUN\n"); return 0; }
@@ -237,6 +310,24 @@ static void* writer(void* a)
 
 static void on_sig(int s) { if (s == SIGUSR1) g_status = 1; else g_go = 0; }
 
+/* The UI's bundle path. LV2 hands this to instantiate() and the GUI resolves
+   the PNGs under its skin/ directory against it; passing "" made skin_load
+   bail on the empty
+   string, so the photographic skin silently never appeared in the standalone
+   while it worked fine in a host. Derive it from the UI binary's own
+   directory, which IS the bundle for both an installed bundle and a build
+   tree run with --so. */
+static char g_bundle[1200];   /* >= uibuf, which is the longest path we pass */
+
+static const char* bundle_of(const char* so)
+{
+    snprintf(g_bundle, sizeof g_bundle, "%s", so);
+    char* slash = strrchr(g_bundle, '/');
+    if (slash) slash[1] = 0;          /* keep the trailing slash */
+    else       snprintf(g_bundle, sizeof g_bundle, "./");
+    return g_bundle;
+}
+
 static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
 {
     g_uilib = dlopen(uiso, RTLD_NOW);
@@ -261,7 +352,8 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
     const LV2_Feature* feats[] = { &f_map, NULL };
 
     LV2UI_Widget widget = NULL;
-    g_uih = g_ui->instantiate(g_ui, plugin_uri, "", ui_write, NULL, &widget, feats);
+    g_uih = g_ui->instantiate(g_ui, plugin_uri, bundle_of(uiso),
+                              ui_write, NULL, &widget, feats);
     if (!g_uih) { fprintf(stderr, "UI instantiate failed\n"); return 0; }
     if (g_ui->extension_data)
         g_uiidle = (const LV2UI_Idle_Interface*)
@@ -289,6 +381,7 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
     if (g_ui->port_event)
         for (int i = 0; i < N_PORTDEFS; i++) {
             if (i == 0 || i == 1 || i == 31) continue;
+            g_ui_seen[i] = g_ctrl[i];
             g_ui->port_event(g_uih, (uint32_t)i, sizeof(float), 0, &g_ctrl[i]);
         }
     return 1;
@@ -336,6 +429,11 @@ static void usage(const char* a0)
 {
     fprintf(stderr,
       "usage: %s [options]\n"
+      "  --audio BACKEND jack | pulse | auto (default: auto -- JACK if a\n"
+      "                  server is there, which covers real jackd AND\n"
+      "                  PipeWire's JACK shim; PulseAudio otherwise)\n"
+      "  --rate HZ       sample rate for the Pulse backend (default 48000)\n"
+      "  --frames N      block size for the Pulse backend (default 256)\n"
       "  --so PATH       plugin binary   (default: installed WaveLab_v1.so)\n"
       "  --uri URI       plugin URI      (default: urn:saldev:otrwavelab_v1)\n"
       "  --conf PATH     control file, hot-reloaded (key=value per line)\n"
@@ -352,11 +450,24 @@ static void usage(const char* a0)
 
 int main(int argc, char** argv)
 {
-    const char* so   = "/home/reaper/.lv2/OnTheRoadWaveLab_v1.lv2/WaveLab_v1.so";
+    /* Default bundle, built from $HOME rather than baked in. It used to be an
+       absolute path with a username in it, which meant the program only ever
+       worked on one machine -- fine for a debugging tool, not for something
+       launched from a desktop menu. */
+    char sobuf_def[1024];
+    { const char* home = getenv("HOME");
+      snprintf(sobuf_def, sizeof sobuf_def,
+               "%s/.lv2/OnTheRoadWaveLab_v1.lv2/WaveLab_v1.so",
+               home && *home ? home : "."); }
+
+    const char* so   = sobuf_def;
     const char* uri  = "urn:saldev:otrwavelab_v1";
     const char* name = "wavelab";
     const char* uiso = NULL;
     const char* cpus = NULL;
+    const char* audio = "auto";
+    const char* backend = "none";
+    double want_rate = 48000.0;
     int autoconnect = 0, want_gui = 0, nopin = 0;
     g_conf[0] = 0;
 
@@ -372,7 +483,21 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--gui")) want_gui = 1;
         else if (!strcmp(argv[i], "--cpus") && i + 1 < argc) cpus = argv[++i];
         else if (!strcmp(argv[i], "--no-pin")) nopin = 1;
+        else if (!strcmp(argv[i], "--audio") && i + 1 < argc) audio = argv[++i];
+        else if (!strcmp(argv[i], "--rate") && i + 1 < argc)
+            want_rate = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--frames") && i + 1 < argc) {
+            long v = strtol(argv[++i], NULL, 10);
+            if (v < 32) v = 32;
+            if (v > PA_MAX_FRAMES) v = PA_MAX_FRAMES;
+            g_pa_frames = (uint32_t)v;
+        }
         else { usage(argv[0]); return 2; }
+    }
+
+    if (strcmp(audio, "auto") && strcmp(audio, "jack") && strcmp(audio, "pulse")) {
+        fprintf(stderr, "unknown --audio '%s' (want jack, pulse or auto)\n", audio);
+        return 2;
     }
 
     void* lib = dlopen(so, RTLD_NOW);
@@ -402,10 +527,54 @@ int main(int argc, char** argv)
         else fprintf(stderr, "  cpus   : no isolated cores; leaving affinity alone\n");
     }
 
-    jack_status_t st;
-    g_client = jack_client_open(name, JackNoStartServer, &st);
-    if (!g_client) { fprintf(stderr, "cannot connect to JACK\n"); return 1; }
-    const double sr = jack_get_sample_rate(g_client);
+    /* ---- pick an audio backend ------------------------------------
+     *
+     * The probe IS the connection attempt. There is no reliable way to ask
+     * "is there a JACK server" short of trying to join it -- pgrep lies about
+     * PipeWire (which serves the JACK API from a process not called jackd),
+     * and an env var lies about everything.
+     *
+     * JACK first, deliberately: it is the one that gives a patchbay, and it
+     * transparently covers BOTH a real jackd and PipeWire's JACK shim, since
+     * whichever provides libjack answers the same call. Pulse is the fallback
+     * for machines with no JACK graph at all.
+     *
+     * JackNoStartServer matters: without it, connecting on a Pulse-only box
+     * spawns a jackd that then fights the sound server for the device. */
+    if (!strcmp(audio, "jack") || !strcmp(audio, "auto")) {
+        jack_status_t st;
+        g_client = jack_client_open(name, JackNoStartServer, &st);
+        if (!g_client && !strcmp(audio, "jack")) {
+            fprintf(stderr, "cannot connect to JACK (asked for it explicitly)\n");
+            return 1;
+        }
+        if (g_client) backend = "jack";
+    }
+    if (!g_client && strcmp(audio, "jack")) {
+        pa_sample_spec ss;
+        ss.format = PA_SAMPLE_FLOAT32NE; ss.rate = (uint32_t)want_rate; ss.channels = 1;
+        pa_buffer_attr ba;
+        memset(&ba, 0xff, sizeof ba);          /* -1 = let the server choose */
+        ba.fragsize  = g_pa_frames * sizeof(float);
+        ba.tlength   = g_pa_frames * sizeof(float) * 2;
+        int err = 0;
+        g_pa_in  = pa_simple_new(NULL, "Wave Lab", PA_STREAM_RECORD, NULL,
+                                 "input",  &ss, NULL, &ba, &err);
+        if (!g_pa_in) {
+            fprintf(stderr, "no JACK server, and PulseAudio input failed: %s\n",
+                    pa_strerror(err));
+            fprintf(stderr, "start jackd or pipewire, or check your Pulse setup.\n");
+            return 1;
+        }
+        g_pa_out = pa_simple_new(NULL, "Wave Lab", PA_STREAM_PLAYBACK, NULL,
+                                 "output", &ss, NULL, &ba, &err);
+        if (!g_pa_out) {
+            fprintf(stderr, "PulseAudio output failed: %s\n", pa_strerror(err));
+            return 1;
+        }
+        backend = "pulse";
+    }
+    const double sr = g_client ? jack_get_sample_rate(g_client) : want_rate;
 
     g_h = g_desc->instantiate(g_desc, sr, "/", NULL);
     if (!g_h) { fprintf(stderr, "instantiate failed\n"); return 1; }
@@ -423,12 +592,14 @@ int main(int argc, char** argv)
         g_desc->connect_port(g_h, i, &g_ctrl[i]);
     }
 
-    g_in  = jack_port_register(g_client, "in",  JACK_DEFAULT_AUDIO_TYPE,
-                               JackPortIsInput, 0);
-    g_out = jack_port_register(g_client, "out", JACK_DEFAULT_AUDIO_TYPE,
-                               JackPortIsOutput, 0);
-    jack_set_process_callback(g_client, process, NULL);
-    jack_set_xrun_callback(g_client, on_xrun, NULL);
+    if (g_client) {
+        g_in  = jack_port_register(g_client, "in",  JACK_DEFAULT_AUDIO_TYPE,
+                                   JackPortIsInput, 0);
+        g_out = jack_port_register(g_client, "out", JACK_DEFAULT_AUDIO_TYPE,
+                                   JackPortIsOutput, 0);
+        jack_set_process_callback(g_client, process, NULL);
+        jack_set_xrun_callback(g_client, on_xrun, NULL);
+    }
 
     pthread_t th;
     pthread_create(&th, NULL, writer, NULL);
@@ -436,9 +607,25 @@ int main(int argc, char** argv)
       pthread_setschedparam(th, SCHED_OTHER, &sp); }
 
     if (g_desc->activate) g_desc->activate(g_h);
-    if (jack_activate(g_client)) { fprintf(stderr, "jack_activate failed\n"); return 1; }
 
-    if (autoconnect) {
+    pthread_t pth; int pth_started = 0;
+    if (g_client) {
+        if (jack_activate(g_client)) {
+            fprintf(stderr, "jack_activate failed\n"); return 1;
+        }
+    } else {
+        pthread_create(&pth, NULL, pulse_thread, NULL);
+        pth_started = 1;
+        /* Best effort only. Pulse gives us no realtime scheduling of its own
+           and we are not going to demand it: if the policy is not permitted
+           the stream still runs, just with the latency the server chose. */
+        { struct sched_param sp; sp.sched_priority = 50;
+          if (pthread_setschedparam(pth, SCHED_FIFO, &sp) != 0)
+              fprintf(stderr, "  sched  : no SCHED_FIFO for the audio thread "
+                              "(not fatal)\n"); }
+    }
+
+    if (autoconnect && g_client) {
         const char** cap = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
                                           JackPortIsPhysical | JackPortIsOutput);
         if (cap && cap[0]) jack_connect(g_client, cap[0], jack_port_name(g_in));
@@ -450,18 +637,21 @@ int main(int argc, char** argv)
         if (pb) jack_free(pb);
     }
 
+    const unsigned blk = g_client ? jack_get_buffer_size(g_client) : g_pa_frames;
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig); signal(SIGUSR1, on_sig);
     fprintf(stderr,
-        "wavelab-jack running\n  plugin : %s\n  uri    : %s\n"
+        "Wave Lab running\n  plugin : %s\n  uri    : %s\n"
+        "  audio  : %s\n"
         "  rate   : %.0f Hz   buffer %u frames (%.2f ms)\n"
         "  conf   : %s\n  log    : %s\n"
-        "  ports  : %s:in / %s:out\n"
+        "  ports  : %s\n"
         "SIGUSR1 for status, Ctrl-C to stop.\n",
-        so, uri, sr, jack_get_buffer_size(g_client),
-        1000.0 * jack_get_buffer_size(g_client) / sr,
-        g_conf[0] ? g_conf : "(none)", g_log ? g_log : "(none)", name, name);
+        so, uri, backend, sr, blk, 1000.0 * blk / sr,
+        g_conf[0] ? g_conf : "(none)", g_log ? g_log : "(none)",
+        g_client ? "wire them in your patchbay"
+                 : "default Pulse source and sink");
 
-    char uibuf[600];
+    char uibuf[1100];   /* must hold `so` (up to 1024) plus "_gui" */
     if (want_gui) {
         if (!uiso) {                       /* default: WaveLab_v1_gui.so beside the DSP */
             snprintf(uibuf, sizeof uibuf, "%s", so);
@@ -480,6 +670,7 @@ int main(int argc, char** argv)
        JACK's thread, so this loop only draws. */
     while (g_go) {
         if (g_uiidle && g_uiidle->idle && g_uih) {
+            ui_pump();                              /* meters, solver health */
             if (g_uiidle->idle(g_uih) != 0) break;   /* window closed */
         }
         usleep(g_uih ? 16000 : 200000);
@@ -488,10 +679,13 @@ int main(int argc, char** argv)
 
     __atomic_store_n(&g_go, 0, __ATOMIC_RELEASE);
     pthread_join(th, NULL);
-    jack_deactivate(g_client);
+    if (g_client) jack_deactivate(g_client);
+    if (pth_started) pthread_join(pth, NULL);
     if (g_desc->deactivate) g_desc->deactivate(g_h);
     g_desc->cleanup(g_h);
-    jack_client_close(g_client);
+    if (g_client) jack_client_close(g_client);
+    if (g_pa_in)  pa_simple_free(g_pa_in);
+    if (g_pa_out) pa_simple_free(g_pa_out);
     dlclose(lib);
     fprintf(stderr, "stopped.\n");
     return 0;

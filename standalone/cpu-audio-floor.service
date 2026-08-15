@@ -1,0 +1,46 @@
+[Unit]
+# Pin every CPU's minimum frequency to its hardware maximum.
+#
+# WHY THIS EXISTS. Measured 2026-08-12. With the default floor (800 MHz on this
+# machine, 25% of max) the cores REAPER runs on sat at 798 MHz while only the
+# kernel-isolated core carrying jackd stayed at 3200 MHz. The audio thread was
+# doing its DSP at a quarter of the clock available to it.
+#
+# The effect, measured from inside the plugin over ~10500 blocks of 512 frames:
+#
+#            before                 after
+#   median   2.46 ms                2.56 ms
+#   p90      7.62 ms                2.93 ms
+#   p99      9.00 ms                3.14 ms
+#   max     12.18 ms                3.75 ms
+#   xruns   179 late calls          1
+#
+# Block time was BIMODAL -- a 2.5 ms mode and a 7.5 ms mode for identical work,
+# the ratio being the frequency ratio, not any difference in what was computed.
+# In the slow mode one plugin consumed 70-85% of the block on its own, leaving
+# nothing for the host and the rest of the chain. That is why adding any second
+# plugin tipped it into continuous xruns, and why a standalone JACK host running
+# the same binary alone never showed it.
+#
+# Reads cpuinfo_max_freq rather than hardcoding a number, so it is portable.
+# Stopping the unit restores the hardware minimum, so it is fully reversible:
+#   sudo systemctl start  cpu-audio-floor     turn it on now
+#   sudo systemctl stop   cpu-audio-floor     put it back
+#   sudo systemctl enable cpu-audio-floor     apply at every boot
+#
+# COST: the CPU never clocks down, so it runs hotter and uses more power. On a
+# laptop that is a real battery trade-off -- enable it for sessions, or leave it
+# enabled and accept the fans. This machine idles ~75 C against a ~100 C throttle
+# point with PL1 at 100 W, so there is headroom.
+Description=Pin CPU minimum frequency to maximum for low-latency audio
+Documentation=file:///home/reaper/audio_plugins/OnTheRoad/WaveLab.0.1/doc/cpu-frequency-xruns.md
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for d in /sys/devices/system/cpu/cpu*/cpufreq; do [ -w "$d/scaling_min_freq" ] && cat "$d/cpuinfo_max_freq" > "$d/scaling_min_freq"; done; true'
+ExecStop=/bin/sh -c 'for d in /sys/devices/system/cpu/cpu*/cpufreq; do [ -w "$d/scaling_min_freq" ] && cat "$d/cpuinfo_min_freq" > "$d/scaling_min_freq"; done; true'
+
+[Install]
+WantedBy=multi-user.target
