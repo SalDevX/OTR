@@ -1,0 +1,173 @@
+--- /home/reaper/audio_plugins/OnTheRoad/WaveLab.0.1/wavelab_gui.c	2026-08-14 12:40:18.010887806 +0800
++++ gp.c	2026-08-15 01:20:48.288096307 +0800
+@@ -70,7 +70,14 @@
+  * panel keeps its present size, all content shifts right by CDX, and the
+  * extra 2*CDX goes into the window. GP_W and CP_W are unchanged as a result.
+  */
+-#define FRM 42                  /* frame margin, all four sides            */
++/* Taken from the reference artwork (1160x522, amp panel 1071x131 at 44,48,
++   cab panel 1072x226 at 43,248), scaled by PANEL WIDTH: 1588/1071 = 1.48273.
++   Fitting by the opening HEIGHT instead -- which an earlier attempt did --
++   stretches the frame and makes the side margins wider than the top and
++   bottom, the opposite of the artwork. */
++#define FRM 66                  /* sides;  44 * 1.48273 = 65.2   */
++#define FRY 71                  /* top and bottom; 48 * 1.48273 = 71.2 */
++#define CDY (FRY - 42)
+ #define CDX (FRM - 26)          /* content shift; 26 was the old side margin */
+ 
+ #define WIN_W (1640 + 2 * CDX)  /* 0.1: preamp, volume pot, and the TS tone stage */
+@@ -95,14 +102,14 @@
+ 
+ /* green control panel */
+ #define GP_X FRM
+-#define GP_Y 42
++#define GP_Y FRY
+ #define GP_W (WIN_W - 2 * GP_X)
+-#define GP_H 196            /* +76: the toggles now have their OWN row inside
++#define GP_H 194            /* +76: the toggles now have their OWN row inside
+                                     the panel, below the knobs. Knobs occupy 62..148
+                                     and the etched line sits at GP_Y+GP_H-14, so at the
+                                     old 134 there were only 20 px between them -- the
+                                     toggle row was hanging off the panel onto the badge. */
+-#define KNOB_Y 68                /* top of the knob bounding box         */
++#define KNOB_Y (68 + CDY)                /* top of the knob bounding box         */
+ #define KNOB_D 84   /* was 52. The faceted crown and the seeded wear are
+                        simply not legible below ~80 px -- at 52 the knob
+                        collapsed to a dark blob and the imperfection work
+@@ -121,7 +128,7 @@
+                                     room. MET_Y is TOG_Y + 46 and follows. */
+ 
+ /* voicing row */
+-#define MODE_Y  272        /* +76, follows the taller panel */
++#define MODE_Y  (272 + CDY)        /* +76, follows the taller panel */
+ #define MODE_W  130
+ #define MODE_X0 (310 + CDX)
+ #define NVOICE  4          /* here rather than beside the table: the preset
+@@ -153,26 +160,26 @@
+ 
+ /* fold-out tab for the component plate */
+ #define TAB_X (380 + CDX)
+-#define TAB_Y 330        /* +76, follows the taller panel */
++#define TAB_Y (330 + CDY)        /* +76, follows the taller panel */
+ #define TAB_W 140
+ #define TAB_H 22
+ #define TAB2_X (TAB_X + TAB_W + 10)
+ 
+ /* component plate */
+ #define CP_X FRM
+-#define CP_Y 298
++#define CP_Y (298 + CDY)
+ #define CP_W (WIN_W - 2 * CP_X)
+ #define CP_H 228
+ #define COL_X0 (44 + CDX)
+ #define COL_W  206
+-#define ROW_Y0 404
++#define ROW_Y0 (404 + CDY)
+ #define ROW_H  27
+ #define LBL_W  84
+ 
+ /* scope */
+-#define SC_CTL_Y 500
++#define SC_CTL_Y (500 + CDY)
+ #define SC_X FRM
+-#define SC_Y 604
++#define SC_Y (604 + CDY)
+ #define SC_W (WIN_W - 2 * SC_X)
+ #define SC_H 120
+ #define SCOPE_N 256
+@@ -201,12 +208,14 @@
+  * same cab_mag() the DSP builds the IR from, so the curve on screen is not
+  * an illustration of the filter, it IS the filter.
+  */
+-#define CB_Y      334                  /* top of the cab panel. The voicing
++#define CB_Y      (GP_Y + GP_H + 103)   /* 368: 248*1.48273 */
++#define CB_Y_OLD  334                  /* top of the cab panel. The voicing
+                                           buttons run to 314 and their blurb
+                                           sits at ~330, so 298 overlapped
+                                           both by 16 px. */
+-#define CB_H      350
+-#define WIN_H_CAB (CB_Y + CB_H + FRM)
++#define CB_H      335              /* 226 * 1.48273 */
++#define CB_H_OLD  350
++#define WIN_H_CAB (CB_Y + CB_H + FRY)
+ /* The component plate is gone and the cab room no longer folds, so the
+    window has exactly one height. */
+ #define WIN_H_ONLY WIN_H_CAB
+@@ -217,6 +226,9 @@
+    genuinely cut away rather than painted dark over the desktop.
+    Because win_h() is a constant, that mask is set once and never maintained. */
+ #define WIN_R 14.0
++#ifndef OTR_FRAME_PNG
++#define OTR_FRAME_PNG "frame.png"
++#endif
+ 
+ /* speaker-load fields, rescued from the deleted component plate: they are
+    the DRIVER, so they belong with the cabinet rather than with the pedal's
+@@ -250,12 +262,13 @@
+ #define CRV_PTS   220              /* points across the response curve  */
+ 
+ /* knob block, two rows of three, to the right of the curve */
+-#define CBK(i)    (1318 + CDX + (i) * 106)
++#define CB_RMARGIN 32
++#define CBK(i)    (1318 - CB_RMARGIN + CDX + (i) * 106)
+ #define CBR0      (CB_Y + 18)
+ #define CBR1      (CB_Y + 148)
+ /* REACTIVE and CABINET belong with the cabinet, not on the amp panel.
+    They sit under the mic knobs, where the panel was empty. */
+-#define CBSW(i)   (1340 + CDX + (i) * 124)
++#define CBSW(i)   (1340 - CB_RMARGIN + CDX + (i) * 124)
+ #define CBSW_Y    (CB_Y + 256)
+ 
+ /* 1 re-enables the oscilloscope panel and its repaint-on-frame. */
+@@ -1152,6 +1165,19 @@
+        protectors used to paint into their own formed radius, kept when they
+        went. On a top-level window the shape mask cuts these pixels away
+        entirely; embedded in a host they stay dark, which is correct there. */
++    {   /* the cabinet is the reference artwork, drawn as-is */
++        static cairo_surface_t* fr = NULL;
++        if (!fr) fr = cairo_image_surface_create_from_png(OTR_FRAME_PNG);
++        if (cairo_surface_status(fr) == CAIRO_STATUS_SUCCESS) {
++            const double fw = cairo_image_surface_get_width(fr);
++            const double fh = cairo_image_surface_get_height(fr);
++            cairo_save(cr);
++            cairo_scale(cr, WIN_W / fw, WIN_H / fh);
++            cairo_set_source_surface(cr, fr, 0, 0);
++            cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
++            cairo_paint(cr); cairo_restore(cr); return;
++        }
++    }
+     cairo_set_source_rgb(cr, 0.035, 0.035, 0.040);
+     cairo_paint(cr);
+ 
+@@ -1206,8 +1232,10 @@
+ 
+ static void green_panel(cairo_t* cr, double x, double y, double w, double h)
+ {
+-    cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
+-    rrect(cr, x + 2, y + 3, w, h, 6); cairo_fill(cr);
++    /* No drop shadow here any more. The cabinet artwork already carries the
++       shadow around each opening, so this one landed on top of it as a hard
++       2px/3px line down the right and bottom edges -- the plate looked pasted
++       on rather than seated in. */
+ 
+     cairo_pattern_t* g = cairo_pattern_create_linear(x, y, x, y + h);
+     cairo_pattern_add_color_stop_rgb(g, 0.0, 0.075, 0.255, 0.185);
+@@ -1813,7 +1841,7 @@
+ /* Rides with the amp row, or it drifts out from under the knobs it belongs to. */
+ #define MET_X (1418 - AG_DX + CDX)
+ /* the strip between the knob values and the etched maker line */
+-#define MET_Y 200
++#define MET_Y (200 + CDY)
+ #define MET_W 66
+ #define MET_H 9
+ #define MET_GAP 14
+@@ -2237,8 +2265,7 @@
+    exactly rather than approximating it. */
+ static void cab_panel_ground(cairo_t* cr)
+ {
+-    cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
+-    rrect(cr, CP_X + 2, CB_Y + 3, CP_W, CB_H, 6); cairo_fill(cr);
++    /* Same as green_panel(): the artwork owns the shadow now. */
+     cairo_pattern_t* pg = cairo_pattern_create_linear(0, CB_Y, 0, CB_Y + CB_H);
+     cairo_pattern_add_color_stop_rgb(pg, 0.0, 0.140, 0.145, 0.150);
+     cairo_pattern_add_color_stop_rgb(pg, 1.0, 0.088, 0.092, 0.096);
