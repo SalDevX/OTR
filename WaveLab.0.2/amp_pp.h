@@ -273,6 +273,7 @@ typedef struct {
     double balance;                 /* drive imbalance between the halves   */
     double rpri, rload, vpp;        /* primary DCR, reflected load, RAW rail */
     double rht, cht;                /* rectifier resistance, reservoir cap  */
+    int    tri;                     /* 1 = screens strapped to the plates   */
     double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
     double pg, pc, pmu_s, pmu_p, pgam;          /* pentode                  */
     double pga, pxc, pq;                        /* screen interception      */
@@ -371,6 +372,7 @@ static void amp_defaults(AmpParts* q)
        taste; it is amp-specific and in no datasheet. 16uF is the
        AB763 first filter node. */
     q->rht = 130.0; q->cht = 16e-6;
+    q->tri = 0;
     q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
     q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
     q->pg = A_PG; q->pc = A_PC; q->pmu_s = A_PMU_S; q->pmu_p = A_PMU_P;
@@ -460,6 +462,7 @@ static int amp_clamp_parts(AmpParts* q)
     if (q->vpp != in.vpp)     n++;
     if (q->rht != in.rht)     n++;
     if (q->cht != in.cht)     n++;
+    if (q->tri != in.tri)     n++;
     if (q->balance != in.balance) n++;
     if (q->ms != in.ms)       n++;
     if (q->ja != in.ja)       n++;
@@ -1052,11 +1055,29 @@ static void amp_devices(const AmpStage* s, const double v[A_NP],
 
     for (int t = 0; t < A_NTUBE; t++) {
         const int b0 = 3 * t;                  /* g1, screen, plate */
-        double ii[3], d[3][3];
-        amp_pentode(q, v[b0], v[b0 + 1], v[b0 + 2], ii, d);
-        i[b0] = ii[0]; i[b0 + 1] = ii[1]; i[b0 + 2] = ii[2];
-        for (int m2 = 0; m2 < 3; m2++)
-            for (int c2 = 0; c2 < 3; c2++) di[b0 + m2][b0 + c2] = d[m2][c2];
+        if (q->tri) {
+            /* TRIODE-CONNECTED. Strapping g2 to the plate is what the switch
+               does on a real amp, and the whole device then reduces to the
+               6V6's triode curve -- which the GE sheet gives its own column
+               for (mu 9.8, rp 1960 ohm, gm 5000 umho, Ip 49.5 mA at 250 V /
+               -12.5 V), and which amp_tube reproduces. So this branch is not
+               an approximation of the pentode; it is the OTHER validated
+               device, and it is the voice 0.1 shipped.
+               The screen port carries no current in this mode. Its row of the
+               Jacobian is zero, which is not singular -- the Newton system is
+               (I - K J), so the identity holds the diagonal. */
+            double ig, ip, d2[2][2];
+            amp_tube(q, v[b0], v[b0 + 2], &ig, &ip, d2);
+            i[b0] = ig; i[b0 + 1] = 0.0; i[b0 + 2] = ip;
+            di[b0][b0]         = d2[0][0];  di[b0][b0 + 2]     = d2[0][1];
+            di[b0 + 2][b0]     = d2[1][0];  di[b0 + 2][b0 + 2] = d2[1][1];
+        } else {
+            double ii[3], d[3][3];
+            amp_pentode(q, v[b0], v[b0 + 1], v[b0 + 2], ii, d);
+            i[b0] = ii[0]; i[b0 + 1] = ii[1]; i[b0 + 2] = ii[2];
+            for (int m2 = 0; m2 < 3; m2++)
+                for (int c2 = 0; c2 < 3; c2++) di[b0 + m2][b0 + c2] = d[m2][c2];
+        }
     }
 
     /* magnetising branch, driven by the DIFFERENTIAL plate voltage */

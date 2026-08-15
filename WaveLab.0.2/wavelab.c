@@ -215,7 +215,8 @@ typedef struct {
 #define P_AMP_RHT    80     /* supply resistance: rectifier + transformer */
 #define P_AMP_CHT    81     /* reservoir cap                              */
 #define P_AMP_RLOAD  82     /* OT primary, plate to plate                 */
-#define N_PORTS      83     /* was 75, which was wrong and unused: the ports
+#define P_AMP_TRI    83     /* screens strapped to plates: 0.1's voice    */
+#define N_PORTS      84     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
 /* One record per run() call, for the block log. */
@@ -233,6 +234,7 @@ typedef struct {
     const float* amp_rht;
     const float* amp_cht;
     const float* amp_rload;
+    const float* amp_tri;
     const float* drive;
     const float* clip_on;
     const float* real_op;
@@ -341,7 +343,7 @@ typedef struct {
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
     AmpStage     amp;
-    float        last_amp[14];      /* balance, area, turns, rk, vpp, hyst,
+    float        last_amp[15];      /* balance, area, turns, rk, vpp, hyst,
                                        the five speaker-load fields, then the
                                        supply's two -- MUST match ap[] below,
                                        which it did not when the supply was
@@ -737,6 +739,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_AMP_RHT:    p->amp_rht    = (const float*)data; break;
         case P_AMP_CHT:    p->amp_cht    = (const float*)data; break;
         case P_AMP_RLOAD:  p->amp_rload  = (const float*)data; break;
+        case P_AMP_TRI:    p->amp_tri    = (const float*)data; break;
         case P_DIODE_LIFT: p->diode_lift = (const float*)data; break;
         default:
             if (port >= 10 && port < 10 + N_TWEAK)
@@ -975,7 +978,7 @@ static void run(LV2_Handle h, uint32_t n)
     const int amp_on = (p->amp_on && *p->amp_on > 0.5f);
     const double a_in  = pow(10.0, (p->amp_drive  ? *p->amp_drive  : 12.0f) / 20.0);
     const double a_out = pow(10.0, (p->amp_master ? *p->amp_master : -34.0f) / 20.0);
-    const float ap[14] = {
+    const float ap[15] = {
         p->amp_bal   ? *p->amp_bal   : 1.0f,
         p->amp_area  ? *p->amp_area  : 6.0f,
         p->amp_turns ? *p->amp_turns : 3000.0f,
@@ -989,7 +992,8 @@ static void run(LV2_Handle h, uint32_t n)
         p->spk_le    ? *p->spk_le    : 0.68f,
         p->amp_rht   ? *p->amp_rht   : 130.0f,
         p->amp_cht   ? *p->amp_cht   : 16.0f,
-        p->amp_rload ? *p->amp_rload : 4200.0f
+        p->amp_rload ? *p->amp_rload : 4200.0f,
+        (p->amp_tri && *p->amp_tri > 0.5f) ? 1.0f : 0.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);
@@ -1021,6 +1025,7 @@ static void run(LV2_Handle h, uint32_t n)
         q.rht = ap[11];
         q.cht = ap[12] * 1e-6;          /* uF -> F */
         q.rload = ap[13];               /* OT primary, plate to plate */
+        q.tri   = (ap[14] > 0.5f);      /* triode-connected */
         p->amp.p = q;
         amp_rebuild(&p->amp);           /* clamps to the validated box */
         if (!p->amp_primed) amp_settle(p);

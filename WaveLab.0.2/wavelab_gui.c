@@ -165,6 +165,17 @@
    under the pitch less the switch or a cell would swallow its neighbour. */
 #define MODE_LBL_HIT 80
 
+/* ---- the triode/pentode strap ---------------------------------------
+ * Same artwork switch as the voicing row, in the run of facing between that
+ * row and the etched maker line. It belongs on the panel because it is a
+ * front-panel control on real amps -- Mesa, Marshall and Hiwatt all put one
+ * there -- and because without it the only way to reach the port is the
+ * host's parameter list, which is where this control went missing once
+ * already. */
+#define PWR_SW_X   (600 + CDX)
+#define PWR_SW_Y   MODE_Y
+#define PWR_LBL_HIT 74
+
 /* ---- preset banks ---------------------------------------------------
  * Deliberately NOT the voicing row. A voicing is a CIRCUIT -- component
  * values only, and its recall is narrowed on purpose (see apply_voicing). A
@@ -366,6 +377,7 @@ typedef struct {
    wavelab.c. Defined here rather than with the other P_*_UI below it,
    because the table underneath refers to it. */
 #define P_BASS_BOOST_UI 79
+#define P_AMP_TRI_UI    83   /* screens strapped to plates: 0.1's tube */
 
 static const Ctl CTLS[] = {
 /* --- green panel: what you play with -------------------------------
@@ -452,7 +464,7 @@ static const Ctl CTLS[] = {
 #define P_SOLVER_NC_UI  76      /* output: solver non-convergences per second */
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
-#define N_PORTS 83   /* 0..82: readouts, bass switch, supply, OT primary */
+#define N_PORTS 84   /* 0..83: readouts, bass, supply, OT primary, triode */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -692,6 +704,7 @@ typedef struct {
     float uivals[N_UIV];
 
     int  hover, hover_part, mode_hover, tab_hover;
+    int  pwr_hover;
     int  mic_drag;                  /* dragging the mic on the floor plane */
     int  hover_mx, hover_my;        /* pointer, for the cab-room selectors */
     int  sel_hover;                 /* which cab/mic segment, -1 for none  */
@@ -994,6 +1007,14 @@ static int mode_hit(int mx, int my)
         if (mx >= x - MODE_LBL_HIT && mx < x + SW_W) return k;
     }
     return -1;
+}
+
+/* The triode strap. Its own hit test rather than a CTLS entry: the knob row
+   is full, and this belongs in the strip with the other artwork switches. */
+static int pwr_hit(int mx, int my)
+{
+    if (my < MODE_Y - 4 || my >= MODE_Y + SW_H + 4) return 0;
+    return mx >= PWR_SW_X - PWR_LBL_HIT && mx < PWR_SW_X + SW_W;
 }
 
 /* 0 = neither, 1 = the component plate, 2 = the cab room. They are
@@ -2902,6 +2923,20 @@ static void draw(UI* u)
                    x, MODE_Y, u->mode_hover == k);
     }
 
+    /* the triode/pentode strap, in the same row and the same idiom */
+    {
+        const int tri = u->vals[P_AMP_TRI_UI] > 0.5f;
+        const char* lbl = "TRIODE";
+        cairo_text_extents_t te; cairo_text_extents(cr, lbl, &te);
+        if (tri) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else     cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
+        cairo_move_to(cr, PWR_SW_X - MODE_LBL_GAP - te.width - te.x_bearing,
+                      PWR_SW_Y + SW_H / 2 + 3.5);
+        cairo_show_text(cr, lbl);
+        art_switch(cr, &u->skin, tri ? SKIN_SW_ON : SKIN_SW_OFF,
+                   PWR_SW_X, PWR_SW_Y, u->pwr_hover);
+    }
+
     preset_strap(cr, u);
 
     draw_cabroom(cr, u);
@@ -3330,6 +3365,14 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
         }
         const int mk = mode_hit(x, y);
         if (mk >= 0 && button == 1) { edit_commit(u); apply_voicing(u, mk); return; }
+        if (button == 1 && pwr_hit(x, y)) {
+            edit_commit(u);
+            const float v = u->vals[P_AMP_TRI_UI] > 0.5f ? 0.0f : 1.0f;
+            u->vals[P_AMP_TRI_UI] = v;
+            write_port(u, P_AMP_TRI_UI, v);
+            u->redraw = 1;
+            return;
+        }
         if (u->edit >= 0) edit_commit(u);
         return;
     }
@@ -3431,11 +3474,13 @@ static void on_motion(UI* u, int x, int y, int shift)
             const int ps = preset_hit(x, y);
             if (hv != u->hover || part != u->hover_part || mk != u->mode_hover
                 || tb != u->tab_hover || ps != u->slot_hover) {
+                const int pw = pwr_hit(x, y);
                 const int only_field = (mk == u->mode_hover &&
+                                        pw == u->pwr_hover &&
                                         tb == u->tab_hover &&
                                         ps == u->slot_hover &&
                                         part == u->hover_part);
-                u->slot_hover = ps;
+                u->slot_hover = ps; u->pwr_hover = pw;
                 if (only_field) { u->hover_from = u->hover; u->hover_to = hv; }
                 u->hover = hv; u->hover_part = part; u->mode_hover = mk;
                 u->tab_hover = tb;
@@ -3481,8 +3526,10 @@ static int ui_idle(LV2UI_Handle h)
                       (e.xmotion.state & ShiftMask) != 0);
             break;
         case LeaveNotify:
-            if (u->hover != -1 || u->mode_hover != -1 || u->tab_hover) {
-                u->hover = -1; u->mode_hover = -1; u->tab_hover = 0; u->redraw = 1;
+            if (u->hover != -1 || u->mode_hover != -1 || u->tab_hover
+                || u->pwr_hover) {
+                u->hover = -1; u->mode_hover = -1; u->tab_hover = 0;
+                u->pwr_hover = 0; u->redraw = 1;
             }
             break;
         case FocusOut:

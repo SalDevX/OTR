@@ -531,4 +531,10 @@ lv2:port
     lv2:default 4200.0 ; lv2:minimum 500.0 ; lv2:maximum 20000.0 ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "The load the output transformer presents across the FULL primary, plate to plate. This is the load line, and it matters more to the voice than the rectifier does. With REACTIVE off it is this resistor exactly; with it on, the speaker model is reflected through the same impedance. 4200 is what the amp shipped with. The GE 6V6 sheet quotes 10000 plate-to-plate for push-pull AB1 at 250 V (10 W at 5% THD) and 8000 at 285 V (14 W); a 5E3 tweed Deluxe is about 8000. Lowering it asks the tubes for more current and less voltage swing, which clips earlier and harder; raising it does the opposite. It was fixed at 4200 until 0.2 and was the biggest thing standing between this stage and a tweed voice."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 83 ; lv2:symbol "amp_tri" ; lv2:name "Triode Connection" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Straps each screen to its own plate, which is what a triode/pentode switch does on a real amp and what Mesa, Marshall and Hiwatt put on a front panel. OFF is the beam pentode 0.2 models from the GE sheet: about three times the power, a harder edge, and a plate the current does not follow. ON is the 6V6's triode curve, which that sheet gives its own column for -- mu 9.8, plate resistance 1960 ohm, transconductance 5000 micromhos, 49.5 mA at 250 V and -12.5 V -- and which is exactly the tube Wave Lab 0.1 shipped. So this is not an approximation of the pentode with its screen tied down; it is the other validated device. Note the bias wants moving with it: 0.1 ran a 139 ohm cathode resistor, and 0.2 runs 330 because a pentode\'s standing current is set by its screen. Switch to triode without lowering amp_rk and the pair idles cold."
 ] .
