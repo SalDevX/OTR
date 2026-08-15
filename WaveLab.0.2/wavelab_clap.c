@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>        /* strcasecmp(), for typed enum labels */
 #include <sys/stat.h>       /* macOS bundle-layout probe in otr_entry_init() */
 #include <dlfcn.h>          /* dladdr(), to find our own bundle in the standalone */
 
@@ -153,20 +154,38 @@ static bool pr_value_to_text(const clap_plugin_t* p, clap_id id, double v,
     (void)p;
     const OtrParam* q = param_by_id(id);
     if (!q) return false;
-    if (q->flags & CLAP_PARAM_IS_STEPPED)
-        snprintf(buf, size, "%d", (int)lround(v));
+    const long i = lround(v);
+    if (q->labels && i >= 0 && i < q->nlabels)
+        snprintf(buf, size, "%s", q->labels[i]);
+    else if (q->flags & CLAP_PARAM_IS_STEPPED)
+        snprintf(buf, size, "%ld%s%s", i, *q->unit ? " " : "", q->unit);
     else
-        snprintf(buf, size, "%.3f", v);
+        /* Three decimals is more than any of these need and it makes the
+           readout hard to scan. Give the small ranges (0..1 pots) the
+           resolution, the large ones (kohm, turns, volts) legibility. */
+        snprintf(buf, size, "%.*f%s%s", (q->max - q->min) <= 5.0 ? 3 : 1,
+                 v, *q->unit ? " " : "", q->unit);
     return true;
 }
 
 static bool pr_text_to_value(const clap_plugin_t* p, clap_id id,
                              const char* text, double* out)
 {
-    (void)p; (void)id;
+    const OtrParam* q = param_by_id(id);
+    if (!q) return false;
+    (void)p;
+
+    /* An enum round-trips through its own label: the host hands back whatever
+       value_to_text printed, and "Ribbon" is not a number. Match before the
+       numeric parse, case-insensitively, so typing is forgiving. */
+    while (*text == ' ') text++;
+    for (int i = 0; i < q->nlabels; i++)
+        if (!strcasecmp(text, q->labels[i])) { *out = i; return true; }
+
     char* end = NULL;
     const double v = strtod(text, &end);
-    if (end == text) return false;
+    if (end == text) return false;      /* not a number and not a label */
+    /* strtod stops at the unit suffix, so "100 k" and "12 dB" both parse. */
     *out = v;
     return true;
 }

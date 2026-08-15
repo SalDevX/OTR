@@ -8,6 +8,20 @@
 @prefix rdfs:   <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix units:  <http://lv2plug.in/ns/extensions/units#> .
 
+
+<urn:saldev:unit_ohm>  a units:Unit ; rdfs:label "ohms"      ; units:symbol "ohm" ; units:render "%f ohm" .
+<urn:saldev:unit_kohm> a units:Unit ; rdfs:label "kilohms"   ; units:symbol "k"   ; units:render "%f k" .
+<urn:saldev:unit_nf>   a units:Unit ; rdfs:label "nanofarads" ; units:symbol "nF" ; units:render "%f nF" .
+<urn:saldev:unit_pf>   a units:Unit ; rdfs:label "picofarads" ; units:symbol "pF" ; units:render "%f pF" .
+<urn:saldev:unit_uf>   a units:Unit ; rdfs:label "microfarads"; units:symbol "uF" ; units:render "%f uF" .
+<urn:saldev:unit_v>    a units:Unit ; rdfs:label "volts"      ; units:symbol "V"  ; units:render "%f V" .
+<urn:saldev:unit_na>   a units:Unit ; rdfs:label "nanoamps"   ; units:symbol "nA" ; units:render "%f nA" .
+<urn:saldev:unit_mh>   a units:Unit ; rdfs:label "millihenry" ; units:symbol "mH" ; units:render "%f mH" .
+<urn:saldev:unit_cm2>  a units:Unit ; rdfs:label "sq cm"      ; units:symbol "cm2"; units:render "%f cm2" .
+<urn:saldev:unit_vus>  a units:Unit ; rdfs:label "volts per microsecond" ; units:symbol "V/us" ; units:render "%f V/us" .
+<urn:saldev:unit_turn> a units:Unit ; rdfs:label "turns"      ; units:symbol "t"  ; units:render "%f turns" .
+<urn:saldev:unit_ps>   a units:Unit ; rdfs:label "per second" ; units:symbol "/s" ; units:render "%f /s" .
+
 <urn:saldev:otrwavelab_v2_nogui>
     lv2:optionalFeature urid:map ;
     a lv2:Plugin , lv2:EQPlugin ;
@@ -86,6 +100,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 10 ; lv2:symbol "rf_k" ; lv2:name "R6 Feedback (kohm)" ;
     lv2:default 51 ; lv2:minimum 1 ; lv2:maximum 1000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Fixed part of the feedback resistor. Sets the gain floor with the drive pot at zero."
 ] ,
@@ -94,6 +109,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 11 ; lv2:symbol "rdrv_k" ; lv2:name "VR1 Drive pot (kohm)" ;
     lv2:default 500 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Full-scale value of the drive pot in series with R6."
 ] ,
@@ -102,6 +118,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 12 ; lv2:symbol "r4_k" ; lv2:name "R5 to ground (kohm)" ;
     lv2:default 4.7 ; lv2:minimum 0.01 ; lv2:maximum 1000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "With C3 sets the 720 Hz corner and, with R6, the peak gain."
 ] ,
@@ -110,6 +127,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 13 ; lv2:symbol "c3_nf" ; lv2:name "C3 to ground (nF)" ;
     lv2:default 47 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    units:unit <urn:saldev:unit_nf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "The Tube Screamer's defining part: 1/(2*pi*R5*C3) is the corner below which the stage does not amplify, so bass never reaches the diodes."
 ] ,
@@ -118,6 +136,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 14 ; lv2:symbol "c4_pf" ; lv2:name "C4 feedback (pF)" ;
     lv2:default 51 ; lv2:minimum 0.1 ; lv2:maximum 100000 ;
+    units:unit <urn:saldev:unit_pf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Across the feedback resistor. Rolls the stage off above 1/(2*pi*Rf*C4)."
 ] ,
@@ -126,6 +145,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 15 ; lv2:symbol "r8_k" ; lv2:name "R8 post-clip (kohm)" ;
     lv2:default 1 ; lv2:minimum 0.001 ; lv2:maximum 1000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "With C5, the first-order stand-in for the TS tone/level section. Raising the corner brings back the harshness this was added to remove."
 ] ,
@@ -134,6 +154,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 16 ; lv2:symbol "c5_nf" ; lv2:name "C105 tone-stage LPF (nF)" ;
     lv2:default 220 ; lv2:minimum 0.001 ; lv2:maximum 10000 ;
+    units:unit <urn:saldev:unit_nf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "C105 on the Ibanez factory schematic MP-D01201A. With R107 (r8_k) at 1K this is the passive low-pass ahead of the tone stage: 0.22uF corners at 723 Hz, the Tube Screamer roll-off that tames the harsh overtones before the tone stage boosts the upper mids back. It was 47nF here, cornering at 3386 Hz with nothing restoring the mids, which is what made the clipper sound harsh and naked. Set it to 47 for the old voice."
 ] ,
@@ -142,6 +163,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 17 ; lv2:symbol "d_is_na" ; lv2:name "D1/D2 sat current (nA)" ;
     lv2:default 2.52 ; lv2:minimum 1e-06 ; lv2:maximum 100000 ;
+    units:unit <urn:saldev:unit_na> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Diode saturation current. 2.52 nA is a 1N4148; larger values clip earlier and softer, smaller ones later and harder. Try 20 for germanium or 0.01 for a LED-ish knee."
 ] ,
@@ -158,6 +180,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 19 ; lv2:symbol "op_gbw_mhz" ; lv2:name "IC1 gain-bandwidth (MHz)" ;
     lv2:default 3 ; lv2:minimum 0.01 ; lv2:maximum 100 ;
+    units:unit units:mhz ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Op-amp gain-bandwidth product. 3 MHz is a JRC4558. Only has an effect while Real Op-Amp is on."
 ] ,
@@ -165,6 +188,7 @@ lv2:port
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 20 ; lv2:symbol "op_slew" ; lv2:name "IC1 slew rate" ;
+        units:unit <urn:saldev:unit_vus> ;
     lv2:default 1 ; lv2:minimum 0.001 ; lv2:maximum 1000 ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Volts per microsecond, emerging from the input stage's current limit into the compensation cap. 1 V/us is a JRC4558. At 176 kHz one sample is 5.7 us, so stock slew can never engage; drop it near 0.05 to hear it."
@@ -174,6 +198,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 21 ; lv2:symbol "op_rail" ; lv2:name "IC1 rail (V)" ;
     lv2:default 0.5 ; lv2:minimum 0.05 ; lv2:maximum 20 ;
+    units:unit <urn:saldev:unit_v> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Usable output swing. 3.5 V corresponds to a 9 V battery, but the diodes clamp near 0.7 V, so at 3.5 the op-amp is never reached and REAL IC does nothing audible. Baked at 0.5 V, where the op-amp and not the diodes is the clipper. NOTE: 0.0 baked this into the DSP and the GUI but left 3.5 in its .ttl, so a host applying .ttl defaults on load silently restored the inaudible value. Fixed here."
 ] ,
@@ -182,6 +207,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 22 ; lv2:symbol "rt_k" ; lv2:name "Treble pot (kohm)" ;
     lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Fender FMV treble pot."
 ] ,
@@ -190,6 +216,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 23 ; lv2:symbol "rb_k" ; lv2:name "Bass pot (kohm)" ;
     lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Fender FMV bass pot."
 ] ,
@@ -198,6 +225,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 24 ; lv2:symbol "rm_k" ; lv2:name "Mid pot (kohm)" ;
     lv2:default 10 ; lv2:minimum 0.1 ; lv2:maximum 1000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Fender FMV mid pot. The Wide Mid switch multiplies this by 2.5."
 ] ,
@@ -206,6 +234,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 25 ; lv2:symbol "rs_k" ; lv2:name "Slope resistor (kohm)" ;
     lv2:default 100 ; lv2:minimum 1 ; lv2:maximum 5000 ;
+    units:unit <urn:saldev:unit_kohm> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Sets how the treble branch loads the rest of the stack. The single most character-defining resistor in a Fender stack."
 ] ,
@@ -214,6 +243,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 26 ; lv2:symbol "c1_pf" ; lv2:name "Treble cap (pF)" ;
     lv2:default 250 ; lv2:minimum 1 ; lv2:maximum 100000 ;
+    units:unit <urn:saldev:unit_pf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Blackface uses 250 pF. Larger drops the treble corner and thickens everything."
 ] ,
@@ -222,6 +252,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 27 ; lv2:symbol "c2_nf" ; lv2:name "Bass cap (nF)" ;
     lv2:default 100 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    units:unit <urn:saldev:unit_nf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Blackface uses 0.1 uF."
 ] ,
@@ -230,6 +261,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 28 ; lv2:symbol "c3f_nf" ; lv2:name "Mid cap (nF)" ;
     lv2:default 47 ; lv2:minimum 0.1 ; lv2:maximum 10000 ;
+    units:unit <urn:saldev:unit_nf> ;
     lv2:portProperty pprop:logarithmic ;
     rdfs:comment "Blackface uses 0.047 uF."
 ] ,
@@ -263,10 +295,12 @@ lv2:port
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 33 ; lv2:symbol "amp_drive" ; lv2:name "Amp Drive (dB)" ;
+        units:unit units:db ;
         lv2:default 12.0 ; lv2:minimum -20.0 ; lv2:maximum 40.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 34 ; lv2:symbol "amp_master" ; lv2:name "Amp Master (dB)" ;
+        units:unit units:db ;
         lv2:default -34.0 ; lv2:minimum -60.0 ; lv2:maximum 12.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -276,21 +310,25 @@ lv2:port
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 36 ; lv2:symbol "amp_area" ; lv2:name "Core Area (cm2)" ;
+        units:unit <urn:saldev:unit_cm2> ;
         lv2:default 6.0 ; lv2:minimum 0.25 ; lv2:maximum 20.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 37 ; lv2:symbol "amp_turns" ; lv2:name "Primary Turns" ;
+        units:unit <urn:saldev:unit_turn> ;
         lv2:portProperty lv2:integer ;
         lv2:default 3000 ; lv2:minimum 100 ; lv2:maximum 20000
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 38 ; lv2:symbol "amp_rk" ; lv2:name "Cathode R (ohm)" ;
-        lv2:default 139.0 ; lv2:minimum 25.0 ; lv2:maximum 2000.0 ;
-        rdfs:comment "Shared cathode resistor for the pair. Half the single-ended value, because both tubes' standing current flows through it."
+        lv2:default 330.0 ; lv2:minimum 25.0 ; lv2:maximum 2000.0 ;
+    units:unit <urn:saldev:unit_ohm> ;
+        rdfs:comment "Shared cathode resistor for the pair. Half the single-ended value, because both tubes' standing current flows through it. Raised 139 -> 330 in 0.2 when the tubes became real pentodes: a pentode's standing current is set by the screen rather than the plate, so 139 idled the pair at 125 mA and 18.9 W of plate dissipation against the 6V6's 12 W maximum. 330 gives 69 mA, which is the GE sheet ET-T914's own push-pull AB1 idle of 70 mA, at 10.3 W plate and 0.97 W screen (max 2.0)."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 39 ; lv2:symbol "amp_vpp" ; lv2:name "B+ (V)" ;
-        lv2:default 350.0 ; lv2:minimum 100.0 ; lv2:maximum 600.0
+        units:unit <urn:saldev:unit_v> ;
+        lv2:default 359.0 ; lv2:minimum 100.0 ; lv2:maximum 600.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 40 ; lv2:symbol "amp_hyst" ; lv2:name "Core Hysteresis" ;
@@ -299,6 +337,7 @@ lv2:port
     ] , [
         a lv2:OutputPort , lv2:ControlPort ;
         lv2:index 41 ; lv2:symbol "amp_flux" ; lv2:name "Core Flux (% sat)" ;
+        units:unit units:pc ;
         lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 200.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -315,33 +354,40 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 44 ; lv2:symbol "pre_drive" ; lv2:name "Preamp Drive (dB)" ;
         lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 30.0 ;
+    units:unit units:db ;
         rdfs:comment "Level into the grid. The stage biases at -1.234 V, so drive past about +2 dBV starts pulling grid current and the bias shifts -- which is the real blocking behaviour, not a fault."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 45 ; lv2:symbol "pre_trim" ; lv2:name "Preamp Trim (dB)" ;
         lv2:default -35.0 ; lv2:minimum -60.0 ; lv2:maximum 0.0 ;
+    units:unit units:db ;
         rdfs:comment "Level out of the plate. The stage's small-signal gain is 56.2x (35.0 dB), so -35 dB is unity through it."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 46 ; lv2:symbol "pre_rp" ; lv2:name "Preamp Plate R (kohm)" ;
+        units:unit <urn:saldev:unit_kohm> ;
         lv2:default 100.0 ; lv2:minimum 10.0 ; lv2:maximum 470.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 47 ; lv2:symbol "pre_rk" ; lv2:name "Preamp Cathode R (ohm)" ;
+        units:unit <urn:saldev:unit_ohm> ;
         lv2:default 1500.0 ; lv2:minimum 100.0 ; lv2:maximum 20000.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 48 ; lv2:symbol "pre_ck" ; lv2:name "Preamp Bypass (uF)" ;
         lv2:default 25.0 ; lv2:minimum 0.0 ; lv2:maximum 250.0 ;
+    units:unit <urn:saldev:unit_uf> ;
         rdfs:comment "Cathode bypass. Shrinking it un-bypasses the low end first, which is the classic way a stage is voiced thinner."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 49 ; lv2:symbol "pre_vpp" ; lv2:name "Preamp B+ (V)" ;
+        units:unit <urn:saldev:unit_v> ;
         lv2:default 250.0 ; lv2:minimum 50.0 ; lv2:maximum 450.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 50 ; lv2:symbol "pre_rl" ; lv2:name "Preamp Load (kohm)" ;
         lv2:default 220.0 ; lv2:minimum 10.0 ; lv2:maximum 2000.0 ;
+    units:unit <urn:saldev:unit_kohm> ;
         rdfs:comment "Lumped stand-in for what the plate drives. It is a control port because it is a lumped value, not a coupled solve with the tone stack -- stated rather than implied."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -353,6 +399,7 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 52 ; lv2:symbol "mid_fix" ; lv2:name "Fixed Mid R (kohm)" ;
         lv2:default 6.8 ; lv2:minimum 1.0 ; lv2:maximum 47.0 ;
+    units:unit <urn:saldev:unit_kohm> ;
         rdfs:comment "The blackface mid resistor. Only in circuit when Stack is set to Blackface."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -362,6 +409,7 @@ lv2:port
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 54 ; lv2:symbol "vol_pot" ; lv2:name "Volume Pot (kohm)" ;
+        units:unit <urn:saldev:unit_kohm> ;
         lv2:default 1000.0 ; lv2:minimum 50.0 ; lv2:maximum 2000.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -373,18 +421,20 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 56 ; lv2:symbol "bright_pf" ; lv2:name "Bright Cap (pF)" ;
         lv2:default 120.0 ; lv2:minimum 10.0 ; lv2:maximum 1000.0 ;
+    units:unit <urn:saldev:unit_pf> ;
         rdfs:comment "120 pF is the value usually quoted for a blackface volume pot. It is a control port so it can be corrected against the schematic without a rebuild."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 57 ; lv2:symbol "grid_leak" ; lv2:name "Wiper Load (kohm)" ;
         lv2:default 1000.0 ; lv2:minimum 50.0 ; lv2:maximum 10000.0 ;
+    units:unit <urn:saldev:unit_kohm> ;
         rdfs:comment "What the wiper drives -- the next stage's grid leak. It sets how hard the pot is loaded, and therefore how much the bright cap does."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 58 ; lv2:symbol "pre_os" ; lv2:name "V1a Oversample 4x" ;
         lv2:portProperty lv2:toggled ;
         lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
-        rdfs:comment "Triode oversampling: ON = 4x, OFF = 2x. Not a tone control -- the harmonic content is IDENTICAL at every ratio, and all this changes is the inharmonic fold-back. Measured alias relative to the fundamental (bin-centred unwindowed FFT, probe 3000.73 Hz), triode alone: at drive 1.0 both ratios give -154 dB; at 2.0 it is -131.8 dB at 4x against -79.3 at 2x; at 8.0, -67.0 against -44.2. So 2x is transparent for normal playing and degrades only when the stage is pushed hard, where -44.2 dB approaches the -39.8 dB that 1x produced -- the paper-tearing sound this stage was reported for. 1x is no longer offered for that reason. OFF costs 82.1% of a 256-frame block against 91.4% for ON, so it is the headroom setting; turn it ON when leaning on the preamp drive. The clipper is always 4x and is unaffected: at 2x it aliases at -37 dB, diode clipping throwing off far more high-frequency content than a triode."] , [
+        rdfs:comment "Triode oversampling: ON = 4x, OFF = 2x. Not a tone control -- the harmonic content is IDENTICAL at every ratio, and all this changes is the inharmonic fold-back. Measured alias relative to the fundamental (bin-centred unwindowed FFT, probe 3000.73 Hz), triode alone: at drive 1.0 both ratios give -154 dB; at 2.0 it is -131.8 dB at 4x against -79.3 at 2x; at 8.0, -67.0 against -44.2. So 2x is transparent for normal playing and degrades only when the stage is pushed hard, where -44.2 dB approaches the -39.8 dB that 1x produced -- the paper-tearing sound this stage was reported for. 1x is no longer offered for that reason. OFF costs 82.1% of a 256-frame block against 91.4% for ON, so it is the headroom setting; turn it ON when leaning on the preamp drive. The clipper is always 4x and is unaffected by this switch. Its own aliasing was finally measured on 2026-08-15, having only ever been recorded at 2x (-37 dB): at 4x, probe 3000.73 Hz at -6 dBFS, the worst alias line is -64.6 dB at drive 0.30 and -58.3 dB at 0.99 -- far outside what the rest of the plugin holds, and inharmonic, so on a chord it beats against the real partials and modulates as the note decays. Antiderivative anti-aliasing in ts.h is switched ON as of that date and takes it to -75.1 dB for 1.5% more CPU, against 60% for 8x. Diode clipping simply throws off far more high-frequency content than a triode does."] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 59 ; lv2:symbol "tone" ; lv2:name "TS Tone" ;
     lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
@@ -405,21 +455,25 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 62 ; lv2:symbol "spk_znom" ; lv2:name "Cab Impedance (ohm)" ;
     lv2:default 8.0 ; lv2:minimum 2.0 ; lv2:maximum 32.0 ;
+    units:unit <urn:saldev:unit_ohm> ;
     rdfs:comment "The nominal impedance of the cabinet plugged in. The transformer ratio is fixed at the 8 ohm design point, so this is a genuine mismatch control: a 16 ohm cab on an 8 ohm tap really does reflect 8400 ohm to the plates rather than 4200, and really does change the load line. Mismatching is a thing players do on purpose."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 63 ; lv2:symbol "spk_fs" ; lv2:name "Cone Resonance (Hz)" ;
     lv2:default 75.0 ; lv2:minimum 30.0 ; lv2:maximum 200.0 ;
+    units:unit units:hz ;
     rdfs:comment "Driver free-air resonance. Sets where the impedance peak sits, and therefore where the amp has the most gain and the least damping. Also retunes the cabinet model, since it is the same driver: the box corner tracks it at 1.18x to 1.35x depending on the cabinet chosen. Guitar 12in drivers sit between 65 and 100 Hz; a small speaker in a practice combo is higher."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 64 ; lv2:symbol "spk_re" ; lv2:name "Voice Coil Re (ohm)" ;
     lv2:default 6.9 ; lv2:minimum 2.0 ; lv2:maximum 20.0 ;
+    units:unit <urn:saldev:unit_ohm> ;
     rdfs:comment "Voice coil DC resistance, the floor of the impedance curve. On a nominal 8 ohm driver it measures near 6.9; the nominal figure is a marketing average, not a measurement."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 65 ; lv2:symbol "spk_le" ; lv2:name "Voice Coil Le (mH)" ;
     lv2:default 0.68 ; lv2:minimum 0.05 ; lv2:maximum 5.0 ;
+    units:unit <urn:saldev:unit_mh> ;
     rdfs:comment "Voice coil inductance -- the rise in impedance above 1 kHz, and with it the extra top-end gain the power stage develops there. Raising it makes the amp brighter and less damped in the treble."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -449,16 +503,19 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 69 ; lv2:symbol "mic_dist" ; lv2:name "Mic Distance (cm)" ;
     lv2:default 2.5 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
+    units:unit units:cm ;
     rdfs:comment "Distance from the baffle. Two things happen as it grows: proximity bass falls away, and the response crosses from the driver's near field into its far field, where the rigid-piston directivity finally applies. That crossover is at the Rayleigh distance and so happens at a different distance for every frequency."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 70 ; lv2:symbol "mic_axis" ; lv2:name "Mic Offset (cm)" ;
     lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
+    units:unit units:cm ;
     rdfs:comment "Where across the cone the mic sits: 0 is the dust cap, 12.5 is the surround. This is the control that matters most and the reason the cabinet is modelled rather than sampled. Measured, dust cap to rim at one inch: 15 dB of swing at 1.6 kHz and 17 dB at 3.2 kHz, with less than 1 dB of change below 320 Hz. Bright and aggressive in the middle, dark and thick at the edge, continuously."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 71 ; lv2:symbol "mic_angle" ; lv2:name "Mic Angle (deg)" ;
     lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 90.0 ;
+    units:unit units:degree ;
     rdfs:comment "Tilting the microphone off its own axis, which is separate from where it sits: the cabinet's directivity depends on the geometry, the capsule's on where it is pointed. Angling a bright mic away is the standard trick for taking the edge off without losing the close-mic weight."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -469,11 +526,13 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 73 ; lv2:symbol "cab_lowcut" ; lv2:name "Cab Low Cut (Hz)" ;
     lv2:default 70.0 ; lv2:minimum 20.0 ; lv2:maximum 500.0 ;
+    units:unit units:hz ;
     rdfs:comment "High-pass folded into the impulse response, so it costs nothing extra to run. Baked into the same curve as everything else rather than applied as a separate filter afterwards."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 74 ; lv2:symbol "cab_highcut" ; lv2:name "Cab High Cut (Hz)" ;
     lv2:default 18000.0 ; lv2:minimum 1000.0 ; lv2:maximum 20000.0 ;
+    units:unit units:hz ;
     rdfs:comment "Low-pass folded into the impulse response. The cone's own cliff above 5 kHz already does most of this; the control is here for taming a bright mic without moving it. Default raised 12000 -> 18000 on 2026-08-11: at 12k this was a second-order low-pass stacked on top of the driver cliff (4.8 kHz, order 3.2), the near-field cone loss and the mic's own top, and it was removing air that nothing else was going to put back."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -484,6 +543,7 @@ lv2:port
     a lv2:OutputPort , lv2:ControlPort ;
     lv2:index 76 ; lv2:symbol "solver_nc" ; lv2:name "Solver Non-convergences /s" ;
     lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1000000.0 ;
+    units:unit <urn:saldev:unit_ps> ;
     rdfs:comment "Health readout, not a control. The number of samples per second in which a Newton solve hit its iteration cap and was used unconverged, summed over the clipper, the triode and the power stage. Every stage has counted this since it was written and nothing ever read the counter, so a solver in trouble was invisible and had to be inferred from CPU symptoms. Zero is healthy; measured 5 non-convergences in 12 million samples of guitar through the triode. A number that climbs means the tolerance, the step limiter or the warm start is failing for the signal being played, and that is a real bug rather than a load problem."
 ] , [
     a lv2:OutputPort , lv2:ControlPort ;
@@ -501,4 +561,67 @@ lv2:port
     lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     lv2:portProperty lv2:toggled ;
     rdfs:comment "A low shelf and a soft saturator at the very end of the chain, after the cabinet. The Tube Screamer is a bass-cut pedal by design -- C3 into the inverting leg high-passes the signal before the clipper sees it -- so the drive it adds arrives with the bottom already gone, which through a 1x12 reads as thin. This puts it back where it went missing rather than in front of the pedal. Fixed at a shelf reaching +10.68 dB, its midpoint at 125 Hz with slope S = 0.3, into a rational soft clip at k = 0.31. That slope is deliberately gentle: it is still returning +2 dB at 400 Hz and +0.7 dB at 800, so it lifts the whole bottom of the amp instead of a band of it. The saturator is mostly acting as a compressor at this setting -- 0.3 dB at a tenth of full scale, 1.3 dB at half -- which stops the boosted bottom swamping the transient it is meant to support, and it also lifts the level by 2.4 dB, which is not normalised away because a booster that is level-matched is a tone control. Oversampled 2x: at 1x the shaper measured -41 dB of aliasing on a full-scale 6 kHz sine, which the cabinet's own HF cliff would normally never let happen but CABINET is a switch. Costs nothing at all when off, which is how it ships."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 80 ; lv2:symbol "amp_rht" ; lv2:name "Supply Resistance (ohm)" ;
+    lv2:default 130.0 ; lv2:minimum 1.0 ; lv2:maximum 3000.0 ;
+    units:unit <urn:saldev:unit_ohm> ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "Everything between the raw rail and B+: the rectifier's own resistance plus whatever the power transformer contributes. The default 130 is the GZ34 alone, derived from the Philips sheet's choke-input table -- with a choke and no external series resistance the ideal DC is 0.9 times Vrms, so the shortfall is the tube, and six operating points from 2x300 to 2x550 give 120 to 156 ohm. Add the transformer's share on top; it is amp-specific and appears in no datasheet, and 400 total is a reasonable Deluxe. Raising this both LOWERS B+ and makes it sag more under load, which is the trade a rectifier choice really is. Measured on this stage: the pair draws 71 mA at idle and 89 mA at full signal, so at 130 ohm B+ sags 2.3 V and at 900 (a 5Y3-ish tweed supply) about 16 V. That is a small effect here by design of the amp, not of the model -- a Deluxe runs close to class A and a 22 mA current swing cannot sag a supply much. Sag is a tweed and 6L6 phenomenon."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 81 ; lv2:symbol "amp_cht" ; lv2:name "Reservoir (uF)" ;
+    lv2:default 16.0 ; lv2:minimum 1.0 ; lv2:maximum 500.0 ;
+    units:unit <urn:saldev:unit_uf> ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "First filter capacitor, after the rectifier and before the screen dropper. 16 uF is the AB763 value. With the supply resistance it sets how fast B+ recovers from a transient: the time constant is the capacitor against the stage's own draw, about 60 ms at the default, which is the region where a supply is felt as bloom rather than heard as a level change. Larger stiffens it."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 82 ; lv2:symbol "amp_rload" ; lv2:name "OT Primary (ohm, p-p)" ;
+    lv2:default 4200.0 ; lv2:minimum 500.0 ; lv2:maximum 20000.0 ;
+    units:unit <urn:saldev:unit_ohm> ;
+    lv2:portProperty pprop:logarithmic ;
+    rdfs:comment "The load the output transformer presents across the FULL primary, plate to plate. This is the load line, and it matters more to the voice than the rectifier does. With REACTIVE off it is this resistor exactly; with it on, the speaker model is reflected through the same impedance. 4200 is what the amp shipped with. The GE 6V6 sheet quotes 10000 plate-to-plate for push-pull AB1 at 250 V (10 W at 5% THD) and 8000 at 285 V (14 W); a 5E3 tweed Deluxe is about 8000. Lowering it asks the tubes for more current and less voltage swing, which clips earlier and harder; raising it does the opposite. It was fixed at 4200 until 0.2 and was the biggest thing standing between this stage and a tweed voice."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 83 ; lv2:symbol "amp_tri" ; lv2:name "Triode Connection" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Straps each screen to its own plate, which is what a triode/pentode switch does on a real amp and what Mesa, Marshall and Hiwatt put on a front panel. OFF is the beam pentode 0.2 models from the GE sheet: about three times the power, a harder edge, and a plate the current does not follow. ON is the 6V6's triode curve, which that sheet gives its own column for -- mu 9.8, plate resistance 1960 ohm, transconductance 5000 micromhos, 49.5 mA at 250 V and -12.5 V -- and which is exactly the tube Wave Lab 0.1 shipped. So this is not an approximation of the pentode with its screen tied down; it is the other validated device. Note the bias wants moving with it: 0.1 ran a 139 ohm cathode resistor, and 0.2 runs 330 because a pentode\'s standing current is set by its screen. Switch to triode without lowering amp_rk and the pair idles cold."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 84 ; lv2:symbol "amp_nfb" ; lv2:name "Negative Feedback" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 0.3 ;
+    rdfs:comment "Global negative feedback, the loop a blackface takes from the output transformer back to the phase inverter. Fraction of the primary differential voltage returned to the drive; it is stamped straight into the source rows and solved exactly, so there is no unit delay in the loop and no extra Newton port. 0 is what 0.1 and 0.2 shipped with -- no loop at all -- and 0.09 gives 7.4 dB of gain reduction, which is blackface territory. What makes it worth having is that the loop encloses the SPEAKER: with REACTIVE on, the reduction measures -16.3 dB at 80 Hz near the driver resonance and -7.0 dB at 400 Hz where the impedance is lowest, so damping is frequency dependent and the amp lets the cone move exactly where a real one does. Raising it tightens and quietens; the character change is not a tone control, it is the amp caring more about what the speaker is doing. Note the sign matters and announces itself if wrong -- feedback stamped backwards raises gain instead of lowering it, +17.5 dB at 80 Hz."
+] , [
+    a lv2:OutputPort , lv2:ControlPort ;
+    lv2:index 85 ; lv2:symbol "tbl_miss" ; lv2:name "Clipper Table Misses /s" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1000000.0 ;
+    units:unit <urn:saldev:unit_ps> ;
+    rdfs:comment "Readout, not a control, and NOT an error. The TS-808 clipper solves its nullor from a 4096-point table covering +/-8 V, which is a 3x margin over the widest span measured on a real DI. Driven past that the stage falls back to the exact scalar Newton, so the answer stays right and only the cost changes; this counts how often per second that happens. It is here because it was worth having and nothing could read it: during the 2026-08-15 fizz investigation the counter had to be instrumented by hand to eliminate the table as a suspect, and it read zero at every drive. A number that climbs means the clipper is being fed harder than its table was built for, which is worth knowing before it is worth fixing."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 86 ; lv2:symbol "ts_level" ; lv2:name "TS Level" ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The Tube Screamer's OWN output pot, and until 2026-08-15 it did not exist. On the factory drawing MP-D01201A it is pin 7 through C107 (1uF) and R111 (1K) into a 100K linear pot whose wiper drives Q103, the output buffer. It was transcribed in a comment in ts.h and never built, so the panel knob marked LEVEL was actually the tone stack's makeup gain (port 5) -- which is why it went on working with the clipper switched out, as a user noticed. This one is inside the pedal, so it does nothing when the pedal is bypassed, which is the point. Modelled as a scalar rather than stamped into the network on purpose: the wiper drives an emitter follower we do not model, so in the real pedal the pot is unloaded, and stamping it would let our tone stack load it in exactly the way that buffer exists to prevent. R111 in series costs 0.086 dB and is included; C107 into 100K corners at 1.6 Hz and is not. Default 1.0 is the pot wide open, which is the voice 0.1 and 0.2 shipped, so this control only ever takes level away."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 87 ; lv2:symbol "amp_presence" ; lv2:name "Presence" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Shunts the feedback divider's tap to ground through a capacitor, so less comes back as frequency rises and the top lifts. That is what a Fender presence control is, and it is worth saying that an AB763 Deluxe Reverb does NOT have one -- it is a Twin and Bassman fitting, offered here rather than modelled from this amp. It only does anything when amp_nfb is non-zero, which is physical: no loop, no presence. The tap has its own node so this is a real component and not a filter bolted onto the loop. 0..1 maps to 0..2.2uF, and the top of that range is where it stays a PRESENCE control -- measured, 0.47uF gives +4.3 dB at 6 kHz and nothing below 1.5 kHz, 1.5uF gives +9.7 at 6 kHz and +2.2 at 1.5 kHz, while 15uF lifts even 100 Hz by 2.4 dB and is simply undoing the feedback. Default 0."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 88 ; lv2:symbol "os_hi" ; lv2:name "Oversample 8x" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "Runs the shared oversampled region -- the TS clipper, and the V1a triode when it is at 4x -- at 8x instead. NOT A TONE CONTROL: the harmonic content is identical at every ratio and the only thing that changes is inharmonic fold-back, which is why this is the surgical option rather than a filter. It exists because 4x is not enough when the stages are leaned on. Measured with an incommensurate probe, worst alias line, V1a alone: at pre_drive 20 dB, -80.6 at 4x against -107.5 at 8x; at 25 dB, -65.5 against -92.5; at 30 dB, -54.7 against -74.9. That -54.7 is well past the -39.8 this bundle already calls paper cracking, and it was reported as a hiss audible on the clipper AND the triode -- the tell, since they share the region. Costs about 48% of the whole plugin, which is why it is a switch and not a default: it buys nothing when the stages are not being pushed."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 89 ; lv2:symbol "amp_os" ; lv2:name "Power Amp Oversample" ;
+        lv2:scalePoint [ rdfs:label "Base rate" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "2x" ; rdf:value 1 ] ;
+        lv2:scalePoint [ rdfs:label "4x" ; rdf:value 2 ] ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "0 = base rate, 1 = 2x, 2 = 4x for the power stage and its transformer core. amp_pp.h has always said oversampling this stage buys nothing, on the strength of a RESIDUAL comparison that read -9.32 dB identically at 1x, 2x and 4x. That conclusion is wrong and the identical readings were the clue: a null test cannot measure aliasing. Measured with an incommensurate probe, worst alias line, power stage alone: at amp_drive 12 dB it is -91.8 and fine, at 24 dB -82.7, at 36 dB -39.8 which is exactly the figure this bundle calls paper cracking, and at 44 dB -21.7. The pentode is worse than the triode connection at every drive because its sharper knee throws off more high-order content to fold. What the ratios buy, and the returns diminish sharply: at 36 dB, -39.8 base, -65.8 at 2x, -77.9 at 4x; at 44 dB, -21.7, -51.5, -61.5. Cost on the whole plugin: +46% for 2x and +131% for 4x, because this stage alone is 54% of it. 2x is the one to reach for; 4x is there for extremes and still does not reach -67 at 44 dB, where the honest answer is less drive or the TRIODE switch. NOTE this is unlike os_hi: the power stage has reactive state -- the transformer core, the cathode bypass, the speaker -- so oversampling re-discretises those too and the harmonics move by up to 0.27 dB. The oversampled answer is the more accurate one, but it is not identical, which os_hi's is."
 ] .

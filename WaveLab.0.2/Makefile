@@ -84,5 +84,36 @@ install-nogui: nogui
 	@echo "installed to ~/.lv2/$(NOGUI_BUNDLE) at $$(date +%H:%M:%S)"
 	@echo "      shows up as \"On The Road Wave Lab 0.2 NO GUI\""
 
+# ---------------------------------------------------------------- CLAP -----
+#
+# The CLAP sources were written for the macOS port and had never been built
+# on Linux. They are built here for one reason: REAPER's generic (no-GUI)
+# parameter panel can only be TYPED INTO for formats that expose a
+# value<->text conversion, and LV2 has no such call anywhere in the spec --
+# units:unit lets a host render a number, but nothing lets it parse one back.
+# CLAP has clap_plugin_params.text_to_value, so the numbers become editable.
+#
+# Same DSP object as the LV2 build, driven through the same vtable, and
+# claptest nulls the two bit-identically -- see the header of wavelab_clap.c.
+CLAP_BUNDLE = WaveLab_v2.clap
+CLAP_INC    = /home/reaper/BYOD/modules/clap-juce-extensions/clap-libs/clap/include
+
+$(CLAP_BUNDLE): wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
+                clap_params.inc ts.h amp_pp.h pre.h fir.h spk.h cab.h knob.h
+	@python3 mkclap_params.py
+	cc $(CFLAGS) -I$(CLAP_INC) $(GUI_CFLAGS) \
+	    wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
+	    -o $@ -shared $(GUI_LIBS) -lm
+
+clap: $(CLAP_BUNDLE)
+
+install-clap: clap
+	mkdir -p ~/.clap
+	@cp $(CLAP_BUNDLE) ~/.clap/.$(CLAP_BUNDLE).new && \
+	    mv -f ~/.clap/.$(CLAP_BUNDLE).new ~/.clap/$(CLAP_BUNDLE)
+	@echo "installed to ~/.clap/$(CLAP_BUNDLE) at $$(date +%H:%M:%S)"
+	@echo "      rescan CLAP in REAPER; parameters accept typed values"
+
 clean:
-	rm -f $(PLUG) $(GUI) $(NOGUI_PLUG) WaveLab_v2_nogui.ttl manifest_nogui.ttl
+	rm -f $(PLUG) $(GUI) $(NOGUI_PLUG) WaveLab_v2_nogui.ttl manifest_nogui.ttl \
+	      $(CLAP_BUNDLE)
