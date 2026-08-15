@@ -216,7 +216,10 @@ typedef struct {
 #define P_AMP_CHT    81     /* reservoir cap                              */
 #define P_AMP_RLOAD  82     /* OT primary, plate to plate                 */
 #define P_AMP_TRI    83     /* screens strapped to plates: 0.1's voice    */
-#define N_PORTS      84     /* was 75, which was wrong and unused: the ports
+#define P_AMP_NFB    84     /* global negative feedback                   */
+#define P_TBL_MISS   85     /* output: clipper table misses per second    */
+#define P_TS_LEVEL   86     /* the pedal's own LEVEL pot                  */
+#define N_PORTS      87     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
 /* One record per run() call, for the block log. */
@@ -235,6 +238,8 @@ typedef struct {
     const float* amp_cht;
     const float* amp_rload;
     const float* amp_tri;
+    const float* amp_nfb;
+    const float* ts_level;
     const float* drive;
     const float* clip_on;
     const float* real_op;
@@ -322,6 +327,9 @@ typedef struct {
     const float* amp_hyst;
     float*       amp_flux;          /* output: core flux, % of saturation */
     float*       solver_nc;         /* output: non-convergences per second */
+    float*       tbl_miss;          /* output: clipper table misses per s   */
+    long         tm_last;
+    float        tm_rate;
     float*       in_peak;           /* output: input level, linear peak     */
     float*       out_peak;          /* output: output level, linear peak    */
     double       in_pk, out_pk;     /* decayed peaks, for the meters        */
@@ -343,7 +351,7 @@ typedef struct {
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
     AmpStage     amp;
-    float        last_amp[15];      /* balance, area, turns, rk, vpp, hyst,
+    float        last_amp[16];      /* balance, area, turns, rk, vpp, hyst,
                                        the five speaker-load fields, then the
                                        supply's two -- MUST match ap[] below,
                                        which it did not when the supply was
@@ -733,6 +741,8 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_AMP_HYST:   p->amp_hyst   = (const float*)data; break;
         case P_AMP_FLUX:   p->amp_flux   = (float*)data; break;
         case P_SOLVER_NC:  p->solver_nc  = (float*)data; break;
+        case P_TBL_MISS:   p->tbl_miss   = (float*)data; break;
+        case P_TS_LEVEL:   p->ts_level   = (const float*)data; break;
         case P_IN_PEAK:    p->in_peak    = (float*)data; break;
         case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
@@ -740,6 +750,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_AMP_CHT:    p->amp_cht    = (const float*)data; break;
         case P_AMP_RLOAD:  p->amp_rload  = (const float*)data; break;
         case P_AMP_TRI:    p->amp_tri    = (const float*)data; break;
+        case P_AMP_NFB:    p->amp_nfb    = (const float*)data; break;
         case P_DIODE_LIFT: p->diode_lift = (const float*)data; break;
         default:
             if (port >= 10 && port < 10 + N_TWEAK)
@@ -960,6 +971,10 @@ static void run(LV2_Handle h, uint32_t n)
     float rop = 0.0f;
     if (lift > 0.5f) rop = 1.0f;
     if (dr != p->last_drive) { ts_rebuild(&p->ts, dr); p->last_drive = dr; }
+    /* The pedal's LEVEL pot. A scalar on the stage output, so it is set
+       straight in rather than going through the parts struct -- it changes
+       no matrix entry and must not trigger a refactor. */
+    p->ts.tlev = p->ts_level ? *p->ts_level : 1.0f;
     if (rop != p->last_rop) { ts_opamp(&p->ts, rop > 0.5f); p->last_rop = rop; }
 
     /* The notify port must be prepared even when nothing is sent, or the
@@ -978,7 +993,7 @@ static void run(LV2_Handle h, uint32_t n)
     const int amp_on = (p->amp_on && *p->amp_on > 0.5f);
     const double a_in  = pow(10.0, (p->amp_drive  ? *p->amp_drive  : 12.0f) / 20.0);
     const double a_out = pow(10.0, (p->amp_master ? *p->amp_master : -34.0f) / 20.0);
-    const float ap[15] = {
+    const float ap[16] = {
         p->amp_bal   ? *p->amp_bal   : 1.0f,
         p->amp_area  ? *p->amp_area  : 6.0f,
         p->amp_turns ? *p->amp_turns : 3000.0f,
@@ -993,7 +1008,8 @@ static void run(LV2_Handle h, uint32_t n)
         p->amp_rht   ? *p->amp_rht   : 130.0f,
         p->amp_cht   ? *p->amp_cht   : 16.0f,
         p->amp_rload ? *p->amp_rload : 4200.0f,
-        (p->amp_tri && *p->amp_tri > 0.5f) ? 1.0f : 0.0f
+        (p->amp_tri && *p->amp_tri > 0.5f) ? 1.0f : 0.0f,
+        p->amp_nfb   ? *p->amp_nfb   : 0.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);
@@ -1026,6 +1042,7 @@ static void run(LV2_Handle h, uint32_t n)
         q.cht = ap[12] * 1e-6;          /* uF -> F */
         q.rload = ap[13];               /* OT primary, plate to plate */
         q.tri   = (ap[14] > 0.5f);      /* triode-connected */
+        q.nfb   = ap[15];               /* global feedback  */
         p->amp.p = q;
         amp_rebuild(&p->amp);           /* clamps to the validated box */
         if (!p->amp_primed) amp_settle(p);
@@ -1310,6 +1327,23 @@ static void run(LV2_Handle h, uint32_t n)
 #endif
         }
         *p->solver_nc = p->nc_rate;
+    }
+
+    /* Clipper table misses, on the same one-second window and the same
+       re-baselining rule. NOT a failure: outside the table the stage falls
+       back to the exact scalar Newton, so the answer is right and only the
+       cost changes. What it tells you is that the clipper is being driven
+       past the +/-8 V the table covers, which was measured as a 3x margin
+       over a real DI. It counted zero through the whole fizz hunt, which is
+       how that suspect got eliminated, and nothing could read it. */
+    if (p->tbl_miss) {
+        const long tm = p->ts.tbl_miss;
+        if (tm < p->tm_last) p->tm_last = tm;
+        if (p->nc_win == 0) {                  /* the window just rolled */
+            p->tm_rate = (float)(tm - p->tm_last);
+            p->tm_last = tm;
+        }
+        *p->tbl_miss = p->tm_rate;
     }
 
     if (p->amp_flux) {

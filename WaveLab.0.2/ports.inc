@@ -85,5 +85,8 @@ static const PortDef PORTS[] = {
     { 81, "amp_cht", 'C', 16.000000f },
     { 82, "amp_rload", 'C', 4200.000000f },
     { 83, "amp_tri", 'C', 0.000000f },
+    { 84, "amp_nfb", 'C', 0.000000f },
+    { 85, "tbl_miss", 'C', 0.000000f },
+    { 86, "ts_level", 'C', 1.000000f },
 };
-#define N_PORTDEFS 84
+#define N_PORTDEFS 87

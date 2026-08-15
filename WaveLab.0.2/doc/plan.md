@@ -481,3 +481,124 @@ A 5E3 feel is a different AMP, not a different supply: 250 ohm shared
 cathode, no fixed bias, a 5Y3, and a smaller transformer. Every one of those
 is now a port, so it is a preset rather than code -- worth trying, and worth
 measuring before believing.
+
+## Phase 3 — negative feedback, DONE 2026-08-15
+
+New port `amp_nfb` (84). The loop a blackface takes from the output
+transformer back to the phase inverter, stamped straight into the two source
+rows and solved exactly -- no unit delay in the loop, no extra Newton port:
+
+```
+    V(IN)  = u + nfb*(V(A1) - V(A2))
+    V(INN) = -balance * ( u + nfb*(V(A1) - V(A2)) )
+```
+
+These are the only NON-RECIPROCAL entries in G, deliberately: feedback is a
+controlled source, and stamping the transposes too would make it a resistor
+from the output back to the input.
+
+**The sign is a plus, and getting it wrong announces itself.** The stage
+inverts -- a grid going positive pulls its plate down -- so V(A1)-V(A2) is
+already the opposite phase to u and the loop closes by ADDING. Stamped the
+other way it is POSITIVE feedback: gain rises instead of falling, +17.5 dB at
+80 Hz where the loop gain is highest. That was the first measurement and it
+caught it immediately.
+
+### Depth
+
+`nfb = 0.09` gives **7.4 dB** of gain reduction at 1 kHz, which is blackface
+territory (6-10 dB). Stable and finite at every value tried up to 0.30.
+
+### What it is actually for
+
+The loop encloses the SPEAKER, and spk.h was already in the network, so this
+came almost free. Response into the reactive load, normalised at the
+impedance minimum:
+
+```
+   Hz     no feedback   nfb 0.09    flattened by
+     55       +3.81        +2.74       -1.06 dB
+     75      +10.96        +3.81       -7.15      <- driver resonance
+     85      +13.43        +3.86       -9.57
+    100      +11.50        +3.57       -7.93
+    700       +0.00        +0.00        0.00      <- impedance minimum
+   3000       +6.33        +2.57       -3.76
+   6000       +9.74        +3.19       -6.56      <- voice coil inductance
+```
+
+Without the loop the amp's response FOLLOWS the speaker's impedance curve --
+13 dB of hump at resonance, 10 dB of rise at the top. With it, both collapse
+to about 3.5 dB. That is damping factor: the loop makes the stage behave like
+a voltage source rather than letting the cone do as it likes, and it is
+frequency dependent because the impedance is.
+
+### Default is 0, on purpose
+
+0.1 and 0.2 both shipped with no loop, and a default of 0.09 would change the
+voice of every existing session -- which is exactly the regression the
+pentode caused. Verified inert: 144000 samples, 0 differing at the default.
+Whether the shipped voice SHOULD have a loop is a listening decision, not a
+measuring one.
+
+### Still open
+
+The presence control. In an AB763 it is a cap and pot across the feedback
+divider, weakening the loop at high frequencies so the top comes back up. It
+needs one more node and an RC, and it should be measured the same way: the
+6 kHz row above is what it would move.
+
+## Phase 4 — the cheap wins, 2026-08-15
+
+### `cab_micpolar` — the mic angle is a control again
+
+It was under-modelled, and my first description of HOW was wrong. Measured
+absolutely rather than as a band ratio, the shipped model gave a correct
+cardioid PATTERN (-6.07 dB at 90 degrees, which is what a cardioid does) but
+almost no HF narrowing: 8 kHz at 90 degrees was only 2.4 dB darker than
+1 kHz, where a real 57 is nearer 10.
+
+The cause was one constant. `g = pat * (0.55 + 0.45*beam)` caps the HF loss
+at 0.55, i.e. -5.2 dB, no matter the angle. A real capsule gets MORE
+directional with frequency, so the floor has to fall with angle:
+
+```
+   fl   = 1 - S*sin^2(theta)          S = 0.85 dynamic/condenser, 0.34 ribbon
+   beam = cab_lp(f, 2300, 1.5)
+   g    = pat * (fl + (1-fl)*beam)
+```
+
+Fitted to a 57's published off-axis behaviour, absolute against on-axis:
+
+```
+   deg      1 kHz    8 kHz    target
+    45      -1.52    -5.26    -2.0 / -5.5
+    90      -6.31   -17.09    -6.0 / -16
+```
+
+Through the plugin the control now does what tilting a mic does -- darkens
+the top without touching the body:
+
+```
+   angle   200-800   800-2k    2-4k     4-8k
+      30     +0.06    -0.12    -0.58    -1.25
+      60     +0.17    -0.35    -1.90    -4.55
+      90     +0.23    -0.47    -2.64    -6.87
+```
+
+4-8 kHz moved 0.8 dB across the whole range before; it moves 6.9 now. Inert
+on axis, which is the default: 0 differing samples.
+
+### `tbl_miss` published
+
+New OUTPUT port (85). Not an error -- outside its +/-8 V table the clipper
+falls back to the exact scalar Newton, so only the cost changes -- but it
+says the stage is being driven past what the table was built for. It had to
+be instrumented by hand during the fizz hunt to eliminate the table as a
+suspect, and nothing could read it. Same one-second window and re-baselining
+as `solver_nc`, and excluded from preset storage like the other readouts.
+
+### `panel_purple` — still blocked, and not on me
+
+The fourth facing is installed and unreachable because there is no purple
+CABINET to pair it with, and a finish is a cabinet AND a facing together by
+design (see gui-artwork-2026-08-15.md). That needs artwork, not code.

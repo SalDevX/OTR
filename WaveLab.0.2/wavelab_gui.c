@@ -172,9 +172,37 @@
  * there -- and because without it the only way to reach the port is the
  * host's parameter list, which is where this control went missing once
  * already. */
-#define PWR_SW_X   (600 + CDX)
+#define NFB_SW_X   (560 + CDX)   /* the global feedback loop, in or out */
+#define PWR_SW_X   (660 + CDX)   /* screens strapped to the plates      */
 #define PWR_SW_Y   MODE_Y
 #define PWR_LBL_HIT 74
+/* What the switch dials in. 7.4 dB of gain reduction at 1 kHz, which is
+   blackface territory; the port itself stays continuous for anyone who wants
+   to sit between. */
+#define NFB_ON_VALUE 0.09f
+
+/* ---- the bass booster's switch, stacked over the MID switch ----------
+ * Centred on that switch's column. Only 44 px of panel above it, so this is
+ * the artwork switch rather than a bat toggle, with the name over the top.
+ * Its LED sits at MINI_Y + 9 = 124, and this clears it by 16 px. */
+#define BASS_SW_X  (AG_BLACK + (MINI_W - (int)SW_W) / 2)
+/* The two switches are one column and are centred on the knob row's axis
+   (KNOB_Y .. KNOB_Y+KNOB_D, centre 139) rather than each sitting where its
+   own kind usually does. BASS's label top and MID's caption baseline are
+   equidistant from that axis, with 20 px between the artwork switch and the
+   bat assembly below it. MID therefore hangs 18 px lower than the other bat
+   switches, which is deliberate -- it is in a column, they are in a row. */
+#define BASS_SW_Y  (GP_Y + 22)
+#define MID_SW_Y   (MINI_Y + 18)
+
+/* ---- tone stack trim -------------------------------------------------
+ * Port 5, which used to wear the pedal's LEVEL knob and went on working with
+ * the clipper switched out because it was never a pedal control at all: it
+ * is makeup for the passive FMV stack, which is always in circuit. It sits
+ * OUTSIDE the pedal plate now, in the 88 px the shortened plate freed. */
+#define TRIM_D     52
+#define TRIM_X     (MINIX(0) + MINI_W + 32)
+#define TRIM_Y     (KNOB_Y + 14)
 
 /* ---- preset banks ---------------------------------------------------
  * Deliberately NOT the voicing row. A voicing is a CIRCUIT -- component
@@ -220,12 +248,15 @@
 #define SC_H 120
 #define SCOPE_N 256
 
-enum { K_NUM, K_TOGGLE, K_KNOB, K_MINI };
+/* K_TRIM is a K_KNOB at TRIM_D instead of KNOB_D -- a small pot for a
+   set-and-forget gain, so it does not read as one of the playing controls. */
+enum { K_NUM, K_TOGGLE, K_KNOB, K_MINI, K_TRIM };
 /* miniature bat-handle toggle with an LED, as on the TSA15H front panel */
 #define MINI_W 62
 #define MINI_H 52
 /* knobs and boxes are both numeric; only toggles are not */
-#define IS_NUM(k) ((k) == K_NUM || (k) == K_KNOB)
+#define IS_NUM(k) ((k) == K_NUM || (k) == K_KNOB || (k) == K_TRIM)
+#define KDIA(k)   ((k) == K_TRIM ? TRIM_D : KNOB_D)
 enum { HIT_NONE, HIT_BOX, HIT_MINUS, HIT_PLUS };
 /* PANEL_PLATE is gone: the component plate was removed and its four
    speaker-load fields moved into the cab room, where the driver belongs. */
@@ -335,7 +366,12 @@ typedef struct {
    toggles -- a hole in a box rather than space between groups. What is left
    over now reads as the gap between the pedal and the amp, which is what it
    actually is: the amp's own controls start at AG_BASS = 612. */
-#define TSP_W   (MINIX(1) + MINI_W + 20 - TSP_X)
+/* Ends 20 px past the CLIPPER switch, not the BASS one. BASS moved out on
+   2026-08-16 because it is not a pedal control -- the port behind it is
+   the bass booster, which sits after the cabinet -- and the plate should
+   only enclose the pedal. What that frees, 494..582, is where the tone
+   stack TRIM went, and outside the plate is the honest place for it. */
+#define TSP_W   (MINIX(0) + MINI_W + 20 - TSP_X)
 #define TSP_H   141
 #define TSX(i)  (60 + CDX + (i) * 102)
 #define MINI_Y  (KNOB_Y + 18)
@@ -378,6 +414,7 @@ typedef struct {
    because the table underneath refers to it. */
 #define P_BASS_BOOST_UI 79
 #define P_AMP_TRI_UI    83   /* screens strapped to plates: 0.1's tube */
+#define P_AMP_NFB_UI    84   /* global negative feedback               */
 
 static const Ctl CTLS[] = {
 /* --- green panel: what you play with -------------------------------
@@ -393,18 +430,20 @@ static const Ctl CTLS[] = {
 /* the pedal */
 { 7,TSX(0),TSX(0),KNOB_Y,K_KNOB, PANEL_GREEN,"OVERDRIVE","",NULL,NULL, 0.5f,0.f,1.f,0.01f},
 {59,TSX(1),TSX(1),KNOB_Y,K_KNOB, PANEL_GREEN,"TONE",  "",  NULL,NULL, 0.5f,0.f,1.f,0.01f},
-{ 5,TSX(2),TSX(2),KNOB_Y,K_KNOB, PANEL_GREEN,"LEVEL", "dB",NULL,NULL,12.f,-24.f,24.f,0.5f},
+/* The pedal's own LEVEL pot (86), not the stack makeup that used to sit
+   here. Port 5 is still the makeup and is still automatable; it lost this
+   knob because a control inside the TUBE SCREAMER bracket has to be a
+   control of the pedal, and that one went on working with the clipper
+   switched out. */
+{86,TSX(2),TSX(2),KNOB_Y,K_KNOB, PANEL_GREEN,"LEVEL", "",  NULL,NULL, 1.f,0.f,1.f,0.01f},
+/* The stack makeup, off the pedal plate at last. Small on purpose. */
+{ 5,TRIM_X, TRIM_X, TRIM_Y, K_TRIM, PANEL_GREEN,"TRIM", "dB",NULL,NULL,12.f,-24.f,24.f,0.5f},
 /* No legend: the TUBE SCREAMER rule brackets this switch, which says what it
    belongs to more clearly than the word CLIPPER did. Same as BOOST below. */
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
-/* Was mid_pot, which widened the MID control's range. That is retired -- the
-   tone stack is built with the mid pot NORMAL always now -- and the switch
-   drives the BASS BOOSTER instead: a low shelf and a soft saturator after the
-   cabinet, putting back the bottom the pedal's input cap takes out. It keeps
-   the caption this time, because unlike the two switches inside the TUBE
-   SCREAMER bracket nothing else on the panel says what it does. */
-{ P_BASS_BOOST_UI,MINIX(1),MINIX(1),MINI_Y,K_MINI,PANEL_GREEN,
-  "BASS",     "","BOOST","NORMAL",0.f,0.f,1.f,1.f},
+/* BASS lives above the MID switch now and is drawn with the artwork rather
+   than as a bat toggle -- there are only 44 px between the panel top and the
+   switch row, and a bat assembly is 52. See BASS_SW_X. */
 
 /* the amp, each switch beside its knob */
 { 3,AG_BASS, AG_BASS, KNOB_Y,K_KNOB, PANEL_GREEN,"BASS",  "", NULL,NULL, 0.5f,0.f,1.f,0.01f},
@@ -413,7 +452,7 @@ static const Ctl CTLS[] = {
 /* Both positions are blackface -- the switch only decides whether the mid
    leg is a pot or a fixed resistor, i.e. Super/Twin against Deluxe. An
    earlier legend of "TWEED" here was simply wrong. */
-{51,AG_BLACK,AG_BLACK,MINI_Y,K_MINI, PANEL_GREEN,"MID","","DELUXE","SUPER", 0.f,0.f,1.f,1.f},
+{51,AG_BLACK,AG_BLACK,MID_SW_Y,K_MINI, PANEL_GREEN,"MID","","DELUXE","SUPER", 0.f,0.f,1.f,1.f},
 {53,AG_VOL,  AG_VOL,  KNOB_Y,K_KNOB, PANEL_GREEN,"VOLUME","", NULL,NULL, 0.7f,0.f,1.f,0.01f},
 {44,AG_V1A,  AG_V1A,  KNOB_Y,K_KNOB, PANEL_GREEN,"V1a",  "dB",NULL,NULL, 0.f,-20.f,30.f,0.5f},
 {43,AG_V1ASW,AG_V1ASW,MINI_Y,K_MINI, PANEL_GREEN,"V1a TRIODE","","IN","OUT", 0.f,0.f,1.f,1.f},
@@ -464,7 +503,8 @@ static const Ctl CTLS[] = {
 #define P_SOLVER_NC_UI  76      /* output: solver non-convergences per second */
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
-#define N_PORTS 84   /* 0..83: readouts, bass, supply, OT primary, triode */
+#define P_TBL_MISS_UI   85      /* output: clipper table misses per second    */
+#define N_PORTS 87   /* 0..86: ..., table misses, TS level */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -704,7 +744,7 @@ typedef struct {
     float uivals[N_UIV];
 
     int  hover, hover_part, mode_hover, tab_hover;
-    int  pwr_hover;
+    int  pwr_hover, nfb_hover, bass_hover;
     int  mic_drag;                  /* dragging the mic on the floor plane */
     int  hover_mx, hover_my;        /* pointer, for the cab-room selectors */
     int  sel_hover;                 /* which cab/mic segment, -1 for none  */
@@ -870,7 +910,8 @@ static void write_port(UI* u, int port, float v)
 static int port_storable(int p)
 {
     return p >= 2 && p != 31 && p < N_PORTS &&
-           p != P_SOLVER_NC_UI && p != P_IN_PEAK_UI && p != P_OUT_PEAK_UI;
+           p != P_SOLVER_NC_UI && p != P_IN_PEAK_UI && p != P_OUT_PEAK_UI &&
+           p != P_TBL_MISS_UI;
 }
 
 /* Where the slots live. Presets belong to the USER, not to a project and not
@@ -1017,6 +1058,18 @@ static int pwr_hit(int mx, int my)
     return mx >= PWR_SW_X - PWR_LBL_HIT && mx < PWR_SW_X + SW_W;
 }
 
+static int bass_hit(int mx, int my)
+{
+    return mx >= BASS_SW_X - 4 && mx < BASS_SW_X + SW_W + 4 &&
+           my >= BASS_SW_Y - 14 && my < BASS_SW_Y + SW_H + 4;
+}
+
+static int nfb_hit(int mx, int my)
+{
+    if (my < MODE_Y - 4 || my >= MODE_Y + SW_H + 4) return 0;
+    return mx >= NFB_SW_X - 44 && mx < NFB_SW_X + SW_W;
+}
+
 /* 0 = neither, 1 = the component plate, 2 = the cab room. They are
    mutually exclusive so the window only ever has three heights. */
 static int tab_hit(int mx, int my) { (void)mx; (void)my; return 0; }
@@ -1030,10 +1083,11 @@ static int hit(const UI* u, int mx, int my, int* part)
         const Ctl* c = &CTLS[i];
         if (c->panel == PANEL_OFF) continue;
 
-        if (c->kind == K_KNOB) {
+        if (c->kind == K_KNOB || c->kind == K_TRIM) {
+            const double kd = KDIA(c->kind);
             /* the knob and the number under it are one target */
-            if (mx >= c->x && mx < c->x + KNOB_D &&
-                my >= c->y && my < c->y + KNOB_D + 22) { *part = HIT_BOX; return i; }
+            if (mx >= c->x && mx < c->x + kd &&
+                my >= c->y && my < c->y + kd + 22) { *part = HIT_BOX; return i; }
             continue;
         }
         if (c->kind == K_MINI) {
@@ -1856,8 +1910,10 @@ static void mini_toggle(cairo_t* cr, double x, double y,
 static void field_box(int i, int* x, int* y, int* w, int* h)
 {
     const Ctl* c = &CTLS[i];
-    if (c->kind == K_KNOB) { *x = c->x - 6;  *y = c->y - 6;
-                             *w = KNOB_D + 12; *h = KNOB_D + 34; }
+    if (c->kind == K_KNOB || c->kind == K_TRIM) {
+                             *x = c->x - 6;  *y = c->y - 6;
+                             *w = (int)KDIA(c->kind) + 12;
+                             *h = (int)KDIA(c->kind) + 34; }
     else if (c->kind == K_MINI) { *x = c->x - 6;  *y = c->y - 6;
                              *w = MINI_W + 12; *h = MINI_H + 26; }
     else                   { *x = c->lx - 6; *y = c->y - 16;
@@ -1871,7 +1927,8 @@ static void field_box(int i, int* x, int* y, int* w, int* h)
 static int hover_shows(int i)
 {
     if (i < 0 || i >= NCTLS) return 0;
-    return CTLS[i].kind != K_KNOB && CTLS[i].kind != K_MINI;
+    return CTLS[i].kind != K_KNOB && CTLS[i].kind != K_MINI &&
+           CTLS[i].kind != K_TRIM;
 }
 
 /* ---- controls the current mode has disconnected ----------------------
@@ -1939,15 +1996,17 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
     }
 
     if (green) {                  /* centred over the control, like an amp */
-        const double w = (c->kind == K_KNOB) ? KNOB_D : BOX_W;
+        const double w = (c->kind == K_KNOB || c->kind == K_TRIM)
+                       ? KDIA(c->kind) : BOX_W;
         cairo_text_extents_t te; cairo_text_extents(cr, c->label, &te);
         cairo_move_to(cr, c->x + (w - te.width) / 2 - te.x_bearing, c->y - 6);
     } else cairo_move_to(cr, c->lx, c->y + 15);
     cairo_show_text(cr, c->label);
 
-    if (c->kind == K_KNOB) {
+    if (c->kind == K_KNOB || c->kind == K_TRIM) {
         const float v = getv(u, c);
-        knob(cr, u, i, c->x, c->y, KNOB_D, (v - c->lo) / (c->hi - c->lo));
+        const double kd = KDIA(c->kind);
+        knob(cr, u, i, c->x, c->y, kd, (v - c->lo) / (c->hi - c->lo));
         char txt[EDIT_MAX + 8];
         if (editing) snprintf(txt, sizeof txt, "%s", u->buf);
         else {
@@ -1958,8 +2017,8 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
                                CAIRO_FONT_WEIGHT_NORMAL);
         cairo_set_font_size(cr, 11);
         cairo_text_extents_t ve; cairo_text_extents(cr, txt, &ve);
-        const double vx = c->x + (KNOB_D - ve.width) / 2 - ve.x_bearing;
-        const double vy = c->y + KNOB_D + 16;
+        const double vx = c->x + (kd - ve.width) / 2 - ve.x_bearing;
+        const double vy = c->y + kd + 16;
         if (editing) {
             cairo_set_source_rgba(cr, 0, 0, 0, 0.55);
             rrect(cr, vx - 6, vy - 12, ve.width + 12, 16, 3); cairo_fill(cr);
@@ -2923,7 +2982,33 @@ static void draw(UI* u)
                    x, MODE_Y, u->mode_hover == k);
     }
 
-    /* the triode/pentode strap, in the same row and the same idiom */
+    /* the bass booster, stacked over the MID switch */
+    {
+        const int bb = u->vals[P_BASS_BOOST_UI] > 0.5f;
+        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 10);
+        cairo_text_extents_t be; cairo_text_extents(cr, "BASS", &be);
+        if (bb) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else    cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
+        cairo_move_to(cr, BASS_SW_X + (SW_W - be.width) / 2 - be.x_bearing,
+                      BASS_SW_Y - 5);
+        cairo_show_text(cr, "BASS");
+        art_switch(cr, &u->skin, bb ? SKIN_SW_ON : SKIN_SW_OFF,
+                   BASS_SW_X, BASS_SW_Y, u->bass_hover);
+    }
+
+    /* feedback and the triode strap, same row and same idiom as the voicing */
+    {
+        const int fb = u->vals[P_AMP_NFB_UI] > 0.001f;
+        cairo_text_extents_t fe; cairo_text_extents(cr, "NFB", &fe);
+        if (fb) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else    cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
+        cairo_move_to(cr, NFB_SW_X - MODE_LBL_GAP - fe.width - fe.x_bearing,
+                      PWR_SW_Y + SW_H / 2 + 3.5);
+        cairo_show_text(cr, "NFB");
+        art_switch(cr, &u->skin, fb ? SKIN_SW_ON : SKIN_SW_OFF,
+                   NFB_SW_X, PWR_SW_Y, u->nfb_hover);
+    }
     {
         const int tri = u->vals[P_AMP_TRI_UI] > 0.5f;
         const char* lbl = "TRIODE";
@@ -3365,6 +3450,22 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
         }
         const int mk = mode_hit(x, y);
         if (mk >= 0 && button == 1) { edit_commit(u); apply_voicing(u, mk); return; }
+        if (button == 1 && bass_hit(x, y)) {
+            edit_commit(u);
+            const float v = u->vals[P_BASS_BOOST_UI] > 0.5f ? 0.0f : 1.0f;
+            u->vals[P_BASS_BOOST_UI] = v;
+            write_port(u, P_BASS_BOOST_UI, v);
+            u->redraw = 1;
+            return;
+        }
+        if (button == 1 && nfb_hit(x, y)) {
+            edit_commit(u);
+            const float v = u->vals[P_AMP_NFB_UI] > 0.001f ? 0.0f : NFB_ON_VALUE;
+            u->vals[P_AMP_NFB_UI] = v;
+            write_port(u, P_AMP_NFB_UI, v);
+            u->redraw = 1;
+            return;
+        }
         if (button == 1 && pwr_hit(x, y)) {
             edit_commit(u);
             const float v = u->vals[P_AMP_TRI_UI] > 0.5f ? 0.0f : 1.0f;
@@ -3389,7 +3490,7 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
     }
     if (button != 1) return;
 
-    if (c->kind == K_KNOB) {
+    if (c->kind == K_KNOB || c->kind == K_TRIM) {
         const int dbl = (u->last_click_i == i && when > u->last_click_t &&
                          when - u->last_click_t < 400);
         u->last_click_i = i; u->last_click_t = when;
@@ -3475,12 +3576,17 @@ static void on_motion(UI* u, int x, int y, int shift)
             if (hv != u->hover || part != u->hover_part || mk != u->mode_hover
                 || tb != u->tab_hover || ps != u->slot_hover) {
                 const int pw = pwr_hit(x, y);
+                const int fh = nfb_hit(x, y);
+                const int bh = bass_hit(x, y);
                 const int only_field = (mk == u->mode_hover &&
                                         pw == u->pwr_hover &&
+                                        fh == u->nfb_hover &&
+                                        bh == u->bass_hover &&
                                         tb == u->tab_hover &&
                                         ps == u->slot_hover &&
                                         part == u->hover_part);
-                u->slot_hover = ps; u->pwr_hover = pw;
+                u->slot_hover = ps; u->pwr_hover = pw; u->nfb_hover = fh;
+                u->bass_hover = bh;
                 if (only_field) { u->hover_from = u->hover; u->hover_to = hv; }
                 u->hover = hv; u->hover_part = part; u->mode_hover = mk;
                 u->tab_hover = tb;
@@ -3527,9 +3633,10 @@ static int ui_idle(LV2UI_Handle h)
             break;
         case LeaveNotify:
             if (u->hover != -1 || u->mode_hover != -1 || u->tab_hover
-                || u->pwr_hover) {
+                || u->pwr_hover || u->nfb_hover || u->bass_hover) {
                 u->hover = -1; u->mode_hover = -1; u->tab_hover = 0;
-                u->pwr_hover = 0; u->redraw = 1;
+                u->pwr_hover = 0; u->nfb_hover = 0; u->bass_hover = 0;
+                u->redraw = 1;
             }
             break;
         case FocusOut:

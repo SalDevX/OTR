@@ -274,6 +274,7 @@ typedef struct {
     double rpri, rload, vpp;        /* primary DCR, reflected load, RAW rail */
     double rht, cht;                /* rectifier resistance, reservoir cap  */
     int    tri;                     /* 1 = screens strapped to the plates   */
+    double nfb;                     /* global negative feedback, 0 = none   */
     double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
     double pg, pc, pmu_s, pmu_p, pgam;          /* pentode                  */
     double pga, pxc, pq;                        /* screen interception      */
@@ -372,7 +373,7 @@ static void amp_defaults(AmpParts* q)
        taste; it is amp-specific and in no datasheet. 16uF is the
        AB763 first filter node. */
     q->rht = 130.0; q->cht = 16e-6;
-    q->tri = 0;
+    q->tri = 0; q->nfb = 0.0;
     q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
     q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
     q->pg = A_PG; q->pc = A_PC; q->pmu_s = A_PMU_S; q->pmu_p = A_PMU_P;
@@ -463,6 +464,7 @@ static int amp_clamp_parts(AmpParts* q)
     if (q->rht != in.rht)     n++;
     if (q->cht != in.cht)     n++;
     if (q->tri != in.tri)     n++;
+    if (q->nfb != in.nfb)     n++;
     if (q->balance != in.balance) n++;
     if (q->ms != in.ms)       n++;
     if (q->ja != in.ja)       n++;
@@ -582,6 +584,40 @@ static void amp_rebuild(AmpStage* s)
 
     G[A_ROWV][A_IN]   += 1.0; G[A_IN][A_ROWV]   += 1.0;
     G[A_ROWVN][A_INN] += 1.0; G[A_INN][A_ROWVN] += 1.0;
+    /* ---- global negative feedback ---------------------------------
+     *
+     * A blackface takes a divider off the output transformer's secondary
+     * back to the phase inverter, so the loop encloses the tubes AND the
+     * transformer AND whatever the speaker is doing. That last part is the
+     * point: with a REACTIVE load the loop gain varies with the speaker's
+     * impedance, so damping ends up frequency dependent -- tight everywhere
+     * except around the driver resonance, where the impedance rises, the
+     * feedback weakens and the amp lets the cone move. That interaction is
+     * most of why an amp feels alive, and it is free here only because
+     * spk.h is already in the network.
+     *
+     * The source rows are voltage constraints, so the loop is stamped
+     * straight into them and solved exactly -- no unit delay in the loop,
+     * no extra nonlinear port:
+     *
+     *     V(IN)  = u - nfb*(V(A1) - V(A2))
+     *     V(INN) = -balance * ( u - nfb*(V(A1) - V(A2)) )
+     *
+     * These are the only NON-RECIPROCAL entries in G. The transposes are
+     * deliberately not stamped: feedback is a controlled source, not a
+     * two-terminal element, and stamping it symmetrically would make it a
+     * resistor from the output back to the input. */
+    if (q->nfb != 0.0) {
+        /* Sign: the stage INVERTS -- a grid going positive pulls its plate
+           down -- so V(A1)-V(A2) is already the opposite phase to u, and the
+           loop is closed by ADDING it. Getting this backwards is positive
+           feedback, and it announces itself: gain rises instead of falling,
+           +17.5 dB at 80 Hz where the loop gain is highest. */
+        G[A_ROWV][A_A1]  -= q->nfb;
+        G[A_ROWV][A_A2]  += q->nfb;
+        G[A_ROWVN][A_A1] += q->balance * q->nfb;
+        G[A_ROWVN][A_A2] -= q->balance * q->nfb;
+    }
     G[A_ROWB][A_HT]   += 1.0; G[A_HT][A_ROWB]   += 1.0;
 
     /* Centre-tapped primary: equal turns on one shared flux, so

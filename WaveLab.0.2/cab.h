@@ -272,8 +272,23 @@ static double cab_micpolar(int mic, double f, double angdeg)
     /* cardioid-ish pattern, plus the HF beaming every real capsule has */
     const double pat = (mic == 1) ? fabs(cos(t))          /* figure of 8 */
                                   : 0.5 + 0.5 * cos(t);   /* cardioid    */
-    const double beam = cab_lp(f, 6000.0 / (0.3 + sin(t)), 1.2);
-    const double g = pat * (0.55 + 0.45 * beam);
+    /* HF beaming. The pattern above is the LOW-frequency one and it is right
+       -- a cardioid measures -6 dB at 90 degrees, which this gives. What a
+       real capsule also does is get MORE directional with frequency, so the
+       top falls away off-axis faster than the pattern alone predicts.
+       The old form capped that at 0.55, i.e. -5.2 dB, no matter the angle,
+       which left 90 degrees only 2.4 dB darker than on-axis at 8 kHz where an
+       SM57 is nearer 10. The floor has to fall with angle instead:
+           beam survives fl = 1 - S*sin^2(theta)   of the top
+       Fitted to a 57's published off-axis behaviour, absolute against on
+       axis: -2.0 dB at 45/1k and -5.5 at 45/8k, -6.0 at 90/1k and -16 at
+       90/8k. A ribbon keeps its pattern much better with frequency, so it
+       gets a fraction of the effect rather than the same. */
+    const double sn = sin(t), s2 = sn * sn;
+    const double S  = (mic == 1) ? 0.34 : 0.85;
+    const double fl = 1.0 - S * s2;
+    const double beam = cab_lp(f, 2300.0, 1.5);
+    const double g = pat * (fl + (1.0 - fl) * beam);
     return g < 0.02 ? 0.02 : g;
 }
 

@@ -33,6 +33,9 @@
 #ifndef OTR_TS_H
 #define OTR_TS_H
 
+#define TS_R111  1.0e3     /* series into the level pot */
+#define TS_RLEV  100.0e3   /* LEVEL, 100K linear        */
+
 #include <math.h>
 #include <string.h>
 
@@ -306,7 +309,38 @@ typedef struct {
     int    tbl_ok;
     long   nonconv;
     long   tbl_miss;           /* times p fell outside the table */
+    /* ---- LEVEL, the pedal's own output pot ---------------------------
+     * From the factory drawing MP-D01201A:
+     *
+     *     pin 7 --[C107 1uF]--[R111 1K]-- LEVEL 100K(B)  -> wiper -> Q103
+     *
+     * It was transcribed in the comment at ts_rebuild and never built, so
+     * the panel knob labelled LEVEL was in fact the tone stack's makeup
+     * gain -- which is why it went on working with the pedal switched out.
+     * That is a real control missing from a modelled pedal, not a naming
+     * slip.
+     *
+     * A SCALAR, not a stamped network, and deliberately: the wiper drives
+     * Q103, an emitter follower we do not model, so in the real pedal the
+     * pot is essentially unloaded. Stamping it would instead let our tone
+     * stack load the pot directly, which is the one thing the buffer exists
+     * to prevent. R111 in series with the 100K costs 0.086 dB and is kept
+     * because it is free. C107 into 100K corners at 1.6 Hz, i.e. below
+     * anything, and is not modelled.
+     *
+     * Not in TSParts on purpose -- it changes no matrix entry, so it must
+     * not trigger a refactor. */
+    double tlev;               /* 0 .. 1, the wiper */
 } TSStage;
+
+/* The wiper, with R111 in series with the pot. Wide open this is 0.990, so
+   the shipped voice at tlev = 1 is 0.086 dB down and nothing else. */
+static inline double ts_lev(const TSStage* s)
+{
+    const double w = s->tlev < 0.0 ? 0.0 : (s->tlev > 1.0 ? 1.0 : s->tlev);
+    return w * TS_RLEV / (TS_R111 + TS_RLEV);
+}
+
 
 /* Antiparallel pair, the two legs allowed to clip at different thresholds.
  *
@@ -650,6 +684,7 @@ static void ts_opamp(TSStage* s, int real_opamp)
 static void ts_init(TSStage* s, double fs, double drive, int real_opamp)
 {
     memset(s, 0, sizeof *s);
+    s->tlev = 1.0;          /* pot wide open: the voice 0.1 and 0.2 shipped */
     s->fs = fs;
     s->real = (real_opamp != 0);
     ts_parts_default(&s->p);
@@ -801,7 +836,7 @@ static inline double ts_step(TSStage* s, double u)
             for (int k = 0; k < s->ncnz; k++)
                 s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
             memcpy(s->x, xn, sizeof xn);
-            return s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2];
+            return (s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2]) * ts_lev(s);
         }
         /* Outside the table (a transient far beyond anything measured):
            fall back to the exact scalar Newton rather than extrapolating. */
@@ -845,7 +880,7 @@ static inline double ts_step(TSStage* s, double u)
         for (int k = 0; k < s->ncnz; k++)
             s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
         memcpy(s->x, xn, sizeof xn);
-        return s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2];
+        return (s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2]) * ts_lev(s);
     }
 
     /* ---- macromodel: the full 3x3 Newton solve --------------------------
@@ -999,7 +1034,7 @@ static inline double ts_step(TSStage* s, double u)
         s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
     memcpy(s->x, xn, sizeof xn);
 
-    return s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2];
+    return (s->p.tone_stage ? xn[TS_O2] : xn[TS_OUT2]) * ts_lev(s);
 }
 
 #endif /* OTR_TS_H */
