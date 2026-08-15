@@ -348,3 +348,66 @@ the near-vertical knee defeats any y-continuity tracker -- the Ec2 = 200 and
 
 Row-scanning through the knee (where the curve is near-vertical) rather than
 column-scanning is the obvious next attempt.
+
+### The partition rework — DONE, and the AB1 target is essentially met
+
+The fix was to stop deriving one shape from the other:
+
+```
+  x    = vp / vg2
+  g(x) = ga / (1 + (x/xc)^q)     screen INTERCEPTION, bounded at low x
+  knee = 1 - exp(-(x/kr)^n)      plate ACCEPTANCE, n = 5.3, nearly a corner
+  fp   = (1 - g) * knee          plate share; the screen gets the rest, so
+                                 current is conserved by construction
+```
+
+**The bound on `g` is the whole trick.** Matching the three columns needs
+interception falling like `x^-1.4`, but a power law diverges as the plate
+collapses and would cancel the plate current exactly where the graph says it
+is highest. A saturating `g` does both jobs: 0.155 at the bottom, ~x^-2.3 at
+the top. Two failed attempts preceded it, and both were informative -- a
+shared partition (rms 0.082, exponent driven the wrong way) and an unbounded
+power law (rms 0.089).
+
+```
+  fit quality (rms |log residual| over 12 electricals + 4 knee ratios)
+     shared partition          0.0821
+     unbounded power law       0.0893
+     bounded interception      0.0312     <- better than the ORIGINAL
+                                             electricals-only fit of 0.0349,
+                                             while now also fitting the knee
+```
+
+Everything within 5.1%, most within 2%: screen current went from -6/-11.5/
++19.2% to +1.4/+0.1/-1.2, and rp from +17/+8/-15% to +5.1/-2.0/-1.2.
+Jacobian re-verified: worst 8.1e-6.
+
+**The stage-level target, which is what this was for:**
+
+```
+  AB1, 250 V, 10k p-p, +/-15 V grid    before    after    sheet
+    power                               6.55 W   8.12 W   10 W
+    THD                                 9.73%    5.59%    5%
+    Ip peak                             68.8 mA  79.7 mA  79 mA
+    Ig2 peak                            23.7 mA  14.5 mA  13 mA
+    min Vpk                             66.8 V   39.3 V
+```
+
+Peak plate current lands on the sheet's max-signal figure exactly, and the
+plate finally swings into the knee instead of stopping 27 V short of it.
+
+The remaining 8.12 vs 10 W is -0.9 dB and is accounted for: this stage is
+**cathode**-biased where the sheet's AB1 line is fixed bias (measured: the
+bias walks -14.2 -> -15.4 V under drive), and its screen sags through a 1k
+dropper where the sheet's is a stiff 250 V. Both are what the circuit being
+modelled actually does. At +/-20 V drive it makes 10.16 W.
+
+Idle is unchanged by the rework: 71.20 mA against the sheet's 70, plate
+10.55 W, screen 1.02 W.
+
+Cost: p50 3 339 826 cycles/block against 3 276 254 for the shared partition
+and 2 616 732 for 0.1 -- so the rework costs **+1.9%** and the pentode as a
+whole **+27.6%** over 0.1. Output is unchanged at +6.9 dB.
+
+**Phase 1 is done.** Next is phase 2, B+ sag, which the screen node is
+already waiting for.

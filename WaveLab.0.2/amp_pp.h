@@ -158,14 +158,21 @@ static void amp_dump_row(const double* r)
    6V6-GT sheet ET-T914; rms 3.5% over 12 published numbers. The device
    function and the reasoning are further down, at amp_pentode(). See
    doc/phase0-6v6-reference.md and doc/fit-6v6-pentode.py. */
-#define A_PG     1.22267e-3     /* fitted: rms 3.5% over 12 datasheet numbers */
-#define A_PC     1.711
-#define A_PMU_S  9.258          /* grid 1 -> screen mu                        */
-#define A_PMU_P  654.6          /* grid 1 -> plate mu; 70.7x weaker, and that
-                                   ratio IS the pentode                       */
-#define A_PA     0.0099123      /* screen share as vp -> infinity             */
-#define A_PKR    0.1247         /* knee, as a fraction of vg2                 */
-#define A_PGAM   1.364
+#define A_PG     1.14698e-3    /* fitted: rms 3.1% over 12 datasheet numbers   */
+#define A_PC     33.44          /* plus four knee ratios off the page-4 graph   */
+#define A_PMU_S  9.072          /* grid 1 -> screen mu                          */
+#define A_PMU_P  1353.6         /* grid 1 -> plate mu; 149x weaker, and that
+                                   ratio IS the pentode                         */
+#define A_PGAM   1.381
+/* Screen INTERCEPTION: what the screen takes above the knee. BOUNDED at low
+   x rather than a power law -- see the note at amp_pentode. */
+#define A_PGA    0.15533
+#define A_PXC    1.163
+#define A_PQ     2.343
+/* Plate ACCEPTANCE: the knee. n is large because the real knee is nearly a
+   corner -- 87% of plateau by Vp = 25 V at Vg2 = 250. */
+#define A_PKR    0.082114
+#define A_PN     5.349
 
 /* Jiles-Atherton, soft transformer steel */
 #define A_MU0   (4.0 * M_PI * 1e-7)
@@ -263,7 +270,9 @@ typedef struct {
     double balance;                 /* drive imbalance between the halves   */
     double rpri, rload, vpp;        /* primary DCR, reflected load, B+      */
     double tg, tmu, tgam, tc, tgg, txi, tcg;    /* tube                     */
-    double pg, pc, pmu_s, pmu_p, pa, pkr, pgam; /* pentode, phase 1         */
+    double pg, pc, pmu_s, pmu_p, pgam;          /* pentode                  */
+    double pga, pxc, pq;                        /* screen interception      */
+    double pkr, pn;                             /* plate knee               */
     double rg2, cg2;                            /* screen dropper and its cap */
     double ms, ja, jk, jc, jal;                 /* core material            */
     double turns, area, path, dbeps;            /* core geometry            */
@@ -352,7 +361,9 @@ static void amp_defaults(AmpParts* q)
     q->tg = A_TG; q->tmu = A_TMU; q->tgam = A_TGAM; q->tc = A_TC;
     q->tgg = A_TGG; q->txi = A_TXI; q->tcg = A_TCG;
     q->pg = A_PG; q->pc = A_PC; q->pmu_s = A_PMU_S; q->pmu_p = A_PMU_P;
-    q->pa = A_PA; q->pkr = A_PKR; q->pgam = A_PGAM;
+    q->pgam = A_PGAM;
+    q->pga = A_PGA; q->pxc = A_PXC; q->pq = A_PQ;
+    q->pkr = A_PKR; q->pn = A_PN;
     q->rg2 = 1.0e3; q->cg2 = 16e-6;   /* AB763: 1k dropper, 16uF filter */
     q->ms = A_JMS; q->ja = A_JA; q->jk = A_JK; q->jc = A_JC; q->jal = A_JAL;
     q->turns = 3000.0; q->area = 6e-4; q->path = 0.30; q->dbeps = A_DBEPS;
@@ -936,37 +947,77 @@ static void amp_pentode(const AmpParts* q, double vg1, double vg2, double vp,
     const double ik = q->pg * (sk * pk);
     const double dik = q->pg * q->pgam * pk * sig_k;      /* d(ik)/du */
 
-    /* knee. vg2 is clamped away from zero: at switch-on, or with the screen
-       supply collapsed, vg2 can be 0 and the ratio is then 0/0. */
+    /* ---- two mechanisms, deliberately separate --------------------
+     *
+     * One function cannot do both jobs. It was tried: a single partition
+     * that set the knee AND the screen's plate-voltage dependence could not
+     * satisfy both, and the fit said so -- freeing its exponent made the fit
+     * WORSE (rms 0.082 against 0.035) and drove the exponent the wrong way,
+     * because a slow-tailed knee was the only way to fake interception.
+     *
+     *   x     = vp / vg2
+     *   g(x)  = ga / (1 + (x/xc)^q)     what the screen INTERCEPTS
+     *   knee  = 1 - exp(-(x/kr)^n)      what the plate can ACCEPT
+     *   fp    = (1 - g) * knee          the plate's share of what gets past
+     *                                   grid 1; the screen gets the rest, so
+     *                                   current is conserved by construction
+     *
+     * g is BOUNDED at low x, not a power law, and that is the whole trick.
+     * Matching the three datasheet columns needs interception falling like
+     * x^-1.4, but a power law diverges as the plate collapses and would
+     * cancel the plate current exactly where the graph says it is highest.
+     * A saturating g does both: 0.155 at the bottom, ~x^-2.3 at the top.
+     * With it, screen current lands within 1.3% at all three columns where
+     * the shared form was out by -6/-11.5/+19.2, and rp within 5% where it
+     * was +17/+8/-15.
+     */
     const double vg2c = vg2 > 1.0 ? vg2 : 1.0;
-    const double kn   = q->pkr * vg2c;
-    const double t    = (vp > 0.0 ? vp : 0.0) / kn;
-    const double at   = atan(t);
-    const double pp   = (2.0 / M_PI) * at;
-    const double den  = 1.0 + t * t;
-    const double dp_dvp  = (vp > 0.0) ? (2.0 / M_PI) / (kn * den) : 0.0;
-    const double dp_dvg2 = (vp > 0.0 && vg2 > 1.0)
-                         ? -(2.0 / M_PI) * t / (vg2c * den) : 0.0;
+    const double x    = (vp > 0.0 ? vp : 0.0) / vg2c;
 
-    const double om = 1.0 - q->pa;
-    const double sc = 1.0 - om * pp;              /* screen share             */
-    const double ds_dvp  = -om * dp_dvp;
-    const double ds_dvg2 = -om * dp_dvg2;
+    double g = 0.0, dg_dx = 0.0;
+    if (x > 1e-9) {
+        const double t1 = amp_pow(x / q->pxc, q->pq);
+        const double d1 = 1.0 + t1;
+        g     = q->pga / d1;
+        dg_dx = -q->pga * q->pq * t1 / (x * d1 * d1);
+    } else {
+        g = q->pga;                       /* the bound, and its derivative is 0 */
+    }
 
-    const double r = ik - ig1;                    /* what reaches the anodes  */
+    double kn = 0.0, dkn_dx = 0.0;
+    if (x > 1e-9) {
+        const double t2 = amp_pow(x / q->pkr, q->pn);
+        if (t2 > 60.0) { kn = 1.0; dkn_dx = 0.0; }   /* exp(-60) is 8.8e-27 */
+        else {
+            const double e2 = exp(-t2);
+            kn     = 1.0 - e2;
+            dkn_dx = e2 * q->pn * t2 / x;
+        }
+    }
+
+    const double fp = (1.0 - g) * kn;
+    const double dfp_dx = -dg_dx * kn + (1.0 - g) * dkn_dx;
+    /* x = vp/vg2, so the screen moves it too -- and that term is what makes
+       screen sag change the knee, which is the point of having the node. */
+    const double dfp_dvp  =  dfp_dx / vg2c;
+    const double dfp_dvg2 = (vg2 > 1.0) ? -dfp_dx * x / vg2c : 0.0;
+
+    const double r = ik - ig1;                    /* what gets past grid 1    */
     i[0] = ig1;
-    i[1] = r * sc;
-    i[2] = r * (1.0 - sc);
+    i[1] = r * (1.0 - fp);                        /* screen                   */
+    i[2] = r * fp;                                /* plate                    */
 
     const double dr_dvg1 = dik - dig1;
     const double dr_dvg2 = dik / q->pmu_s;
     const double dr_dvp  = dik / q->pmu_p;
 
-    d[0][0] = dig1;          d[0][1] = 0.0;                         d[0][2] = 0.0;
-    d[1][0] = dr_dvg1 * sc;  d[1][1] = dr_dvg2 * sc + r * ds_dvg2;  d[1][2] = dr_dvp * sc + r * ds_dvp;
-    d[2][0] = dr_dvg1 * (1.0 - sc);
-    d[2][1] = dr_dvg2 * (1.0 - sc) - r * ds_dvg2;
-    d[2][2] = dr_dvp  * (1.0 - sc) - r * ds_dvp;
+    d[0][0] = dig1;  d[0][1] = 0.0;  d[0][2] = 0.0;
+    d[1][0] = dr_dvg1 * (1.0 - fp);
+    d[1][1] = dr_dvg2 * (1.0 - fp) - r * dfp_dvg2;
+    d[1][2] = dr_dvp  * (1.0 - fp) - r * dfp_dvp;
+    d[2][0] = dr_dvg1 * fp;
+    d[2][1] = dr_dvg2 * fp + r * dfp_dvg2;
+    d[2][2] = dr_dvp  * fp + r * dfp_dvp;
 }
 
 static void amp_devices(const AmpStage* s, const double v[A_NP],
