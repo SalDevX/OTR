@@ -771,7 +771,11 @@ static const char* s_features[] = {
 static const clap_plugin_descriptor_t s_descriptor = {
     .clap_version = CLAP_VERSION_INIT,
     .id           = OTR_CLAP_ID,
-    .name         = "On The Road Wave Lab 0.2",
+    /* The LV2 of the same DSP is called "On The Road Wave Lab 0.2" too, and
+       an FX browser showing both is unusable when they read identically.
+       The suffix is COSMETIC -- .id above is the identity that saved
+       projects and automation lanes key on, and it does not move. */
+    .name         = "On The Road Wave Lab 0.2 CLAP",
     .vendor       = "saldev",
     .url          = "",
     .manual_url   = "",
