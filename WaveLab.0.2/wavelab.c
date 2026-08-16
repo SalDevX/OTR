@@ -228,6 +228,7 @@ typedef struct {
 #define P_AMP_CW     92     /* OT winding shunt capacitance, pF           */
 #define P_GRID_C     93     /* capacitance at the volume wiper, pF        */
 #define P_DIODE_TYPE 94     /* clipper diode set: 0 = the Is/n ports      */
+#define P_DIODE_VT   95     /* diode thermal voltage kT/q, mV             */
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -244,6 +245,7 @@ typedef struct {
     const float* mid_pot;
     const float* bass_boost;
     const float* diode_type;
+    const float* diode_vt;
     const float* amp_sag;
     const float* amp_lleak;
     const float* amp_cw;
@@ -277,7 +279,7 @@ typedef struct {
 
     /* TS-808 clipping stage, oversampled OTR_OS times */
     TSStage ts;
-    float   last_drive, last_rop, last_dtype;
+    float   last_drive, last_rop, last_dtype, last_dvt;
     double  up_hist[OTR_PH];        /* input history, base rate  */
     double  dn_hist[OTR_NTAP8];     /* clipper output, OS rate; sized for 8x */
     /* Region A's ratio, chosen at run time. up_hist is untouched: both
@@ -798,6 +800,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
         case P_DIODE_TYPE: p->diode_type = (const float*)data; break;
+        case P_DIODE_VT:   p->diode_vt   = (const float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
         case P_AMP_CW:     p->amp_cw     = (const float*)data; break;
@@ -954,6 +957,8 @@ static void run(LV2_Handle h, uint32_t n)
        to force the refactor itself -- it lives outside the tweak block. */
     const float dtype = p->diode_type ? *p->diode_type : 0.0f;
     if (dtype != p->last_dtype) { p->last_dtype = dtype; tw_changed = 1; }
+    const float dvt = p->diode_vt ? *p->diode_vt : 25.85f;
+    if (dvt != p->last_dvt) { p->last_dvt = dvt; tw_changed = 1; }
     /* The tone pot and the stage switch live outside the tweak block, so they
        have to force the refactor themselves -- exactly the bug the 0.1 stack
        parts had, where toggling the bright cap did nothing until an unrelated
@@ -991,6 +996,7 @@ static void run(LV2_Handle h, uint32_t n)
         q.c3   = tw[3] * 1e-9;  q.c4   = tw[4] * 1e-12;
         q.r8   = tw[5] * 1e3;   q.c5   = tw[6] * 1e-9;
         q.dis  = tw[7] * 1e-9;  q.dn   = tw[8];
+        q.vt   = (double)dvt * 1e-3;    /* mV -> V, applies to any set */
         /* Published SPICE models. Is and n are not independent knobs on a real
            part -- they are two numbers describing one junction -- so a device
            setting moves both, and the Is/n ports only apply at "Custom".

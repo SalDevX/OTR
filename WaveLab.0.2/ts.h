@@ -152,6 +152,7 @@
 typedef struct {
     double rf, rdrv, r4, c3, c4, r8, c5;   /* passives            */
     double dis, dn;                        /* diode Is, emission  */
+    double vt;                             /* thermal voltage kT/q */
     double dasym;                          /* D1/D2 Is mismatch   */
     int    diodes;                         /* 0 = D1/D2 lifted    */
     double gbw, slew, vrail;               /* op-amp, user units  */
@@ -166,6 +167,7 @@ static void ts_parts_default(TSParts* q)
     q->rf = TS_RF;  q->rdrv = TS_RDRV; q->r4 = TS_R4; q->c3 = TS_C3;
     q->c4 = TS_C4;  q->r8 = TS_R8;     q->c5 = TS_C5;
     q->dis = TS_IS; q->dn = TS_NEM; q->diodes = 1; q->dasym = 0.0;
+    q->vt  = TS_VT;
     q->gbw = OP_GM / (2.0 * 3.14159265358979 * OP_CC);  /* 3 MHz     */
     q->slew = OP_ILIM / OP_CC * 1e-6;                   /* 1 V/us    */
     q->vrail = OP_VRAIL;
@@ -469,7 +471,20 @@ static void ts_rebuild(TSStage* s, double drive)
     /* user-facing op-amp units back to the macromodel's elements */
     s->cc   = OP_GM / (2.0 * 3.14159265358979 * s->p.gbw);
     s->ilim = s->p.slew * 1e6 * s->cc;
-    s->vth  = s->p.dn * TS_VT;
+    /* vt is a port now. kT/q is 25.85 mV at 25 C and moves about 0.086 mV
+       per kelvin, so the first millivolt either side of nominal really is
+       temperature; past that it stops being a temperature and becomes a
+       knee-shape control, which is the useful part.
+
+       DIRECTION, MEASURED, because the intuition is backwards: LARGER vt
+       gives MORE distortion and MORE aliasing, not less. It raises the
+       voltage the diode needs to conduct, so the stage swings further
+       before it clamps and clips harder once it does. Probe 3100 Hz,
+       drive 1.0 at -1 dBFS, alias / H3:
+
+           10 mV   -80.6 / -32.5      35 mV   -72.0 / -25.3
+        25.85 mV   -74.0 / -26.8      50 mV   -69.9 / -23.9   */
+    s->vth  = s->p.dn * s->p.vt;
     s->expmax = log(TS_IMAX / s->p.dis);   /* 30.0 exactly for silicon */
 
     ts_stamp(G,  TS_OUT, TS_NINV, 1.0 / (s->p.rf + drive * s->p.rdrv));
@@ -743,6 +758,7 @@ static void ts_set_parts(TSStage* s, const TSParts* q)
     CLMP(c4,   1.0e-13, 1.0e-7); CLMP(r8,   1.0,   1.0e6);
     CLMP(c5,   1.0e-12, 1.0e-5);
     CLMP(dis,  1.0e-22, 1.0e-4); CLMP(dn,   0.5,   5.0);
+    CLMP(vt,   5.0e-3, 60.0e-3);
     CLMP(dasym, -0.9,  0.9);
     CLMP(gbw,  1.0e4,  1.0e8);   CLMP(slew, 1.0e-3, 1.0e4);
     CLMP(vrail, 0.05,  20.0);
