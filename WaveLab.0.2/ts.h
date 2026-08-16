@@ -185,18 +185,45 @@ static void ts_parts_default(TSParts* q)
  * need Newton at run time at all; it needs a table built once per refactor.
  *
  * Measured range over 17.7M solves of a real DI at three drive settings:
- * p spans -1.86 .. +2.68 V and v spans -0.426 .. +0.446 V, so +/-8 V is a
- * 3x margin. Linear interpolation error against the exact solve, sampled
- * across the range actually used:
+ * p spans -1.86 .. +2.68 V and v spans -0.426 .. +0.446 V. Linear
+ * interpolation error against the exact solve, sampled across the range
+ * actually used:
  *
  *      N=2048  rms 4.6e-06 V   -99.8 dB
  *      N=4096  rms 1.2e-06 V  -111.9 dB     <- chosen
  *      N=8192  rms 2.9e-07 V  -123.9 dB
  *
- * Stored as float: 4096*4 = 16 kB, half of this Haswell's 32 kB L1, and
  * float's 1.2e-7 relative precision is well under the 6.2e-6 table error.
  * The diode current comes out of the fixed point algebraically,
- * i = (v - p)/K00, so the run-time path calls no exp() at all. */
+ * i = (v - p)/K00, so the run-time path calls no exp() at all.
+ *
+ * THE RANGE IS +/-12 V, NOT +/-8, AND THAT IS AN ALIASING DECISION.
+ * 2026-08-16: the bound is no longer just an accuracy margin over a DI. Since
+ * ADAA went in, LEAVING the table is an audible event -- ts_step falls back to
+ * point sampling (see adaa_ok below), so a signal that crosses the bound
+ * alternates between two different estimators sample to sample, which is
+ * broadband. At +/-8 V that made ADAA a NET LOSS above about -2 dBFS in:
+ *
+ *      drive 1.0, probe 3100 Hz     ADAA off   +/-8 V   +/-12 V
+ *          -1 dBFS                     -51.4    -37.2     -72.5
+ *          -3 dBFS                     -51.2    -71.6     -71.6
+ *
+ * +/-12, 16, 24 and 32 all measure -72.5 identically, so 12 is where it
+ * saturates; the old 3x-margin reasoning simply never considered input hotter
+ * than the DI it was taken from. Widening costs NOTHING -- same N, same table
+ * size, same lookup -- and the coarser grid it implies is free: holding the
+ * range and taking N to 16384 moved the figure by 0.1 dB, so range is the
+ * whole story and resolution is not. The voice does not move either: odd
+ * harmonics identical to 0.01 dB, null residual -102 dB.
+ *
+ * If the range is ever narrowed again, re-measure with an INPUT LEVEL axis.
+ * Every alias table in this bundle sweeps drive or frequency at a fixed level,
+ * which is exactly why this hid for a day. doc/audit-aliasing-2026-08-16.md.
+ *
+ * Footprint, for the record: tbl + tbli are 16 kB each and tblG is 32 kB, so
+ * 64 kB total against this Haswell's 32 kB L1 -- the ADAA path touches tbli
+ * and tblG only, 48 kB. An earlier version of this comment claimed 16 kB and
+ * "half of L1"; that was true before tbli and tblG existed. */
 /* ---- antiderivative anti-aliasing (ADAA) -----------------------------
  * The nullor clipper is a memoryless map p -> i, so the classic first-order
  * ADAA applies: instead of point-sampling i(p), feed the network the MEAN of
@@ -261,8 +288,8 @@ static void ts_parts_default(TSParts* q)
 #define TS_ADAA_EPS 1e-6        /* below this dp, fall back to point sampling */
 
 #define TS_TBL_N   4096
-#define TS_TBL_LO  (-8.0)
-#define TS_TBL_HI  ( 8.0)
+#define TS_TBL_LO  (-12.0)      /* the bound is an ALIASING decision -- see  */
+#define TS_TBL_HI  ( 12.0)      /* the block above before narrowing it       */
 
 
 #define POT_EPS_T 1e-4      /* a pot never reaches a true zero-ohm end */
