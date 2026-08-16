@@ -88,4 +88,10 @@ void     otr_core_mouse_move(OtrCore*, double x, double y, int buttons_held);
 void     otr_core_scroll(OtrCore*, double x, double y, double dx, double dy);
 void     otr_core_key(OtrCore*, const char* utf8, int keycode, int shift);
 
+/* Call periodically -- anything from 30 Hz up. Drives the spin buttons'
+   auto-repeat, which is time-based rather than call-based, so the rate you
+   call this at changes only how smooth the run is, never how far it goes.
+   Without it a held + or - steps once and stops. */
+void     otr_core_tick(OtrCore*);
+
 #endif

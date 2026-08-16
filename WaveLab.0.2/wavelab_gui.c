@@ -781,6 +781,8 @@ typedef struct {
     int  hover, hover_part, mode_hover, tab_hover;
     int  pwr_hover, nfb_hover, bass_hover;
     int  mic_drag;                  /* 0 none, 1 = mic A, 2 = mic B        */
+    int  rep_i, rep_dir, rep_shift; /* spin button held, rep_i -1 for none */
+    double rep_t0, rep_last, rep_frac;
     int  hover_mx, hover_my;        /* pointer, for the cab-room selectors */
     int  sel_hover;                 /* which cab/mic segment, -1 for none  */
     /* The response curve costs ~240 cab_mag evaluations, each about 25
@@ -1139,6 +1141,34 @@ static int hit(const UI* u, int mx, int my, int* part)
     return -1;
 }
 
+/* How many decimals a control DESERVES, from its own step. A blanket rule
+   cannot work here: a 0.01-step blend needs two to move at all, a 0.5 dB
+   master needs one, and a 250 Hz high cut needs none. This is what stops the
+   panel printing 0.4237 after a drag without also freezing the fine ones. */
+static int dec_for(const Ctl* c)
+{
+    const float st = c->step > 0.0f ? c->step : 0.01f;
+    if (st >= 1.0f)  return 0;
+    if (st >= 0.1f)  return 1;
+    return 2;
+}
+
+/* Display form: short, and never scientific. edit_start deliberately does NOT
+   use this -- opening the editor has to show the value you actually have, or
+   committing without retyping would silently round it. */
+static void fmt_disp(char* out, size_t n, float v, const Ctl* c)
+{
+    snprintf(out, n, "%.*f", dec_for(c), (double)v);
+    /* Trailing zeros go, so a knob sitting on a round number reads "0.5" and
+       not "0.50" -- the point of this is short, not padded. */
+    if (strchr(out, '.')) {
+        char* p = out + strlen(out) - 1;
+        while (p > out && *p == '0') *p-- = '\0';
+        if (p > out && *p == '.') *p = '\0';
+    }
+    if (!strcmp(out, "-0")) snprintf(out, n, "0");
+}
+
 static void fmt(char* out, size_t n, float v)
 {
     if (v != 0.0f && (fabsf(v) < 1e-3f || fabsf(v) >= 1e6f)) {
@@ -1169,7 +1199,10 @@ static void edit_commit(UI* u)
     u->edit = -1; u->redraw = 1;
 }
 
-static void step_by(UI* u, int i, int dir, int coarse)
+/* `mult` is how many steps at once. Auto-repeat needs it: at the top of the
+   ramp it owes 60-odd steps per idle call, and looping step_by that many
+   times would send the host 60 port writes for one visual change. */
+static void step_by_n(UI* u, int i, int dir, int coarse, int mult)
 {
     const Ctl* c = &CTLS[i];
     if (!IS_NUM(c->kind)) return;
@@ -1178,11 +1211,57 @@ static void step_by(UI* u, int i, int dir, int coarse)
         char* e = NULL; const double d = strtod(u->buf, &e);
         if (e != u->buf && isfinite(d)) base = (float)d;
     }
-    setv(u, c, base + dir * c->step * (coarse ? 10.0f : 1.0f));
+    setv(u, c, base + dir * c->step * (coarse ? 10.0f : 1.0f) * (float)mult);
     if (u->edit == i) {
         fmt(u->buf, sizeof u->buf, getv(u, c));
         u->len = (int)strlen(u->buf); u->fresh = 0;
     }
+}
+
+static void step_by(UI* u, int i, int dir, int coarse)
+{ step_by_n(u, i, dir, coarse, 1); }
+
+/* ---- auto-repeat on the spin buttons --------------------------------
+ *
+ * Holding + or - should run, not click once. Driven from ui_idle(), whose
+ * rate the HOST picks, so how far it steps is worked out from elapsed TIME
+ * rather than from how often we happen to be called -- otherwise the same
+ * hold would travel a different distance in two hosts. */
+static double otr_now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static void repeat_start(UI* u, int i, int dir, int shift)
+{
+    u->rep_i = i; u->rep_dir = dir; u->rep_shift = shift;
+    u->rep_t0 = u->rep_last = otr_now_s();
+    u->rep_frac = 0.0;
+}
+
+static void repeat_tick(UI* u)
+{
+    if (u->rep_i < 0) return;
+    const double t = otr_now_s();
+    const double held = t - u->rep_t0;
+    /* the same pause a keyboard gives you, so one click is still one step and
+       does not run away under a slow finger */
+    if (held < 0.35) { u->rep_last = t; return; }
+    double dt = t - u->rep_last;
+    u->rep_last = t;
+    if (dt <= 0.0) return;
+    if (dt > 0.25) dt = 0.25;      /* a stalled host must not fire a burst */
+    const double ramp = (held - 0.35) / 1.2;
+    const double rate = 10.0 + 70.0 * (ramp > 1.0 ? 1.0 : ramp);
+    u->rep_frac += dt * rate;
+    int nstep = (int)u->rep_frac;
+    if (nstep <= 0) return;
+    u->rep_frac -= nstep;
+    if (nstep > 128) nstep = 128;
+    step_by_n(u, u->rep_i, u->rep_dir, u->rep_shift, nstep);
+    u->redraw = 1;
 }
 
 static void edit_key(UI* u, const char* b, int n, int key, int coarse)
@@ -2053,7 +2132,7 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
         char txt[EDIT_MAX + 8];
         if (editing) snprintf(txt, sizeof txt, "%s", u->buf);
         else {
-            char nb[EDIT_MAX + 1]; fmt(nb, sizeof nb, v);
+            char nb[EDIT_MAX + 1]; fmt_disp(nb, sizeof nb, v, c);
             snprintf(txt, sizeof txt, "%s%s%s", nb, c->unit[0] ? " " : "", c->unit);
         }
         cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL,
@@ -2117,7 +2196,7 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
 
     char txt[EDIT_MAX + 1];
     if (editing) snprintf(txt, sizeof txt, "%s", u->buf);
-    else         fmt(txt, sizeof txt, getv(u, c));
+    else         fmt_disp(txt, sizeof txt, getv(u, c), c);
     cairo_select_font_face(cr, "monospace", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(cr, 11.5);
     cairo_text_extents_t te; cairo_text_extents(cr, txt, &te);
@@ -3261,7 +3340,7 @@ static LV2UI_Handle instantiate(
     if (!u) return NULL;
     u->write = wf; u->controller = ctl;
     u->hover = -1; u->sel = -1; u->edit = -1; u->mode_hover = -1;
-    u->drag = -1; u->last_click_i = -1;
+    u->drag = -1; u->last_click_i = -1; u->rep_i = -1;
     /* Decode the photographic parts once, here. Any that are absent stay
        NULL and the procedural draw covers for them. */
     skin_load(&u->skin, bundle);
@@ -3622,7 +3701,9 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
     }
     if (part == HIT_MINUS || part == HIT_PLUS) {
         if (u->edit >= 0 && u->edit != i) edit_commit(u);
-        step_by(u, i, part == HIT_PLUS ? 1 : -1, shift);
+        const int dir = (part == HIT_PLUS) ? 1 : -1;
+        step_by(u, i, dir, shift);
+        repeat_start(u, i, dir, shift);
         u->sel = i; return;
     }
     if (u->edit >= 0 && u->edit != i) edit_commit(u);
@@ -3632,6 +3713,7 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
 /* Pointer release. Lifted out of the X11 event switch so Cocoa can call it. */
 static void on_release(UI* u)
 {
+    u->rep_i = -1;              /* stop auto-repeat on any button release */
     if (u->mic_drag) { u->mic_drag = 0; u->redraw = 1; }
     if (u->drag >= 0) {
         /* A drag is not half of a double-click. Without this, letting go of a
@@ -3723,6 +3805,9 @@ static int ui_idle(LV2UI_Handle h)
 {
     UI* u = (UI*)h;
     if (!u || !u->dpy) return 0;
+    /* Before the events, so a hold that spans several idle calls keeps
+       stepping even when nothing else is happening. */
+    repeat_tick(u);
     while (XPending(u->dpy)) {
         XEvent e; XNextEvent(u->dpy, &e);
         switch (e.type) {
@@ -3867,7 +3952,7 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
     u->write = core_write;
     u->controller = (LV2UI_Controller)core;
     u->hover = -1; u->sel = -1; u->edit = -1; u->mode_hover = -1;
-    u->drag = -1; u->last_click_i = -1;
+    u->drag = -1; u->last_click_i = -1; u->rep_i = -1;
     u->sel_hover = -1; u->slot_hover = -1; u->slot_active = -1;
     ui_seed_defaults(u);        /* same defaults the LV2 path seeds */
     skin_load(&u->skin, bundle ? bundle : ".");
@@ -4072,6 +4157,12 @@ void otr_core_scroll(OtrCore* c, double x, double y, double dx, double dy)
        that, so the core speaks the same dialect rather than growing a second
        path through the same logic. */
     on_press(&core->u, (int)x, (int)y, dy > 0.0 ? 4u : 5u, 0, 0);
+}
+
+void otr_core_tick(OtrCore* c)
+{
+    struct OtrCore* core = (struct OtrCore*)c;
+    if (core) repeat_tick(&core->u);
 }
 
 void otr_core_key(OtrCore* c, const char* utf8, int keycode, int shift)
