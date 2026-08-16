@@ -236,6 +236,8 @@ typedef struct {
 #define P_CAB_PREDLY 100    /* room pre-delay, ms                         */
 #define P_CAB_MAKEUP 101    /* cabinet output trim, dB                    */
 #define P_CAB_WOOD   102    /* panel resonance amount                     */
+#define P_OUT_R      103    /* right output: the plugin is 1-in 2-out now */
+#define P_MIC_WIDTH  104    /* how far apart the two mics are panned      */
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -260,6 +262,8 @@ typedef struct {
     const float* cab_predelay;
     const float* cab_makeup;
     const float* cab_wood;
+    const float* mic_width;
+    float*       out_r;
     const float* amp_sag;
     const float* amp_lleak;
     const float* amp_cw;
@@ -429,7 +433,9 @@ typedef struct {
     const float* ts_asym;
     Cab          cab;
     Bass         bboost;   /* the BASS knob owns `bass`; this is the stage */
-    float        last_cab[16];
+    Bass         bboost_r; /* the stage is after the cab, so it needs one
+                              per channel now that the cab is stereo      */
+    float        last_cab[17];
     int          cab_primed;
     int          cab_dirty;         /* a change is pending a rebuild        */
     double       cab_wait;          /* samples since the last rebuild       */
@@ -669,6 +675,7 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     amp_settle(p);
     cab_init(&p->cab, rate);
     bass_init(&p->bboost, rate);
+    bass_init(&p->bboost_r, rate);
     /* The triode is the one stage that genuinely needs oversampling, and it is
        measured rather than assumed. Alias energy relative to the fundamental,
        bin-centred unwindowed FFT, decimator at constant taps per phase:
@@ -822,6 +829,8 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_CAB_PREDLY: p->cab_predelay = (const float*)data; break;
         case P_CAB_MAKEUP: p->cab_makeup   = (const float*)data; break;
         case P_CAB_WOOD:   p->cab_wood     = (const float*)data; break;
+        case P_MIC_WIDTH:  p->mic_width    = (const float*)data; break;
+        case P_OUT_R:      p->out_r        = (float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
         case P_AMP_CW:     p->amp_cw     = (const float*)data; break;
@@ -852,6 +861,7 @@ static void activate(LV2_Handle h)
     p->up2_pos = p->dn2_pos = 0;
     cab_reset(&p->cab);         /* convolution history only; keeps the IR */
     bass_reset(&p->bboost);       /* shelf state and both FIR histories */
+    bass_reset(&p->bboost_r);
     ts_reset(&p->ts);
     memset(p->ring, 0, sizeof p->ring);
     p->ring_w = 0;
@@ -1187,7 +1197,7 @@ static void run(LV2_Handle h, uint32_t n)
        48000 times, and the branch is what keeps the stage free when it is
        off -- which is how it ships. */
     const int bass_on = (p->bass_boost && *p->bass_boost > 0.5f);
-    const float cp[16] = {
+    const float cp[17] = {
         p->cab_type   ? *p->cab_type   : 1.0f,
         p->mic_type   ? *p->mic_type   : 0.0f,
         p->mic_dist   ? *p->mic_dist   : 2.5f,
@@ -1205,7 +1215,8 @@ static void run(LV2_Handle h, uint32_t n)
         p->mic_blend  ? *p->mic_blend  : 0.25f,
         p->cab_predelay ? *p->cab_predelay : 0.0f,
         p->cab_makeup   ? *p->cab_makeup   : 0.0f,
-        p->cab_wood     ? *p->cab_wood     : 0.35f
+        p->cab_wood     ? *p->cab_wood     : 0.35f,
+        p->mic_width    ? *p->mic_width    : 0.6f
     };
     /* Rate limit.
      *
@@ -1241,6 +1252,7 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab.p.predelay = cp[13] * 1e-3;      /* ms -> s */
         p->cab.p.makeup   = pow(10.0, cp[14] / 20.0);
         p->cab.p.wood     = cp[15];
+        p->cab.p.width    = cp[16];
         cab_rebuild(&p->cab);
         if (!p->cab_primed) {
             memcpy(p->cab.h, p->cab.target, sizeof p->cab.h);
@@ -1505,16 +1517,30 @@ static void run(LV2_Handle h, uint32_t n)
         /* The cabinet is the last thing in the chain because it is the last
            thing in the room. It runs whether or not the power stage does --
            a pedal into a cab with no amp is a real signal path. */
-        if (cab_on) y = cab_step(&p->cab, (float)y);
+        /* From here the signal is a PAIR. With the cabinet off both sides
+           carry the same thing, which is what a mono rig is. */
+        double yl = y, yr = y;
+        if (cab_on) {
+            float L, R;
+            cab_step(&p->cab, (float)y, &L, &R);
+            yl = L; yr = R;
+        }
         /* The bass booster is after the cabinet for the same reason the
            cabinet is last: it is a shelf you would patch in after the amp,
            and it is putting back the bottom the pedal's input cap took out
            in the first place. In front of the cab it would only be feeding
            the cone's own low-end alignment, which is not where the body is
            missing. */
-        if (bass_on) y = bass_step(&p->bboost, (float)y);
-        p->out[i] = (float)y;
-        { const double a = fabs(y); if (a > blk_out) blk_out = a; }
+        if (bass_on) {
+            yl = bass_step(&p->bboost,   (float)yl);
+            yr = bass_step(&p->bboost_r, (float)yr);
+        }
+        p->out[i] = (float)yl;
+        /* A host may still connect only the left port -- the TTL declares the
+           right one, but nothing obliges a mono chain to give us a buffer. */
+        if (p->out_r) p->out_r[i] = (float)yr;
+        { const double a = fabs(yl) > fabs(yr) ? fabs(yl) : fabs(yr);
+          if (a > blk_out) blk_out = a; }
 
         if (scope_on) {
             p->ring[p->ring_w] = scope_in ? p->in[i] : p->out[i];

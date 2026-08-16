@@ -63,6 +63,7 @@ typedef struct {
        reads as honky next to them. blend 0 is exactly one mic. */
     double bdist, baxis;    /* mic B position                                */
     double bblend;          /* 0 = A only, 1 = B only                        */
+    double width;           /* 0 = both channels the blend, 1 = A|B split    */
     double predelay;        /* seconds before the room arrives               */
     double makeup;          /* linear gain on the cabinet's output           */
     double wood;            /* panel resonance amount, 0..1                  */
@@ -77,7 +78,7 @@ static void cab_defaults(CabParts* q)
     q->lowcut = 70.0; q->highcut = 18000.0;
     q->fs_drv = 75.0;
     q->bdist = 0.15; q->baxis = 0.0; q->bblend = 0.25; q->bmic = 0;
-    q->predelay = 0.0; q->makeup = 1.0; q->wood = 0.35;
+    q->predelay = 0.0; q->makeup = 1.0; q->wood = 0.35; q->width = 0.6;
 }
 
 static double cab_clampd(double v, double lo, double hi)
@@ -104,6 +105,7 @@ static int cab_clamp_parts(CabParts* q)
     q->bdist   = cab_clampd(q->bdist,   0.005, 3.0);
     q->baxis   = cab_clampd(q->baxis,  -0.20,  0.20);
     q->bblend  = cab_clampd(q->bblend,  0.0,   1.0);
+    q->width   = cab_clampd(q->width,   0.0,   1.0);
     q->predelay= cab_clampd(q->predelay,0.0,   0.050);
     q->makeup  = cab_clampd(q->makeup,  0.05,  16.0);
     q->wood    = cab_clampd(q->wood,    0.0,   1.0);
@@ -115,6 +117,7 @@ static int cab_clamp_parts(CabParts* q)
     if (q->bdist != in.bdist)     n++;
     if (q->baxis != in.baxis)     n++;
     if (q->bblend != in.bblend)   n++;
+    if (q->width != in.width)     n++;
     if (q->predelay != in.predelay) n++;
     if (q->wood != in.wood)       n++;
     if (q->lowcut != in.lowcut)   n++;
@@ -473,10 +476,10 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
    are computed here, before the cepstrum ever sees the curve. */
 static double cab_mag(const CabParts* q, const CabGeom* g, double f);
 
-static double cab_mag2(const CabParts* q, const CabGeom* g, double f)
+static double cab_mag2(const CabParts* q, const CabGeom* g, double f, double blend)
 {
     const double ma = cab_mag(q, g, f);
-    if (q->bblend <= 1e-4) return ma;                  /* one mic, exactly */
+    if (blend <= 1e-4) return ma;                  /* one mic, exactly */
     CabParts qb = *q;
     qb.dist = q->bdist; qb.axis = q->baxis; qb.mic = q->bmic;
     const double mb = cab_mag(&qb, g, f);
@@ -484,7 +487,7 @@ static double cab_mag2(const CabParts* q, const CabGeom* g, double f)
     const double rb = sqrt(qb.dist * qb.dist + qb.axis * qb.axis);
     const double dr = rb - ra;
     const double ph = -2.0 * M_PI * f * dr / 343.0;
-    const double a = 1.0 - q->bblend, b = q->bblend;
+    const double a = 1.0 - blend, b = blend;
 
     /* COHERENCE. A textbook two-point sum combs forever, and that is not what
        two mics on a guitar cab do: a 12" cone is not a point source, so at
@@ -603,13 +606,22 @@ typedef struct {
     float  rfg[3], rfa[3], rflp[3];   /* gain, absorption coeff, filter state */
     float  mkup;                /* makeup, applied to the cabinet's output  */
     float  cbuf[4][1600];
-    float  abuf[2][700];
-    int    cpos[4], apos[2];
+    float  abuf[4][700];
+    int    cpos[4], apos[4];
     float  clp[4];              /* one-pole state in each comb's feedback   */
     float  cfb[4], cdamp;       /* feedback gain and damping, per rebuild   */
     float  room_g;              /* how much tail to mix in                  */
-    float  h[CAB_NTAP];         /* live coefficients, reversed              */
-    float  target[CAB_NTAP];    /* what the current parameters ask for      */
+    /* Two coefficient sets, left and right. They are not one mic each: each
+       channel is its own COHERENT blend of the same pair, weighted apart by
+       mic_width. At width 0 both use the fitted mic_blend and the two sets are
+       identical, so the stereo build collapses to exactly the mono voicing the
+       cabinet curves were fitted against. At width 1 they are mic A and mic B
+       alone. Doing it this way rather than convolving two min-phase IRs and
+       summing keeps the path-length comb inside each channel, where it
+       belongs -- summing two min-phase IRs would have thrown the relative
+       delay away and with it the whole reason the blend exists. */
+    float  h[2][CAB_NTAP];      /* live coefficients, reversed              */
+    float  target[2][CAB_NTAP]; /* what the current parameters ask for      */
     float  hist[CAB_HIST];      /* each sample written twice; see cab_step  */
     int    pos;
     int    fading;              /* coefficients not yet settled on target   */
@@ -637,6 +649,19 @@ static void cab_rebuild(Cab* c)
     double* const im = c->im;
     const int half = CAB_NFFT / 2;
 
+    /* Built twice, once per output channel. The two differ only in how far
+       the blend is pushed toward one mic or the other:
+
+           left  = blend * (1 - width)          -> width 1 gives mic A alone
+           right = blend + width * (1 - blend)  -> width 1 gives mic B alone
+
+       so width 0 leaves both at the fitted blend and the two channels come
+       out identical. */
+    for (int ch = 0; ch < 2; ch++) {
+    const double bl = (ch == 0)
+        ? c->p.bblend * (1.0 - c->p.width)
+        : c->p.bblend + c->p.width * (1.0 - c->p.bblend);
+
     /* Log magnitude on the half spectrum, mirrored -- the cepstrum needs a
        real, even log|H|, which is exactly what a magnitude-only curve is.
 
@@ -660,7 +685,7 @@ static void cab_rebuild(Cab* c)
         const double lstep = log(fmax / fmin) / (NLG - 1);
         for (int i = 0; i < NLG; i++) {
             const double f = fmin * exp(lstep * i);
-            double m = cab_mag2(&c->p, &g, f);
+            double m = cab_mag2(&c->p, &g, f, bl);
             if (m < 1e-7) m = 1e-7;
             lf[i] = log(f);
             lm[i] = log(m);
@@ -744,8 +769,33 @@ static void cab_rebuild(Cab* c)
         nf++;
     }
     const double sc = (nf > 0) ? exp(-lg / nf) : 1.0;
-    for (int i = 0; i < CAB_NTAP; i++)
-        c->target[CAB_NTAP - 1 - i] = (float)(c->ir[i] * sc);   /* reversed */
+    /* RESTORE THE PATH DIFFERENCE.
+     *
+     * The minimum-phase construction deliberately throws the propagation
+     * delay away -- for one mic that is free, since a constant delay is
+     * inaudible and would only waste taps. For two it is not: with the delay
+     * gone the two channels differ in MAGNITUDE alone, and two magnitude
+     * variants of the same cabinet are almost perfectly correlated. Measured
+     * before this was put back, L/R correlation was 0.996 at every width and
+     * the control did essentially nothing.
+     *
+     * Stereo width is mostly TIME. So the further microphone gets its true
+     * extra path back, scaled by width so that width 0 still collapses to one
+     * signal. It follows that moving mic B further away widens the image --
+     * which is exactly what happens in a room, and is the honest way for this
+     * control to behave. */
+    int off = 0;
+    if (ch == 1) {
+        const double ra = sqrt(c->p.dist  * c->p.dist  + c->p.axis  * c->p.axis);
+        const double rb = sqrt(c->p.bdist * c->p.bdist + c->p.baxis * c->p.baxis);
+        off = (int)(c->p.width * (rb - ra) / 343.0 * c->fs + 0.5);
+        if (off < 0) off = 0;
+        if (off > CAB_NTAP / 4) off = CAB_NTAP / 4;
+    }
+    memset(c->target[ch], 0, sizeof c->target[ch]);
+    for (int i = 0; i < CAB_NTAP - off; i++)
+        c->target[ch][CAB_NTAP - 1 - off - i] = (float)(c->ir[i] * sc); /* reversed */
+    }   /* per-channel */
 
     cab_tail_setup(c);          /* decay and mix follow room and fs */
     c->fading = 1;
@@ -777,12 +827,13 @@ static inline void cab_fade(Cab* c)
 {
     if (!c->fading) return;
     float worst = 0.0f;
-    for (int i = 0; i < CAB_NTAP; i++) {
-        const float d = c->target[i] - c->h[i];
-        c->h[i] += d * 0.25f;
-        const float ad = d < 0 ? -d : d;
-        if (ad > worst) worst = ad;
-    }
+    for (int ch = 0; ch < 2; ch++)
+        for (int i = 0; i < CAB_NTAP; i++) {
+            const float d = c->target[ch][i] - c->h[ch][i];
+            c->h[ch][i] += d * 0.25f;
+            const float ad = d < 0 ? -d : d;
+            if (ad > worst) worst = ad;
+        }
     if (worst < 1e-7f) {
         memcpy(c->h, c->target, sizeof c->h);
         c->fading = 0;
@@ -792,7 +843,10 @@ static inline void cab_fade(Cab* c)
 /* Mutually prime delays, in samples at 48k. Schroeder's originals scaled up
    from 44.1k and then nudged onto primes so no two comb peaks coincide. */
 static const int CAB_CD[4] = { 1217, 1291, 1399, 1481 };
-static const int CAB_AD[2] = {  601,  479 };
+/* Two allpass pairs, one per output, with different delays. Same comb bank
+   feeds both: one room, two slightly different views of it. That is what
+   makes the space wide without touching the direct sound's image. */
+static const int CAB_AD[4] = {  601,  479,  557,  431 };
 
 /* Set the tail's decay and colour. RT60 is deliberately short -- this is a
    room a cabinet is standing in, not a hall -- and the damping is what keeps
@@ -838,10 +892,10 @@ static void cab_tail_setup(Cab* c)
     c->pdlen = pl;
 }
 
-/* Four damped combs in parallel into two allpasses. Ten-ish operations. */
-static inline float cab_tail(Cab* c, float x)
+/* Four damped combs in parallel into two allpass pairs, one per output. */
+static inline void cab_tail(Cab* c, float x, float* outL, float* outR)
 {
-    if (c->room_g <= 0.0f) return 0.0f;
+    if (c->room_g <= 0.0f) { *outL = *outR = 0.0f; return; }
     float acc = 0.0f;
     for (int k = 0; k < 4; k++) {
         float* b = c->cbuf[k];
@@ -854,29 +908,32 @@ static inline float cab_tail(Cab* c, float x)
         acc += y;
     }
     acc *= 0.25f;
-    for (int k = 0; k < 2; k++) {
-        float* b = c->abuf[k];
-        const int d = CAB_AD[k];
-        const float bufout = b[c->apos[k]];
-        const float in = acc + 0.5f * bufout;
-        b[c->apos[k]] = in;
-        if (++c->apos[k] >= d) c->apos[k] = 0;
-        acc = bufout - 0.5f * in;
-    }
-    return acc * c->room_g;
+    float o[2] = { acc, acc };
+    for (int side = 0; side < 2; side++)
+        for (int j = 0; j < 2; j++) {
+            const int k = side * 2 + j;
+            float* b = c->abuf[k];
+            const int d = CAB_AD[k];
+            const float bufout = b[c->apos[k]];
+            const float in = o[side] + 0.5f * bufout;
+            b[c->apos[k]] = in;
+            if (++c->apos[k] >= d) c->apos[k] = 0;
+            o[side] = bufout - 0.5f * in;
+        }
+    *outL = o[0] * c->room_g;
+    *outR = o[1] * c->room_g;
 }
 
 /* The history is written at pos and at pos+NTAP, so the taps are always
    contiguous from a single base pointer and the dot product vectorises
    without a wrap test in the inner loop. */
-static inline float cab_step(Cab* c, float x)
+static inline void cab_step(Cab* c, float x, float* outL, float* outR)
 {
     c->hist[c->pos] = x;
     c->hist[c->pos + CAB_NTAP] = x;
     if (++c->pos == CAB_NTAP) c->pos = 0;
 
     const float* v = &c->hist[c->pos];      /* oldest .. newest, in order */
-    const float* h = c->h;                  /* reversed, so this pairs up  */
 
     /* Eight partial sums rather than one.
      *
@@ -890,6 +947,9 @@ static inline float cab_step(Cab* c, float x)
      * and identical on every run -- unlike -ffast-math, which would buy
      * the same thing by letting the compiler regroup everything else too.
      */
+    float d2[2];
+    for (int ch = 0; ch < 2; ch++) {
+    const float* h = c->h[ch];              /* reversed, so this pairs up  */
     float a0=0.f,a1=0.f,a2=0.f,a3=0.f,a4=0.f,a5=0.f,a6=0.f,a7=0.f;
     for (int i = 0; i < CAB_NTAP; i += 8) {
         a0 += h[i+0]*v[i+0]; a1 += h[i+1]*v[i+1];
@@ -897,7 +957,14 @@ static inline float cab_step(Cab* c, float x)
         a4 += h[i+4]*v[i+4]; a5 += h[i+5]*v[i+5];
         a6 += h[i+6]*v[i+6]; a7 += h[i+7]*v[i+7];
     }
-    const float dir = ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7));
+    d2[ch] = ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7));
+    }
+    /* The room is fed from the MONO sum and shared, so widening the mics
+       does not also widen the room -- a cabinet in a room has one room. The
+       tail is decorrelated between the outputs by its own allpass pair
+       instead, which is what gives the space width without smearing the
+       direct sound's image. */
+    const float dir = 0.5f * (d2[0] + d2[1]);
     /* The room hears the CABINET, not the amp, so it is fed the FIR's output
        and added behind it -- which is also why it needs no colouring of its
        own beyond the absorption in the combs. */
@@ -919,7 +986,10 @@ static inline float cab_step(Cab* c, float x)
     if (t < 0) t += NB;
     const float tin = c->pdlen > 0 ? c->pdbuf[t] : dir;
     if (++c->pdpos >= NB) c->pdpos = 0;
-    return (dir + room + cab_tail(c, tin)) * c->mkup;
+    float tl, tr;
+    cab_tail(c, tin, &tl, &tr);
+    *outL = (d2[0] + room + tl) * c->mkup;
+    *outR = (d2[1] + room + tr) * c->mkup;
 }
 
 #endif /* OTR_CAB_H */

@@ -140,6 +140,11 @@ int main(int argc, char** argv)
 
     float* in  = (float*)calloc((size_t)block, sizeof(float));
     float* out = (float*)calloc((size_t)block, sizeof(float));
+    /* The plugin is 1-in 2-out. The right channel needs its own buffer or
+       both writes land in the same place and the render is the right channel
+       wearing the left one's name. OTR_RIGHT=1 renders the right instead. */
+    float* outr = (float*)calloc((size_t)block, sizeof(float));
+    const int want_r = getenv("OTR_RIGHT") != NULL;
     /* an atom sequence buffer with a legal empty header */
     uint8_t* notify = (uint8_t*)calloc(8192, 1);
     ((uint32_t*)notify)[0] = 0;           /* size    */
@@ -148,7 +153,8 @@ int main(int argc, char** argv)
     for (int i = 0; i < N_PORTDEFS; i++) {
         switch (PORTS[i].type) {
         case 'A': d->connect_port(h, (uint32_t)PORTS[i].idx,
-                                  PORTS[i].idx == 0 ? in : out); break;
+                                  PORTS[i].idx == 0 ? in :
+                                  (!strcmp(PORTS[i].sym, "out_r") ? outr : out)); break;
         case 'M': d->connect_port(h, (uint32_t)PORTS[i].idx, notify); break;
         default:  d->connect_port(h, (uint32_t)PORTS[i].idx, &val[i]); break;
         }
@@ -183,7 +189,7 @@ int main(int argc, char** argv)
         const unsigned long long t0 = __rdtsc();
         d->run(h, (uint32_t)n);
         bc[bi++] = __rdtsc() - t0;
-        memcpy(res + done, out, sizeof(float) * (size_t)n);
+        memcpy(res + done, want_r ? outr : out, sizeof(float) * (size_t)n);
         done += n;
     }
     /* per-block cost distribution: a periodic spike shows up here as a tail

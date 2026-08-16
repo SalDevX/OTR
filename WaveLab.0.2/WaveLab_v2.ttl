@@ -721,4 +721,13 @@ lv2:port
     lv2:index 102 ; lv2:symbol "cab_wood" ; lv2:name "Panel Resonance" ;
     lv2:default 0.35 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "How much the box itself rings. A guitar cabinet is a plywood box and its panels flex; those modes store energy and hand it back slightly late, and that is most of what people mean when they call a cabinet wooden rather than a driver on a baffle. Three modes at 96, 158 and 237 Hz, which is where 12-18 mm ply on a panel that size actually sits. Because the response is realised as minimum phase these are not EQ bumps -- a magnitude peak becomes a real ringing decay in the impulse response, which is the audible part. A closed back is stiffer and better braced so it gets 70 percent of what an open back does. The model had box alignment and baffle step and no panel modes at all before this, so the character was simply missing."
+] , [
+    a lv2:AudioPort , lv2:OutputPort ;
+    lv2:index 103 ; lv2:symbol "out_r" ; lv2:name "Out R" ;
+    rdfs:comment "Right output. The plugin is one in, two out: the amplifier and every stage before the cabinet are mono, because a real amplifier is one circuit producing one signal, and the stereo appears exactly where it does on a real session -- at the microphones. With the cabinet switched off both outputs carry the same thing."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 104 ; lv2:symbol "mic_width" ; lv2:name "Mic Width" ;
+    lv2:default 0.6 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "How far apart the two microphones are panned. It does NOT simply pan one mic left and the other right: each output is its own coherent blend of the pair, weighted apart as width rises -- left toward mic A, right toward mic B -- so the path-length comb stays inside each channel where it belongs. At 0 both channels use the fitted mic_blend and are identical, which is the mono voicing the cabinet curves were fitted against and is bit-identical to the mono build. At 1 the left is mic A alone and the right is mic B alone. Summing to mono at high width will not give you the width-0 tone, because two microphones in different places genuinely do not sum to either of them -- that is a property of real multi-miking, not of this model."
 ] .

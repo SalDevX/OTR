@@ -104,5 +104,7 @@ static const PortDef PORTS[] = {
     {100, "cab_predelay", 'C', 0.000000f },
     {101, "cab_makeup", 'C', 0.000000f },
     {102, "cab_wood", 'C', 0.350000f },
+    {103, "out_r", 'A', 0.000000f },
+    {104, "mic_width", 'C', 0.600000f },
 };
 #define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))
