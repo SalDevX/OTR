@@ -131,6 +131,48 @@ Power stage alone, probe 3100 Hz at −1 dBFS, clipper/triode/cab out:
 
 Control, `amp_on=0`: −148.2 dB.
 
+### The drive axis alone understates it by 23 dB — the FREQUENCY axis is worse
+
+Added after the user reported a sizzling buzz — *"from the fretting string buzz
+it comes a lot"* — on power chords at mid-to-high distortion with low action.
+
+Fret buzz is broadband multi-kHz content, and it goes into the plugin as
+**signal**. Same stage, same 1x, now swept in frequency:
+
+| probe | amp_drive | **1x (ships)** | 2x | 4x |
+|---:|---:|---:|---:|---:|
+| 3100 | 20 | −71.8 | −82.7 | −109.6 |
+| 3100 | 30 | −50.0 | −65.9 | −82.2 |
+| 5000 | 30 | −41.5 | −59.0 | −73.8 |
+| **7000** | **30** | **−26.8** | −47.2 | −63.4 |
+| 9000 | 30 | −29.6 | −48.4 | −54.4 |
+
+**−26.8 dB.** The table above, taken at 3100 Hz only, reports −40.8 dB at
+drive 30 and misses this by 23 dB. The stage is far more sensitive to input
+*frequency* than to drive, and every previous measurement of it used a probe
+in the guitar's fundamental range.
+
+It needs both conditions at once, which is exactly the reported symptom:
+at `amp_drive` 20 the same 7 kHz probe measures −68.2 dB and is fine. Drive
+alone is fine, buzz alone is fine, buzz **into** a driven power stage is not.
+
+**The cabinet does not save you.** Fold-back from 7 kHz lands at
+`|k·7000 − m·48000|` — the 7th harmonic folds to 1000 Hz, straight into the
+midband the cab passes at full level. A low-pass after the event cannot undo it.
+
+This is also the **structural assumption that failed**. `doc/aliasing.md` §4
+dismissed its own worst rows — 5 kHz at −42.6 dB, 7 kHz at −37.5 dB — as "not
+operating conditions", on two grounds: that the clipper is first in the chain,
+and that "a guitar has no 5 kHz fundamental". The second is true of a *note*
+and false of a *guitar*. Fret rattle, pick attack and string noise are all
+multi-kHz, they are all real signal, and low action produces them on every
+chord. The rows were never unreachable.
+
+The clipper shows the same shape, though 25 dB less severe now that §1 is
+fixed — at −6 dBFS, drive 0.8: 7 kHz is −53.3 dB at the shipping 4x and
+−77.7 dB with `os_hi=1`. So **`os_hi` is worth 20–26 dB at exactly the
+frequencies fret buzz occupies**, which is what that switch was for.
+
 Read it against this project's own line — the triode was moved off 1x for
 measuring −39.8 dB:
 
@@ -150,6 +192,18 @@ transfer.
 **The actionable part is the knob, not the ratio.** The top 10 dB of
 `amp_drive` cannot be used at 1x without audible hash. Either the range is
 wrong, or crossing ~26 should force oversampling on.
+
+**This is the sizzle, and it was already confirmed by ear.** On 2026-08-15 the
+user ran `amp_os=2x` and reported it *"sounding crystal clear, much better"*
+before CPU forced it back off. That is this table: −26.8 → −47.2 dB at 7 kHz.
+The listening test and the measurement agree, and they were made four days
+apart without either knowing about the other.
+
+So the open question is not *whether* to oversample the power stage — that is
+settled from both directions — it is whether 2x is affordable. And **that has
+still never been tested at full clock**: every 2x CPU reading on record was
+taken before `cpu-audio-floor` was actually installed on 2026-08-16, i.e. with
+every core pinned at 800 MHz. See [[xruns-were-cpu-frequency]].
 
 ---
 
