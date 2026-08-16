@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 93 parameters, of which 5 are read-only readouts.
+ * 97 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -26,6 +26,7 @@ static const char* const LBL_cab_type[] = { "1x12 Open", "2x12 Open", "4x12 Clos
 static const char* const LBL_mic_type[] = { "Dynamic", "Ribbon", "Condenser" };
 static const char* const LBL_amp_os[] = { "Base rate", "2x", "4x" };
 static const char* const LBL_diode_type[] = { "Custom (use Is/n)", "Si 1N4148 (stock)", "Si 1N4148 x2 series", "Ge 1N34A", "Schottky 1N5817", "LED red", "LED green" };
+static const char* const LBL_mic_b_type[] = { "Dynamic", "Ribbon", "Condenser" };
 
 static const OtrParam OTR_PARAMS[] = {
     { 0x396F1A43u,   2, "treble", "Treble", "Tone Stack",
@@ -307,6 +308,18 @@ static const OtrParam OTR_PARAMS[] = {
     { 0xFD25699Fu,  95, "diode_vt", "Diode Vt (mV)", "",
       5, 60, 25.85, CLAP_PARAM_IS_AUTOMATABLE,
       "V", NULL, 0 },
+    { 0x5681E07Au,  96, "mic_b_dist", "Mic B Distance (cm)", "Cabinet/Mic",
+      0.5, 300, 15, CLAP_PARAM_IS_AUTOMATABLE,
+      "cm", NULL, 0 },
+    { 0x8FC6ED1Bu,  97, "mic_b_axis", "Mic B Off Centre (cm)", "Cabinet/Mic",
+      -20, 20, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "cm", NULL, 0 },
+    { 0xD83FD916u,  98, "mic_b_type", "Mic B", "Cabinet/Mic",
+      0, 2, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM,
+      "", LBL_mic_b_type, 3 },
+    { 0x0F48C390u,  99, "mic_blend", "Mic Blend", "Cabinet/Mic",
+      0, 1, 0.25, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

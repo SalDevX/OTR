@@ -97,5 +97,9 @@ static const PortDef PORTS[] = {
     { 93, "grid_c", 'C', 15.000000f },
     { 94, "diode_type", 'C', 0.000000f },
     { 95, "diode_vt", 'C', 25.850000f },
+    { 96, "mic_b_dist", 'C', 15.000000f },
+    { 97, "mic_b_axis", 'C', 0.000000f },
+    { 98, "mic_b_type", 'C', 0.000000f },
+    { 99, "mic_blend", 'C', 0.250000f },
 };
 #define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))

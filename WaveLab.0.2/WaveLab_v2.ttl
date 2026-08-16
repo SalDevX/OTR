@@ -678,4 +678,30 @@ lv2:port
     lv2:default 25.85 ; lv2:minimum 5.0 ; lv2:maximum 60.0 ;
     units:unit <urn:saldev:unit_v> ;
     rdfs:comment "The diode thermal voltage kT/q, which together with the emission coefficient sets the knee: vth = n * Vt. Nominal is 25.85 mV at 25 C and it moves about 0.086 mV per kelvin, so the first millivolt either side really is temperature -- a cold amp against a hot one. Past that it stops being a temperature and becomes a knee-shape control, which is the useful part of having it on a port. The direction is the opposite of the obvious one, and is measured: LARGER Vt gives MORE distortion and MORE aliasing, because it raises the voltage the diode needs to conduct, so the stage swings further before it clamps and clips harder once it does. Probe 3100 Hz at drive 1.0, alias and H3: 10 mV gives -80.6 and -32.5, nominal gives -74.0 and -26.8, 50 mV gives -69.9 and -23.9. It applies whatever the diode set is, so it shapes a chosen device rather than replacing it. Note the default is not bit-identical to the old compile-time constant -- a float port cannot hold 0.02585 exactly -- but the residual against the old constant measures -150 dB, which is numerically nothing."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 96 ; lv2:symbol "mic_b_dist" ; lv2:name "Mic B Distance (cm)" ;
+    lv2:default 15.0 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
+    units:unit units:cm ;
+    rdfs:comment "How far the second microphone sits from the baffle. Its DIFFERENCE from the first mic's distance is what matters: the extra path is a delay, and the delay is what combs the two together. That comb is the upper-mid scoop every commercial multi-mic IR has and a single close mic does not."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 97 ; lv2:symbol "mic_b_axis" ; lv2:name "Mic B Off Centre (cm)" ;
+    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
+    units:unit units:cm ;
+    rdfs:comment "Lateral offset of the second mic from the cone centre. Off the cone the driver beams less and the capture is darker, which is exactly why engineers put the second mic there rather than beside the first."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 98 ; lv2:symbol "mic_b_type" ; lv2:name "Mic B" ;
+        lv2:scalePoint [ rdfs:label "Dynamic" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Ribbon" ; rdf:value 1 ] ;
+        lv2:scalePoint [ rdfs:label "Condenser" ; rdf:value 2 ] ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "The second capsule. Defaults to a ribbon because a bright close dynamic paired with a darker ribbon further back is the standard pairing this is modelled on."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 99 ; lv2:symbol "mic_blend" ; lv2:name "Mic Blend" ;
+    lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "How much of the second microphone is in the sum. 0 is one mic and is bit-identical to not having this at all; 1 is mic B alone. The interesting settings are in the middle, where the two paths comb and put a broad scoop in the upper mids. Measured, one mic on axis sits 4-7 dB hotter than every mix in the Origin Effects library across 600 Hz to 4 kHz -- this is the mechanism that closes that gap, and it closes it the way the real recordings do rather than with an EQ curve."
 ] .

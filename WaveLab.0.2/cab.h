@@ -55,6 +55,15 @@ typedef struct {
     double lowcut;   /* Hz, post high-pass                                 */
     double highcut;  /* Hz, post low-pass                                  */
     double fs_drv;   /* driver free-air resonance, from spk.h              */
+    /* Second microphone. Multi-mic mixes are what commercial IR packs
+       actually are, and their upper-mid scoop is not EQ -- it is path-length
+       combing between capsules at different distances. Measured against the
+       Origin Effects library, one mic on axis sits 4-7 dB hotter than every
+       one of their mixes from 600 Hz to 4 kHz, and that flatness is what
+       reads as honky next to them. blend 0 is exactly one mic. */
+    double bdist, baxis;    /* mic B position                                */
+    double bblend;          /* 0 = A only, 1 = B only                        */
+    int    bmic;            /* B's capsule; often not the same as A's        */
 } CabParts;
 
 static void cab_defaults(CabParts* q)
@@ -64,6 +73,7 @@ static void cab_defaults(CabParts* q)
     q->room = 0.15;
     q->lowcut = 70.0; q->highcut = 18000.0;
     q->fs_drv = 75.0;
+    q->bdist = 0.15; q->baxis = 0.0; q->bblend = 0.25; q->bmic = 0;
 }
 
 static double cab_clampd(double v, double lo, double hi)
@@ -87,11 +97,17 @@ static int cab_clamp_parts(CabParts* q)
     q->lowcut  = cab_clampd(q->lowcut,  20.0,  500.0);
     q->highcut = cab_clampd(q->highcut, 1000.0, 20000.0);
     q->fs_drv  = cab_clampd(q->fs_drv,  20.0,  400.0);
+    q->bdist   = cab_clampd(q->bdist,   0.005, 3.0);
+    q->baxis   = cab_clampd(q->baxis,  -0.20,  0.20);
+    q->bblend  = cab_clampd(q->bblend,  0.0,   1.0);
     if (q->cab != in.cab || q->mic != in.mic) n++;
     if (q->dist != in.dist)       n++;
     if (q->axis != in.axis)       n++;
     if (q->angle != in.angle)     n++;
     if (q->room != in.room)       n++;
+    if (q->bdist != in.bdist)     n++;
+    if (q->baxis != in.baxis)     n++;
+    if (q->bblend != in.bblend)   n++;
     if (q->lowcut != in.lowcut)   n++;
     if (q->highcut != in.highcut) n++;
     return n;
@@ -381,6 +397,53 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
     return m;
 }
 
+/* Two capsules summed WITH their path difference, which is the only reason
+   two mics comb at all. A magnitude-only sum would be a smooth average and
+   would produce none of the scoop this exists for.
+
+   The excess phase is then discarded by the minimum-phase construction
+   downstream, which is fine: the audible content of a two-mic blend is the
+   notches it puts in the MAGNITUDE, and those survive intact because they
+   are computed here, before the cepstrum ever sees the curve. */
+static double cab_mag(const CabParts* q, const CabGeom* g, double f);
+
+static double cab_mag2(const CabParts* q, const CabGeom* g, double f)
+{
+    const double ma = cab_mag(q, g, f);
+    if (q->bblend <= 1e-4) return ma;                  /* one mic, exactly */
+    CabParts qb = *q;
+    qb.dist = q->bdist; qb.axis = q->baxis; qb.mic = q->bmic;
+    const double mb = cab_mag(&qb, g, f);
+    const double ra = sqrt(q->dist * q->dist + q->axis * q->axis);
+    const double rb = sqrt(qb.dist * qb.dist + qb.axis * qb.axis);
+    const double dr = rb - ra;
+    const double ph = -2.0 * M_PI * f * dr / 343.0;
+    const double a = 1.0 - q->bblend, b = q->bblend;
+
+    /* COHERENCE. A textbook two-point sum combs forever, and that is not what
+       two mics on a guitar cab do: a 12" cone is not a point source, so at
+       2 kHz -- where the wavelength is comparable to the cone -- different
+       parts of it reach the two capsules with different path differences and
+       the comb washes out. Without this the notches came out 14 dB deep and
+       periodic, and fitted the Origin mixes WORSE than a single mic did.
+
+       So the sum crosses over from coherent (complex, combs) at low frequency
+       to incoherent (power, smooth) at high, with the corner set by the
+       spread in path difference across the cone. That spread is what actually
+       decorrelates them, so it is what sets the frequency. */
+    const double sig = 0.5 * g->cone_a * fabs(dr) / (rb > ra ? rb : ra);
+    const double w   = 2.0 * M_PI * f * sig / 343.0;
+    double coh = exp(-0.5 * w * w);
+    if (coh < 0.0) coh = 0.0;
+
+    const double re = a * ma + b * mb * cos(ph);
+    const double im =              b * mb * sin(ph);
+    const double pc = re * re + im * im;                  /* coherent power  */
+    const double pi_ = a * a * ma * ma + b * b * mb * mb; /* incoherent      */
+    const double pw = coh * pc + (1.0 - coh) * pi_;
+    return sqrt(pw > 0.0 ? pw : 0.0);
+}
+
 /* The complete on-axis-plus-geometry magnitude at f, direct sound only. */
 static double cab_mag(const CabParts* q, const CabGeom* g, double f)
 {
@@ -522,7 +585,7 @@ static void cab_rebuild(Cab* c)
         const double lstep = log(fmax / fmin) / (NLG - 1);
         for (int i = 0; i < NLG; i++) {
             const double f = fmin * exp(lstep * i);
-            double m = cab_mag(&c->p, &g, f);
+            double m = cab_mag2(&c->p, &g, f);
             if (m < 1e-7) m = 1e-7;
             lf[i] = log(f);
             lm[i] = log(m);
@@ -712,7 +775,10 @@ static const int CAB_AD[2] = {  601,  479 };
    the tail darker than the direct sound, as absorption does. */
 static void cab_tail_setup(Cab* c)
 {
-    const double rt60 = 0.26;                   /* seconds */
+    /* 0.26 s left the tail 10-25 dB short of commercial IRs past 100 ms --
+       measured against the Origin Effects library, which runs to -44..-58 dB
+       at 200 ms where this reached -69. */
+    const double rt60 = 0.45;                   /* seconds */
     for (int k = 0; k < 4; k++)
         c->cfb[k] = (float)pow(10.0, -3.0 * (double)CAB_CD[k] / (rt60 * c->fs));
     c->cdamp  = 0.38f;

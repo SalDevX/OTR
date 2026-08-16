@@ -229,6 +229,10 @@ typedef struct {
 #define P_GRID_C     93     /* capacitance at the volume wiper, pF        */
 #define P_DIODE_TYPE 94     /* clipper diode set: 0 = the Is/n ports      */
 #define P_DIODE_VT   95     /* diode thermal voltage kT/q, mV             */
+#define P_MIC_B_DIST 96     /* second mic: distance, cm                   */
+#define P_MIC_B_AXIS 97     /* second mic: off centre, cm                 */
+#define P_MIC_B_TYPE 98     /* second mic: capsule                        */
+#define P_MIC_BLEND  99     /* how much of mic B is in the sum            */
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -246,6 +250,10 @@ typedef struct {
     const float* bass_boost;
     const float* diode_type;
     const float* diode_vt;
+    const float* mic_b_dist;
+    const float* mic_b_axis;
+    const float* mic_b_type;
+    const float* mic_blend;
     const float* amp_sag;
     const float* amp_lleak;
     const float* amp_cw;
@@ -415,7 +423,7 @@ typedef struct {
     const float* ts_asym;
     Cab          cab;
     Bass         bboost;   /* the BASS knob owns `bass`; this is the stage */
-    float        last_cab[9];
+    float        last_cab[13];
     int          cab_primed;
     int          cab_dirty;         /* a change is pending a rebuild        */
     double       cab_wait;          /* samples since the last rebuild       */
@@ -801,6 +809,10 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
         case P_DIODE_TYPE: p->diode_type = (const float*)data; break;
         case P_DIODE_VT:   p->diode_vt   = (const float*)data; break;
+        case P_MIC_B_DIST: p->mic_b_dist = (const float*)data; break;
+        case P_MIC_B_AXIS: p->mic_b_axis = (const float*)data; break;
+        case P_MIC_B_TYPE: p->mic_b_type = (const float*)data; break;
+        case P_MIC_BLEND:  p->mic_blend  = (const float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
         case P_AMP_CW:     p->amp_cw     = (const float*)data; break;
@@ -1166,7 +1178,7 @@ static void run(LV2_Handle h, uint32_t n)
        48000 times, and the branch is what keeps the stage free when it is
        off -- which is how it ships. */
     const int bass_on = (p->bass_boost && *p->bass_boost > 0.5f);
-    const float cp[9] = {
+    const float cp[13] = {
         p->cab_type   ? *p->cab_type   : 1.0f,
         p->mic_type   ? *p->mic_type   : 0.0f,
         p->mic_dist   ? *p->mic_dist   : 2.5f,
@@ -1177,7 +1189,11 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab_highcut? *p->cab_highcut: 12000.0f,
         /* the driver resonance is shared with the load model above, so
            changing the speaker retunes the cabinet with it */
-        p->spk_fs     ? *p->spk_fs     : 75.0f
+        p->spk_fs     ? *p->spk_fs     : 75.0f,
+        p->mic_b_dist ? *p->mic_b_dist : 15.0f,
+        p->mic_b_axis ? *p->mic_b_axis : 0.0f,
+        p->mic_b_type ? *p->mic_b_type : 0.0f,
+        p->mic_blend  ? *p->mic_blend  : 0.25f
     };
     /* Rate limit.
      *
@@ -1206,6 +1222,10 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab.p.lowcut  = cp[6];
         p->cab.p.highcut = cp[7];
         p->cab.p.fs_drv  = cp[8];
+        p->cab.p.bdist   = cp[9]  * 0.01;       /* cm -> m */
+        p->cab.p.baxis   = cp[10] * 0.01;
+        p->cab.p.bmic    = (int)(cp[11] + 0.5f);
+        p->cab.p.bblend  = cp[12];
         cab_rebuild(&p->cab);
         if (!p->cab_primed) {
             memcpy(p->cab.h, p->cab.target, sizeof p->cab.h);
