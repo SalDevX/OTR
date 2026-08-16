@@ -292,6 +292,65 @@ static double cab_micpolar(int mic, double f, double angdeg)
     return g < 0.02 ? 0.02 : g;
 }
 
+/* ---- the driver's breakup and its cliff, FITTED ---------------------
+ *
+ * Was five hand-placed bells and a 3.2-order low-pass at 4800 Hz. Measured
+ * against a real Celestion V30 in a 4x12 with an SM57 dead centre on axis,
+ * that section was +7 dB at 2-3 kHz where the real driver is flat, and
+ * +16 dB at 8 kHz because its cliff was roughly half the order it needed.
+ * Through flat monitors the whole plugin read +21 dB at 3 kHz against the
+ * real cab's -0.2, which is what "harsh and brittle" was.
+ *
+ * This table IS that measurement, with the model's other terms divided out
+ * of it -- so it is the breakup section only. Alignment, baffle step,
+ * directivity, proximity and mic response all stay parametric and keep
+ * varying with position, which is the whole reason this is not a sampled
+ * IR. A magnitude curve for the driver fixes no mic position at all.
+ *
+ * Pinned flat below 300 Hz: the cabinet alignment is already modelled
+ * above and the fit would otherwise apply it a second time. The old bells
+ * were within 0.1 dB of flat down there too, so nothing is lost.
+ *
+ * The cliff is the point: -4.8 dB at 4.4 kHz to -25.3 at 8.3 kHz, about
+ * 20 dB in under an octave. That collapse is why a real cranked amp is
+ * not fizzy, and the model simply did not have it. */
+#define CAB_NDRV 56
+static const float CAB_DRV_F[CAB_NDRV] = {
+         20.00f,      22.68f,      25.71f,      29.15f,      33.05f,      37.48f,      42.49f,      48.18f,
+         54.63f,      61.94f,      70.22f,      79.62f,      90.28f,     102.36f,     116.06f,     131.59f,
+        149.20f,     169.16f,     191.80f,     217.47f,     246.57f,     279.57f,     316.98f,     359.40f,
+        407.49f,     462.03f,     523.86f,     593.96f,     673.45f,     763.57f,     865.75f,     981.61f,
+       1112.97f,    1261.91f,    1430.79f,    1622.26f,    1839.36f,    2085.51f,    2364.60f,    2681.04f,
+       3039.82f,    3446.62f,    3907.86f,    4430.82f,    5023.77f,    5696.07f,    6458.34f,    7322.62f,
+       8302.56f,    9413.63f,   10673.40f,   12101.75f,   13721.25f,   15557.47f,   17639.43f,   20000.00f,
+};
+static const float CAB_DRV_DB[CAB_NDRV] = {
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,    -0.09f,    -0.45f,
+       -1.10f,    -3.88f,    -3.26f,    -2.88f,    -3.38f,    -3.67f,    -3.76f,    -4.32f,
+       -4.31f,    -3.98f,    -3.90f,    -2.90f,    -2.40f,    -2.67f,    -2.86f,    -2.19f,
+       -2.75f,    -3.18f,    -2.32f,    -4.78f,    -9.47f,   -15.22f,   -21.28f,   -24.01f,
+      -25.29f,   -25.07f,   -23.68f,   -25.81f,   -31.48f,   -34.94f,   -39.78f,   -45.67f,
+};
+
+/* log-frequency, linear-decibel interpolation. Called once per grid point
+   when a control moves, never per sample, so the binary search is free. */
+static double cab_breakup(double f)
+{
+    if (f <= CAB_DRV_F[0])            return pow(10.0, CAB_DRV_DB[0] / 20.0);
+    if (f >= CAB_DRV_F[CAB_NDRV - 1]) return pow(10.0, CAB_DRV_DB[CAB_NDRV-1] / 20.0);
+    int lo = 0, hi = CAB_NDRV - 1;
+    while (hi - lo > 1) {
+        const int m = (lo + hi) / 2;
+        if ((double)CAB_DRV_F[m] <= f) lo = m; else hi = m;
+    }
+    const double w = (log(f) - log((double)CAB_DRV_F[lo]))
+                   / (log((double)CAB_DRV_F[hi]) - log((double)CAB_DRV_F[lo]));
+    return pow(10.0, ((double)CAB_DRV_DB[lo]
+                    + w * ((double)CAB_DRV_DB[hi] - (double)CAB_DRV_DB[lo])) / 20.0);
+}
+
 /* The loudspeaker itself: box alignment, baffle step, cone breakup and the
    cliff. The breakup peaks are what a listener identifies as "guitar
    speaker" -- a driver that is flat to 10 kHz sounds like a hi-fi and no
@@ -317,12 +376,8 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
         m *= cab_bell(f, fnull * 0.55, 1.6, 2.0);
     }
 
-    /* cone breakup: the presence bite, then the cliff */
-    m *= cab_bell(f, 900.0,  1.6, -2.5);
-    m *= cab_bell(f, 1800.0, 1.5,  3.5);
-    m *= cab_bell(f, 3000.0, 2.2,  5.0);
-    m *= cab_bell(f, 4200.0, 3.0, -4.0);
-    m *= cab_lp(f, 4800.0, 3.2);
+    /* cone breakup and the cliff above it, from the measured curve */
+    m *= cab_breakup(f);
     return m;
 }
 
@@ -386,6 +441,35 @@ static void cab_fft(double* re, double* im, int n, int inverse)
    no vectoriser will touch. Everything that reasons about the IR as an IR
    works in the `ir` scratch buffer and reverses on the way out. */
 typedef struct {
+    /* ---- the diffuse tail ----------------------------------------------
+     *
+     * The FIR carries the direct sound and three discrete early reflections,
+     * and then stops at 21 ms with nothing behind it. Measured against real
+     * cabinet IRs that is 30 dB short: at 20 ms a V30 capture still has
+     * -28.7 dB of energy arriving and this model had -62.7. That gap is
+     * exactly the "dry, no space around it" this stage was reported for.
+     *
+     * NOT done by lengthening the FIR. 4096 taps would put the coefficients
+     * and the history at 32 kB between them, which is this Haswell's entire
+     * L1 -- and an interleaved cab FIR tripling L1 misses is a bug this
+     * bundle has already had once. A Schroeder network buys a denser and
+     * longer tail than 85 ms of taps could, for about ten operations a
+     * sample instead of three thousand more multiply-adds.
+     *
+     * Four damped combs into two allpasses: the combs set the decay, the
+     * allpasses smear the echo density so it reads as room rather than as
+     * repeats. Delays are mutually prime so the comb peaks do not line up.
+     * The one-pole in each feedback path is the absorption that makes a
+     * real room's tail darker than its early reflections.
+     *
+     * cab_room 0 leaves every buffer untouched and silent, so the control
+     * still bypasses to exactly the previous behaviour. */
+    float  cbuf[4][1600];
+    float  abuf[2][700];
+    int    cpos[4], apos[2];
+    float  clp[4];              /* one-pole state in each comb's feedback   */
+    float  cfb[4], cdamp;       /* feedback gain and damping, per rebuild   */
+    float  room_g;              /* how much tail to mix in                  */
     float  h[CAB_NTAP];         /* live coefficients, reversed              */
     float  target[CAB_NTAP];    /* what the current parameters ask for      */
     float  hist[CAB_HIST];      /* each sample written twice; see cab_step  */
@@ -404,6 +488,8 @@ typedef struct {
 /* Build target[] from p. Allocates nothing and touches no live state, so it
    is safe to call from run() -- but it does a pair of 4096-point FFTs and a
    few thousand transcendentals, so it is called only when something moved. */
+static void cab_tail_setup(Cab* c);      /* defined with the tail below */
+
 static void cab_rebuild(Cab* c)
 {
     c->nclamp = cab_clamp_parts(&c->p);
@@ -574,6 +660,7 @@ static void cab_rebuild(Cab* c)
     const double sc = (nf > 0) ? exp(-lg / nf) : 1.0;
     for (int i = 0; i < CAB_NTAP; i++)
         c->target[CAB_NTAP - 1 - i] = (float)(c->ir[i] * sc);   /* reversed */
+    cab_tail_setup(c);          /* decay and mix follow room and fs */
     c->fading = 1;
 }
 
@@ -615,6 +702,54 @@ static inline void cab_fade(Cab* c)
     }
 }
 
+/* Mutually prime delays, in samples at 48k. Schroeder's originals scaled up
+   from 44.1k and then nudged onto primes so no two comb peaks coincide. */
+static const int CAB_CD[4] = { 1217, 1291, 1399, 1481 };
+static const int CAB_AD[2] = {  601,  479 };
+
+/* Set the tail's decay and colour. RT60 is deliberately short -- this is a
+   room a cabinet is standing in, not a hall -- and the damping is what keeps
+   the tail darker than the direct sound, as absorption does. */
+static void cab_tail_setup(Cab* c)
+{
+    const double rt60 = 0.26;                   /* seconds */
+    for (int k = 0; k < 4; k++)
+        c->cfb[k] = (float)pow(10.0, -3.0 * (double)CAB_CD[k] / (rt60 * c->fs));
+    c->cdamp  = 0.38f;
+    /* room 0..1 onto a sane mix. The early reflections already carry the
+       first 10 ms of the room, so this only has to supply what is behind
+       them; too much and the cab stops sounding close-miked. */
+    c->room_g = (float)(0.42 * c->p.room);
+}
+
+/* Four damped combs in parallel into two allpasses. Ten-ish operations. */
+static inline float cab_tail(Cab* c, float x)
+{
+    if (c->room_g <= 0.0f) return 0.0f;
+    float acc = 0.0f;
+    for (int k = 0; k < 4; k++) {
+        float* b = c->cbuf[k];
+        const int d = CAB_CD[k];
+        const float y = b[c->cpos[k]];
+        /* one-pole lowpass inside the feedback: the absorption */
+        c->clp[k] = y * (1.0f - c->cdamp) + c->clp[k] * c->cdamp;
+        b[c->cpos[k]] = x + c->clp[k] * c->cfb[k];
+        if (++c->cpos[k] >= d) c->cpos[k] = 0;
+        acc += y;
+    }
+    acc *= 0.25f;
+    for (int k = 0; k < 2; k++) {
+        float* b = c->abuf[k];
+        const int d = CAB_AD[k];
+        const float bufout = b[c->apos[k]];
+        const float in = acc + 0.5f * bufout;
+        b[c->apos[k]] = in;
+        if (++c->apos[k] >= d) c->apos[k] = 0;
+        acc = bufout - 0.5f * in;
+    }
+    return acc * c->room_g;
+}
+
 /* The history is written at pos and at pos+NTAP, so the taps are always
    contiguous from a single base pointer and the dot product vectorises
    without a wrap test in the inner loop. */
@@ -646,7 +781,11 @@ static inline float cab_step(Cab* c, float x)
         a4 += h[i+4]*v[i+4]; a5 += h[i+5]*v[i+5];
         a6 += h[i+6]*v[i+6]; a7 += h[i+7]*v[i+7];
     }
-    return ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7));
+    const float dir = ((a0+a1)+(a2+a3)) + ((a4+a5)+(a6+a7));
+    /* The room hears the CABINET, not the amp, so it is fed the FIR's output
+       and added behind it -- which is also why it needs no colouring of its
+       own beyond the absorption in the combs. */
+    return dir + cab_tail(c, dir);
 }
 
 #endif /* OTR_CAB_H */
