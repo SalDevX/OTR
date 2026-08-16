@@ -17,6 +17,7 @@
 #include <lv2/atom/atom.h>
 #include <lv2/atom/forge.h>
 #include <lv2/urid/urid.h>
+#include "stack.h"
 #include "ts.h"
 #include "amp_pp.h"
 #include "pre.h"
@@ -85,23 +86,11 @@
  * Rleak stands for the input impedance of whatever follows -- the next grid.
  * It is a control port because it is a lumped stand-in, not a coupled solve.
  */
-#define N       8          /* 7 nodes + 1 source current */
-#define NODE_IN 0
-#define NODE_T  1
-#define NODE_S  2
-#define NODE_X  3          /* stack output = top of the volume pot */
-#define NODE_B  4
-#define NODE_M  5
-#define NODE_W  6          /* volume wiper: the node the plugin outputs */
-#define ROW_V   7
 
 /* Blackface component values. */
 #define RT_VAL  250e3      /* treble pot   */
 #define RB_VAL  250e3      /* bass pot     */
 #define RM_10K   10e3      /* mid pot, stock               */
-#define RM_WIDE   2.5      /* Wide Mid switch: the common 25k modification,
-                              kept as a ratio so baking a new pot value in
-                              does not silently change what the switch does */
 #define RS_VAL  100e3      /* slope resistor */
 #define C1_VAL  250e-12    /* treble cap   */
 #define C2_VAL  100e-9     /* bass cap     */
@@ -116,21 +105,12 @@
 #define RLEAK_VAL 1e6      /* what the wiper drives        */
 #define RMFIX_VAL 6.8e3    /* fixed mid resistor           */
 
-#define POT_EPS 1e-4
 
 /* Every component in both networks is a control port. The values below are
    the stock parts; the ports carry them in the units a schematic uses
    (kohm, nF, pF) so what is dialled in can be read straight off and baked
    back into the source. */
-typedef struct {
-    double rt, rb, rm, rs, c1, c2, c3;
-    /* 0.1 additions: the volume pot and its bright cap, and the fixed mid
-       resistor the blackface normal channel uses in place of a mid pot. */
-    double rv, cbr, rleak, rmfix;
-    int    stack_deluxe;            /* 0 = three-pot FMV, 1 = treble/bass    */
-    int    bright;                  /* bright cap fitted                     */
-    double gridc;                   /* the following grid's own capacitance  */
-} StackParts;
+
 
 #define N_TWEAK 19          /* ports 10..28 */
 
@@ -329,18 +309,9 @@ typedef struct {
     double  dn2_hist[OTR_NTAP > OTR_NTAP2 ? OTR_NTAP : OTR_NTAP2];
     int     up2_pos, dn2_pos;
 
-    double Ainv[N][N];     /* inverse of (G + 2 fs C)            */
-    double twoC[N][N];     /* 2 fs C -- genuinely sparse, so the per-sample
-                              loops walk the non-zero list below instead of
-                              all N*N. Bit-identical: skipping a zero cannot
-                              change a finite sum, and row-major order is
-                              preserved. */
-    struct { int r, c; double v; } cnz[N * N];
-    int    ncnz;
-    double x[N], w[N];     /* solution and integrator state      */
+    Stack  stk;            /* the tone stack, its own type since 2026-08-17 */
 
     float  last_t, last_b, last_m, last_mp, last_vol;
-    StackParts sp;
     int    primed;
 
     /* ---- 0.1: 12AX7 preamp gain stage ------------------------------- */
@@ -461,125 +432,12 @@ typedef struct {
 
 /* ---- small dense helpers ------------------------------------------- */
 
-static void stamp(double M[N][N], int a, int b, double g)
-{
-    /* -1 means ground: it is not a matrix row */
-    if (a >= 0) M[a][a] += g;
-    if (b >= 0) M[b][b] += g;
-    if (a >= 0 && b >= 0) { M[a][b] -= g; M[b][a] -= g; }
-}
 
 /* Gauss-Jordan with partial pivoting. N is 7, so this is not worth
    optimising; it only runs when a control moves. */
-static int invert(double src[N][N], double dst[N][N])
-{
-    double a[N][2 * N];
-    for (int i = 0; i < N; i++) {
-        for (int j = 0; j < N; j++) { a[i][j] = src[i][j]; a[i][N + j] = 0.0; }
-        a[i][N + i] = 1.0;
-    }
-    for (int c = 0; c < N; c++) {
-        int piv = c;
-        for (int r = c + 1; r < N; r++)
-            if (fabs(a[r][c]) > fabs(a[piv][c])) piv = r;
-        if (fabs(a[piv][c]) < 1e-18) return 0;
-        if (piv != c)
-            for (int j = 0; j < 2 * N; j++) {
-                double tmp = a[c][j]; a[c][j] = a[piv][j]; a[piv][j] = tmp;
-            }
-        const double inv = 1.0 / a[c][c];
-        for (int j = 0; j < 2 * N; j++) a[c][j] *= inv;
-        for (int r = 0; r < N; r++) {
-            if (r == c) continue;
-            const double f = a[r][c];
-            if (f == 0.0) continue;
-            for (int j = 0; j < 2 * N; j++) a[r][j] -= f * a[c][j];
-        }
-    }
-    for (int i = 0; i < N; i++)
-        for (int j = 0; j < N; j++) dst[i][j] = a[i][N + j];
-    return 1;
-}
 
 /* Rebuild the system for a set of pot positions. Costs one 7x7 inverse and
    runs only when a control actually changes, not per sample. */
-static void rebuild(OTR* p, double t, double b, double m, int wide_mid,
-                    double vol)
-{
-    const StackParts* q = &p->sp;
-    double G[N][N] = {{0}}, Cm[N][N] = {{0}};
-
-    if (t < POT_EPS)     t = POT_EPS;
-    if (t > 1 - POT_EPS) t = 1 - POT_EPS;
-    if (b < POT_EPS)     b = POT_EPS;
-    if (b > 1 - POT_EPS) b = 1 - POT_EPS;
-    if (m < POT_EPS)     m = POT_EPS;
-    if (m > 1 - POT_EPS) m = 1 - POT_EPS;
-    if (vol < POT_EPS)     vol = POT_EPS;
-    if (vol > 1 - POT_EPS) vol = 1 - POT_EPS;
-
-    /* the mid-pot switch stays a x2.5 shortcut on top of the pot value */
-    const double RM_VAL = q->rm * (wide_mid ? RM_WIDE : 1.0);
-
-    stamp(G,  NODE_IN, NODE_S,  1.0 / q->rs);
-    stamp(G,  NODE_T,  NODE_X,  1.0 / (q->rt * (1.0 - t)));
-    stamp(G,  NODE_X,  NODE_B,  1.0 / (q->rt * t));
-    stamp(G,  NODE_B,  NODE_M,  1.0 / (q->rb * b));
-    /* Blackface normal channel: the mid leg is a FIXED resistor to ground, not
-       a pot. Same network otherwise -- and the treble/bass/slope/cap values
-       this plugin already ships ARE the blackface ones (250k/250k/100k,
-       250 pF/0.1 uF/0.047 uF), so the mid leg is the entire difference. */
-    if (q->stack_deluxe) stamp(G, NODE_M, -1, 1.0 / q->rmfix);
-    else                 stamp(G, NODE_M, -1, 1.0 / (RM_VAL * m));
-
-    stamp(Cm, NODE_IN, NODE_T,  q->c1);
-    stamp(Cm, NODE_S,  NODE_B,  q->c2);
-    stamp(Cm, NODE_S,  NODE_M,  q->c3);
-
-    /* volume pot across the stack output, wiper to ground through the bottom
-       half, plus the following stage's grid leak */
-    stamp(G,  NODE_X,  NODE_W,  1.0 / (q->rv * (1.0 - vol)));
-    stamp(G,  NODE_W,  -1,      1.0 / (q->rv * vol));
-    stamp(G,  NODE_W,  -1,      1.0 / q->rleak);
-    if (q->bright) stamp(Cm, NODE_X, NODE_W, q->cbr);
-    /* The wiper IS the next tube's grid, and a grid is not a bare node:
-       Miller Cgp(1+A) is ~100 pF on a 12AX7 gain stage, plus Cgk and
-       wiring. Fed from a 1M pot whose source impedance reaches ~250k at
-       mid rotation, that is a low-pass in the low kHz -- and it is the
-       only thing that turns this network's treble rise over. Without it
-       the response peaked at 20 kHz and was still climbing. */
-    if (q->gridc > 0.0) stamp(Cm, NODE_W, -1, q->gridc);
-
-    /* ideal voltage source from `in` to ground */
-    G[ROW_V][NODE_IN] += 1.0;
-    G[NODE_IN][ROW_V] += 1.0;
-
-    double A[N][N];
-    p->ncnz = 0;
-    for (int i = 0; i < N; i++)
-        for (int j = 0; j < N; j++) {
-            p->twoC[i][j] = 2.0 * p->fs * Cm[i][j];
-            A[i][j] = G[i][j] + p->twoC[i][j];
-            if (p->twoC[i][j] != 0.0) {
-                p->cnz[p->ncnz].r = i; p->cnz[p->ncnz].c = j;
-                p->cnz[p->ncnz].v = p->twoC[i][j]; p->ncnz++;
-            }
-        }
-    /* Any row with no capacitor must carry no history current. The update is
-       w[r] = -w[r] plus the cnz terms, so a row whose capacitor has been
-       switched out keeps its magnitude and merely flips sign every sample --
-       a Nyquist-rate source in a node that should have none. Harmless here
-       in practice (measured: no switch produces more than a 1.03x transient
-       against a constant tone) but it is a real defect, and it is the same
-       class of bug that made the reactive-load switch spike 6.5x. */
-    {
-        int has_c[N];
-        for (int r = 0; r < N; r++) has_c[r] = 0;
-        for (int k = 0; k < p->ncnz; k++) has_c[p->cnz[k].r] = 1;
-        for (int r = 0; r < N; r++) if (!has_c[r]) p->w[r] = 0.0;
-    }
-    invert(A, p->Ainv);
-}
 
 /* Settle the tube's bias before the first note.
  *
@@ -660,9 +518,10 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
         lv2_atom_forge_init(&p->forge, p->map);
     }
     p->fs = rate;
-    p->sp = (StackParts){ RT_VAL, RB_VAL, RM_10K, RS_VAL, C1_VAL, C2_VAL, C3_VAL,
+    stack_init(&p->stk, rate);   /* memsets, so it goes FIRST */
+    p->stk.p = (StackParts){ RT_VAL, RB_VAL, RM_10K, RS_VAL, C1_VAL, C2_VAL, C3_VAL,
                           RV_VAL, CBR_VAL, RLEAK_VAL, RMFIX_VAL, 0, 1 };
-    rebuild(p, 0.5, 0.5, 0.5, 0, 0.7);
+        stack_rebuild(&p->stk, 0.5, 0.5, 0.5, 0, 0.7);
     ts_init(&p->ts, rate * OTR_OS, 0.5, 1);
     p->last_drive = 0.5f;
     p->last_rop = 1.0f;
@@ -851,8 +710,8 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
 static void activate(LV2_Handle h)
 {
     OTR* p = (OTR*)h;
-    memset(p->x, 0, sizeof p->x);
-    memset(p->w, 0, sizeof p->w);
+    memset(p->stk.x, 0, sizeof p->stk.x);
+    memset(p->stk.w, 0, sizeof p->stk.w);
     memset(p->up_hist, 0, sizeof p->up_hist);
     memset(p->dn_hist, 0, sizeof p->dn_hist);
     p->up_pos = p->dn_pos = 0;
@@ -1012,7 +871,7 @@ static void run(LV2_Handle h, uint32_t n)
                             (p->stack_type && *p->stack_type > 0.5f) ? 1 : 0,
                             (!p->bright || *p->bright > 0.5f) ? 1 : 0,
                             (p->grid_c ? *p->grid_c : 15.0f) * 1e-12 };
-    if (memcmp(&sp, &p->sp, sizeof sp)) { p->sp = sp; p->primed = 0; }
+    if (memcmp(&sp, &p->stk.p, sizeof sp)) { p->stk.p = sp; p->primed = 0; }
 
     if (tw_changed || !p->primed) {
         memcpy(p->last_tweak, tw, sizeof tw);
@@ -1062,7 +921,7 @@ static void run(LV2_Handle h, uint32_t n)
     const float vol = p->vol ? *p->vol : 0.7f;
     if (!p->primed || t != p->last_t || b != p->last_b ||
         m != p->last_m || mp != p->last_mp || vol != p->last_vol) {
-        rebuild(p, t, b, m, mp > 0.5f, vol);
+        stack_rebuild(&p->stk, t, b, m, mp > 0.5f, vol);
         p->last_t = t; p->last_b = b; p->last_m = m; p->last_mp = mp;
         p->last_vol = vol;
         p->primed = 1;
@@ -1466,24 +1325,8 @@ static void run(LV2_Handle h, uint32_t n)
            which is the "paper cracking" this stage was reported for. The
            cheap option is now 2x, which is 90 dB better there. */
 
-        for (int r = 0; r < N; r++) rhs[r] = p->w[r];
-        for (int k = 0; k < p->ncnz; k++)
-            rhs[p->cnz[k].r] += p->cnz[k].v * p->x[p->cnz[k].c];
-        rhs[ROW_V] += src;                       /* source drives its own row */
-
-        for (int r = 0; r < N; r++) {
-            double s = 0.0;
-            for (int c = 0; c < N; c++) s += p->Ainv[r][c] * rhs[c];
-            xn[r] = s;
-        }
-
-        for (int r = 0; r < N; r++) p->w[r] = -p->w[r];
-        for (int k = 0; k < p->ncnz; k++)
-            p->w[p->cnz[k].r] += p->cnz[k].v * (xn[p->cnz[k].c] - p->x[p->cnz[k].c]);
-        memcpy(p->x, xn, sizeof xn);
-
-        /* the wiper, not the stack output: the pot is in the network now */
-        double y = xn[NODE_W] * g;
+        /* the wiper, not the stack output: the pot is in the network */
+        double y = stack_step(&p->stk, src) * g;
         if (amp_on) {
             if (amp_ov) {
                 /* region C: the power stage at 2x */
