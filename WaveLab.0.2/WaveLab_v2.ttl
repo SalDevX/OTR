@@ -659,4 +659,17 @@ lv2:port
     lv2:default 150.0 ; lv2:minimum 0.0 ; lv2:maximum 1000.0 ;
     units:unit <urn:saldev:unit_pf> ;
     rdfs:comment "Capacitance at the volume wiper, which IS the following tube grid: Miller Cgp(1+A) is around 100 pF on a 12AX7 gain stage, plus Cgk and wiring. Fed from a 1M pot whose source impedance reaches roughly 250k at mid rotation, it is a low-pass in the low kHz and the only thing that turns this network treble rise over. Zero restores the old behaviour, where the response never turned over at all. This is the largest single term in how bright the plugin sounds; 150 pF moves the tone stack peak from 20 kHz to 5 kHz."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 94 ; lv2:symbol "diode_type" ; lv2:name "Clipping Diodes" ;
+        lv2:scalePoint [ rdfs:label "Custom (use Is/n)" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Si 1N4148 (stock)" ; rdf:value 1 ] ;
+        lv2:scalePoint [ rdfs:label "Si 1N4148 x2 series" ; rdf:value 2 ] ;
+        lv2:scalePoint [ rdfs:label "Ge 1N34A" ; rdf:value 3 ] ;
+        lv2:scalePoint [ rdfs:label "Schottky 1N5817" ; rdf:value 4 ] ;
+        lv2:scalePoint [ rdfs:label "LED red" ; rdf:value 5 ] ;
+        lv2:scalePoint [ rdfs:label "LED green" ; rdf:value 6 ] ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 6.0 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Which pair sits across the feedback resistor. 0 leaves the dis_na and dn ports in charge and is bit-identical to not having this control; every other setting overrides both with a published SPICE model, so Is and n move together as they do in a real device rather than independently. 1 is the stock TS-808 pair and is the same numbers 0 defaults to. 2 is two in series per leg, the usual headroom mod, done as twice the emission coefficient because that is what a series pair is. Germanium and Schottky clip lower and softer, LEDs much higher and harder. Note this changes LEVEL as well as character -- a higher forward voltage means the diodes intervene later, so the stage gets louder and cleaner, and comparing two settings without matching level compares loudness."
 ] .

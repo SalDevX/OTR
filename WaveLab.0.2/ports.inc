@@ -95,5 +95,6 @@ static const PortDef PORTS[] = {
     { 91, "amp_lleak", 'C', 20.000000f },
     { 92, "amp_cw", 'C', 100.000000f },
     { 93, "grid_c", 'C', 150.000000f },
+    { 94, "diode_type", 'C', 0.000000f },
 };
 #define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))

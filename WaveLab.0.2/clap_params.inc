@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 91 parameters, of which 5 are read-only readouts.
+ * 92 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -25,6 +25,7 @@ typedef struct {
 static const char* const LBL_cab_type[] = { "1x12 Open", "2x12 Open", "4x12 Closed" };
 static const char* const LBL_mic_type[] = { "Dynamic", "Ribbon", "Condenser" };
 static const char* const LBL_amp_os[] = { "Base rate", "2x", "4x" };
+static const char* const LBL_diode_type[] = { "Custom (use Is/n)", "Si 1N4148 (stock)", "Si 1N4148 x2 series", "Ge 1N34A", "Schottky 1N5817", "LED red", "LED green" };
 
 static const OtrParam OTR_PARAMS[] = {
     { 0x396F1A43u,   2, "treble", "Treble", "Tone Stack",
@@ -300,6 +301,9 @@ static const OtrParam OTR_PARAMS[] = {
     { 0x09CBF68Bu,  93, "grid_c", "Next Grid C (pF)", "",
       0, 1000, 150, CLAP_PARAM_IS_AUTOMATABLE,
       "pF", NULL, 0 },
+    { 0xDE499E35u,  94, "diode_type", "Clipping Diodes", "",
+      0, 6, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM,
+      "", LBL_diode_type, 7 },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

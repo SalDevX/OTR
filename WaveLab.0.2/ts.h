@@ -298,6 +298,15 @@ static void ts_parts_default(TSParts* q)
 #define TS_TOL   1e-10
 #define TS_VSTEP 0.10
 #define TS_BACKTRACK 6      /* halvings before the step is taken anyway */
+/* The exponent limit is really a CURRENT limit, and it has to be, because
+   Is spans nine decades across the devices this stage can be fitted with.
+   At silicon's 2.52 nA, e^30 puts 25 kA through the diode -- unphysical, and
+   the right place to stop. At an LED's 1e-18 A the SAME exponent stops at
+   10 uA, which is below where the LED has even begun to conduct: the clipper
+   would never clamp and the output would run away. So the cap is expressed
+   as that same 25 kA and the exponent follows from Is, which leaves silicon
+   at exactly 30.0 and therefore bit-identical. */
+#define TS_IMAX  (TS_IS * 1.0686474581524463e13)   /* = TS_IS * exp(30) */
 #define TS_EXPMAX 30.0      /* e^30 is already 1e13; beyond this the
                                currents are unphysical and serve only to
                                destabilise the solve */
@@ -319,6 +328,7 @@ typedef struct {
     int    real;               /* 0 = nullor, 1 = JRC4558 macromodel */
     TSParts p;
     double cc, ilim, vth;      /* derived from p, cached per rebuild  */
+    double expmax;             /* exponent cap: the 25 kA current cap  */
     /* Ports actually in circuit: 3 with the JRC4558 macromodel, 1 with the
        nullor -- where the input stage and rail clamp carry no current at all.
        Carrying them anyway was not free: their residuals entered `worst` and
@@ -393,7 +403,7 @@ static inline double ts_lev(const TSStage* s)
  * m == 0 takes the original expression verbatim, not the algebraically equal
  * one, so the default build stays bit-identical. */
 static inline void ts_diode(const TSParts* q, double a, double e, double ei,
-                            double vth, double* i, double* d)
+                            double vth, double emax, double* i, double* d)
 {
     if (q->dasym == 0.0) {
         *i = q->dis * (e - ei);
@@ -402,10 +412,10 @@ static inline void ts_diode(const TSParts* q, double a, double e, double ei,
     }
     const double k1 = 1.0 + 0.5 * q->dasym, k2 = 1.0 - 0.5 * q->dasym;
     double a1 = a / k1, a2 = -a / k2;
-    if (a1 >  TS_EXPMAX) a1 =  TS_EXPMAX;
-    if (a1 < -TS_EXPMAX) a1 = -TS_EXPMAX;
-    if (a2 >  TS_EXPMAX) a2 =  TS_EXPMAX;
-    if (a2 < -TS_EXPMAX) a2 = -TS_EXPMAX;
+    if (a1 >  emax) a1 =  emax;
+    if (a1 < -emax) a1 = -emax;
+    if (a2 >  emax) a2 =  emax;
+    if (a2 < -emax) a2 = -emax;
     const double e1 = exp(a1), e2 = exp(a2);
     *i = q->dis * (e1 - e2);                       /* the -1 terms cancel */
     *d = q->dis * (e1 / (vth * k1) + e2 / (vth * k2));
@@ -460,6 +470,7 @@ static void ts_rebuild(TSStage* s, double drive)
     s->cc   = OP_GM / (2.0 * 3.14159265358979 * s->p.gbw);
     s->ilim = s->p.slew * 1e6 * s->cc;
     s->vth  = s->p.dn * TS_VT;
+    s->expmax = log(TS_IMAX / s->p.dis);   /* 30.0 exactly for silicon */
 
     ts_stamp(G,  TS_OUT, TS_NINV, 1.0 / (s->p.rf + drive * s->p.rdrv));
     ts_stamp(G,  TS_NINV, TS_A,   1.0 / s->p.r4);
@@ -629,11 +640,11 @@ static void ts_rebuild(TSStage* s, double drive)
             const double pp = TS_TBL_LO + n * step;
             for (int it = 0; it < TS_MAXIT; it++) {
                 double a = v / s->vth;
-                if (a >  TS_EXPMAX) a =  TS_EXPMAX;
-                if (a < -TS_EXPMAX) a = -TS_EXPMAX;
+                if (a >  s->expmax) a =  s->expmax;
+                if (a < -s->expmax) a = -s->expmax;
                 const double e = exp(a), ei = 1.0 / e;
                 double i0 = 0.0, d0 = 0.0;
-                if (s->p.diodes) ts_diode(&s->p, a, e, ei, s->vth, &i0, &d0);
+                if (s->p.diodes) ts_diode(&s->p, a, e, ei, s->vth, s->expmax, &i0, &d0);
                 const double f = v - pp - s->K[0][0] * i0;
                 if (fabs(f) < 1e-14) break;
                 const double J = 1.0 - s->K[0][0] * d0;
@@ -731,7 +742,7 @@ static void ts_set_parts(TSStage* s, const TSParts* q)
     CLMP(r4,   10.0,   1.0e6);   CLMP(c3,   1.0e-10, 1.0e-5);
     CLMP(c4,   1.0e-13, 1.0e-7); CLMP(r8,   1.0,   1.0e6);
     CLMP(c5,   1.0e-12, 1.0e-5);
-    CLMP(dis,  1.0e-15, 1.0e-4); CLMP(dn,   0.5,   5.0);
+    CLMP(dis,  1.0e-22, 1.0e-4); CLMP(dn,   0.5,   5.0);
     CLMP(dasym, -0.9,  0.9);
     CLMP(gbw,  1.0e4,  1.0e8);   CLMP(slew, 1.0e-3, 1.0e4);
     CLMP(vrail, 0.05,  20.0);
@@ -766,10 +777,10 @@ static inline void ts_devices(const TSStage* s, const double v[3],
         goto opamp;
     }
     double a = v[0] / s->vth;
-    if (a >  TS_EXPMAX) a =  TS_EXPMAX;
-    if (a < -TS_EXPMAX) a = -TS_EXPMAX;
+    if (a >  s->expmax) a =  s->expmax;
+    if (a < -s->expmax) a = -s->expmax;
     const double e = exp(a), ei = 1.0 / e;
-    ts_diode(&s->p, a, e, ei, s->vth, &i[0], &di[0][0]);
+    ts_diode(&s->p, a, e, ei, s->vth, s->expmax, &i[0], &di[0][0]);
 
     if (!s->real) {          /* nullor: no input stage, no rails */
         i[1] = i[2] = 0.0;
@@ -880,10 +891,10 @@ static inline double ts_step(TSStage* s, double u)
             if (!s->p.diodes) { i0 = 0.0; d0 = 0.0; }
             else {
                 double a = v0 / s->vth;
-                if (a >  TS_EXPMAX) a =  TS_EXPMAX;
-                if (a < -TS_EXPMAX) a = -TS_EXPMAX;
+                if (a >  s->expmax) a =  s->expmax;
+                if (a < -s->expmax) a = -s->expmax;
                 const double e = exp(a), ei = 1.0 / e;
-                ts_diode(&s->p, a, e, ei, s->vth, &i0, &d0);
+                ts_diode(&s->p, a, e, ei, s->vth, s->expmax, &i0, &d0);
             }
             const double f = v0 - p[0] - s->K[0][0] * i0;
             if (fabs(f) < TS_TOL) break;
