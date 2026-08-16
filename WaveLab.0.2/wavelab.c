@@ -93,7 +93,6 @@
 #define NODE_B  4
 #define NODE_M  5
 #define NODE_W  6          /* volume wiper: the node the plugin outputs */
-#define GRID_C  150e-12    /* next stage's grid: Miller + Cgk + wiring  */
 #define ROW_V   7
 
 /* Blackface component values. */
@@ -130,6 +129,7 @@ typedef struct {
     double rv, cbr, rleak, rmfix;
     int    stack_deluxe;            /* 0 = three-pot FMV, 1 = treble/bass    */
     int    bright;                  /* bright cap fitted                     */
+    double gridc;                   /* the following grid's own capacitance  */
 } StackParts;
 
 #define N_TWEAK 19          /* ports 10..28 */
@@ -223,6 +223,10 @@ typedef struct {
 #define P_AMP_PRS    87     /* presence: shunts the feedback tap at HF    */
 #define P_OS_HI      88     /* region A at 8x instead of 4x               */
 #define P_AMP_OS     89     /* the power stage at 2x instead of base rate */
+#define P_AMP_SAG    90     /* B+ collapse under load, % of amp_rht       */
+#define P_AMP_LLEAK  91     /* OT leakage inductance, mH                  */
+#define P_AMP_CW     92     /* OT winding shunt capacitance, pF           */
+#define P_GRID_C     93     /* capacitance at the volume wiper, pF        */
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -238,6 +242,10 @@ typedef struct {
     const float* level;
     const float* mid_pot;
     const float* bass_boost;
+    const float* amp_sag;
+    const float* amp_lleak;
+    const float* amp_cw;
+    const float* grid_c;
     const float* amp_rht;
     const float* amp_cht;
     const float* amp_rload;
@@ -376,7 +384,7 @@ typedef struct {
     const float* diode_lift;        /* D1/D2 out of the feedback loop     */
     float        last_lift;
     AmpStage     amp;
-    float        last_amp[17];      /* balance, area, turns, rk, vpp, hyst,
+    float        last_amp[19];      /* balance, area, turns, rk, vpp, hyst,
                                        the five speaker-load fields, then the
                                        supply's two -- MUST match ap[] below,
                                        which it did not when the supply was
@@ -516,7 +524,7 @@ static void rebuild(OTR* p, double t, double b, double m, int wide_mid,
        mid rotation, that is a low-pass in the low kHz -- and it is the
        only thing that turns this network's treble rise over. Without it
        the response peaked at 20 kHz and was still climbing. */
-    stamp(Cm, NODE_W, -1, GRID_C);
+    if (q->gridc > 0.0) stamp(Cm, NODE_W, -1, q->gridc);
 
     /* ideal voltage source from `in` to ground */
     G[ROW_V][NODE_IN] += 1.0;
@@ -787,6 +795,10 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_IN_PEAK:    p->in_peak    = (float*)data; break;
         case P_OUT_PEAK:   p->out_peak   = (float*)data; break;
         case P_BASS_BOOST: p->bass_boost = (const float*)data; break;
+        case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
+        case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
+        case P_AMP_CW:     p->amp_cw     = (const float*)data; break;
+        case P_GRID_C:     p->grid_c     = (const float*)data; break;
         case P_AMP_RHT:    p->amp_rht    = (const float*)data; break;
         case P_AMP_CHT:    p->amp_cht    = (const float*)data; break;
         case P_AMP_RLOAD:  p->amp_rload  = (const float*)data; break;
@@ -955,7 +967,8 @@ static void run(LV2_Handle h, uint32_t n)
                             (p->grid_leak ? *p->grid_leak : 1000.0f) * 1e3,
                             (p->mid_fix   ? *p->mid_fix   : 6.8f) * 1e3,
                             (p->stack_type && *p->stack_type > 0.5f) ? 1 : 0,
-                            (!p->bright || *p->bright > 0.5f) ? 1 : 0 };
+                            (!p->bright || *p->bright > 0.5f) ? 1 : 0,
+                            (p->grid_c ? *p->grid_c : 150.0f) * 1e-12 };
     if (memcmp(&sp, &p->sp, sizeof sp)) { p->sp = sp; p->primed = 0; }
 
     if (tw_changed || !p->primed) {
@@ -1034,7 +1047,7 @@ static void run(LV2_Handle h, uint32_t n)
     const int amp_on = (p->amp_on && *p->amp_on > 0.5f);
     const double a_in  = pow(10.0, (p->amp_drive  ? *p->amp_drive  : 12.0f) / 20.0);
     const double a_out = pow(10.0, (p->amp_master ? *p->amp_master : -34.0f) / 20.0);
-    const float ap[17] = {
+    const float ap[19] = {
         p->amp_bal   ? *p->amp_bal   : 1.0f,
         p->amp_area  ? *p->amp_area  : 6.0f,
         p->amp_turns ? *p->amp_turns : 3000.0f,
@@ -1046,12 +1059,24 @@ static void run(LV2_Handle h, uint32_t n)
         p->spk_fs    ? *p->spk_fs    : 75.0f,
         p->spk_re    ? *p->spk_re    : 6.9f,
         p->spk_le    ? *p->spk_le    : 0.68f,
-        p->amp_rht   ? *p->amp_rht   : 130.0f,
+        /* SAG scales the supply resistance rather than replacing it: depth
+           is the volts lost across rht and recovery is rht*cht, so one knob
+           moves both exactly as the component does. 0 is bit-identical to
+           having no sag control at all.
+
+           Exponential, because the effect is: measured droop on a driven
+           constant burst is -0.23 dB at the stock 130 ohm, -0.55 at 1k and
+           -1.24 at 2k, so a linear control spends most of its travel below
+           audibility. 20^(sag/100) puts stock at 0 and 2.6k at +100. */
+        (float)((p->amp_rht ? *p->amp_rht : 130.0f)
+            * pow(20.0, (p->amp_sag ? *p->amp_sag : 0.0f) / 100.0)),
         p->amp_cht   ? *p->amp_cht   : 16.0f,
         p->amp_rload ? *p->amp_rload : 4200.0f,
         (p->amp_tri && *p->amp_tri > 0.5f) ? 1.0f : 0.0f,
         p->amp_nfb   ? *p->amp_nfb   : 0.0f,
-        p->amp_prs   ? *p->amp_prs   : 0.0f
+        p->amp_prs   ? *p->amp_prs   : 0.0f,
+        p->amp_lleak ? *p->amp_lleak : 20.0f,
+        p->amp_cw    ? *p->amp_cw    : 100.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);
@@ -1090,6 +1115,8 @@ static void run(LV2_Handle h, uint32_t n)
            lifting the top and starts undoing the loop everywhere
            (+2.4 dB at 100 Hz at 15uF, measured). */
         q.prs   = ap[16] * 2.2e-6;
+        q.lleak = ap[17] * 1e-3;        /* mH -> H  */
+        q.cw    = ap[18] * 1e-12;       /* pF -> F  */
         p->amp.p = q;
         amp_rebuild(&p->amp);           /* clamps to the validated box */
         if (!p->amp_primed) amp_settle(p);

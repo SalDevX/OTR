@@ -1,4 +1,4 @@
-/* generated from WaveLab_v2.ttl -- do not edit by hand */
+/* generated from WaveLab_v2.ttl by mkports.py -- do not edit by hand */
 typedef struct { int idx; const char* sym; char type; float def; } PortDef;
 static const PortDef PORTS[] = {
     {  0, "in", 'A', 0.000000f },
@@ -91,5 +91,9 @@ static const PortDef PORTS[] = {
     { 87, "amp_presence", 'C', 0.000000f },
     { 88, "os_hi", 'C', 0.000000f },
     { 89, "amp_os", 'C', 0.000000f },
+    { 90, "amp_sag", 'C', 0.000000f },
+    { 91, "amp_lleak", 'C', 20.000000f },
+    { 92, "amp_cw", 'C', 100.000000f },
+    { 93, "grid_c", 'C', 150.000000f },
 };
-#define N_PORTDEFS 90
+#define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))
