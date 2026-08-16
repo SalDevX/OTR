@@ -300,8 +300,21 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 /* A K_NUM field is LBL_W + BTN_W + BOX_W + BTN_W plus its unit, about 210 px.
    At 200 the unit ran into the next label. Laid out along the free strip
    under the room instead, where there is room for all four. */
-#define SPKX(i)   (60 + CDX + (i) * 215)
+/* Nine fields now, not four: the speaker's four plus the five cab controls
+   that have nowhere else to go. The strip is 1540 px wide and four fields at
+   215 used barely half of it, so the spacing comes down and the label gutter
+   with it -- 99 px held "Cone res" with 44 to spare, and 58 still holds it.
+   Fields carrying a unit need 20 px more after the box than those that do
+   not, so the two are stepped separately rather than on one pitch. */
+#define SPK_LBL   99              /* label gutter before the spin box       */
 #define SPKF_Y    (CB_Y + 308)
+/* SEVEN fields, not nine. The strip looks 1540 px wide and is not: the
+   REACTIVE and CABINET switches carried their legends at this height, so
+   anything past x = 1290 landed on top of them and only five fields fitted.
+   Lifting those two switches (see CBSW_Y) opens the full 1520 px, which is
+   seven fields at the ORIGINAL 99 px label gutter -- no abbreviating. The
+   two controls that still had no home became knobs instead. */
+#define BSX(i)  (60 + CDX + (i) * 217)
 
 #define ROOM_X    FRM
 #define ROOM_Y    (CB_Y + 12)
@@ -335,7 +348,12 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 /* REACTIVE and CABINET belong with the cabinet, not on the amp panel.
    They sit under the mic knobs, where the panel was empty. */
 #define CBSW(i)   (1340 - CB_RMARGIN + CDX + (i) * 124)
-#define CBSW_Y    (CB_Y + 256)
+/* Lifted 18 px. These two carry their legends BELOW the bat, at about
+   CB_Y + 300, which is the same height as the field strip -- so at 256 they
+   ate the right-hand third of it and the strip could only hold five fields.
+   At 238 the legend clears, the strip runs the full width of the panel, and
+   the knob row above still ends 6 px clear at CB_Y + 232. */
+#define CBSW_Y    (CB_Y + 238)
 
 /* 1 re-enables the oscilloscope panel and its repaint-on-frame. */
 #define SCOPE_PANEL_ON 0
@@ -464,8 +482,14 @@ static const Ctl CTLS[] = {
 /* --- cab room: mic and room, dragged in the panel below ------------- */
 {61,CBSW(0),CBSW(0),CBSW_Y,K_MINI,PANEL_CAB,"REACTIVE","","ON","OFF", 1.f,0.f,1.f,1.f},
 {66,CBSW(1),CBSW(1),CBSW_Y,K_MINI,PANEL_CAB,"CABINET", "","ON","OFF", 1.f,0.f,1.f,1.f},
-{69,CBK(0),CBK(0),CBR0,K_KNOB,PANEL_CAB,"DISTANCE","cm",NULL,NULL, 2.5f,0.5f,300.f,0.5f},
-{70,CBK(1),CBK(1),CBR0,K_KNOB,PANEL_CAB,"OFFSET",  "cm",NULL,NULL, 5.0f,-20.f,20.f,0.5f},
+/* DISTANCE and OFFSET used to be knobs here. They are gone, and their
+   ports are unchanged and still automatable -- both are set by dragging the
+   microphone on the floor plane, which is the argument this panel already
+   makes about them ("two number boxes would carry the same information and
+   be much harder to aim"), and the readout under the room prints the exact
+   centimetres. That freed the only two slots BLEND and WIDTH could have. */
+{99,CBK(0),CBK(0),CBR0,K_KNOB,PANEL_CAB,"BLEND",   "", NULL,NULL, 0.25f,0.f,1.f,0.01f},
+{104,CBK(1),CBK(1),CBR0,K_KNOB,PANEL_CAB,"WIDTH",  "", NULL,NULL, 0.6f,0.f,1.f,0.01f},
 {71,CBK(2),CBK(2),CBR0,K_KNOB,PANEL_CAB,"ANGLE",  "deg",NULL,NULL, 0.0f,0.f,90.f,1.f},
 {72,CBK(0),CBK(0),CBR1,K_KNOB,PANEL_CAB,"ROOM",     "", NULL,NULL, 0.15f,0.f,1.f,0.01f},
 {73,CBK(1),CBK(1),CBR1,K_KNOB,PANEL_CAB,"LOW CUT", "Hz",NULL,NULL, 70.f,20.f,500.f,5.f},
@@ -482,10 +506,15 @@ static const Ctl CTLS[] = {
 /* the driver as an electrical load: these change how the amp BEHAVES, so
    they sit with the components rather than in the cab room, which is only
    about what reaches the microphone */
-{62,SPKX(0),SPKX(0)+99,SPKF_Y,K_NUM,PANEL_CAB,"Cab Z",   "ohm",NULL,NULL, 8.f,2.f,32.f,0.5f},
-{63,SPKX(1),SPKX(1)+99,SPKF_Y,K_NUM,PANEL_CAB,"Cone res","Hz", NULL,NULL,75.f,30.f,200.f,1.f},
-{64,SPKX(2),SPKX(2)+99,SPKF_Y,K_NUM,PANEL_CAB,"Coil Re", "ohm",NULL,NULL,6.9f,2.f,20.f,0.1f},
-{65,SPKX(3),SPKX(3)+99,SPKF_Y,K_NUM,PANEL_CAB,"Coil Le", "mH", NULL,NULL,0.68f,0.05f,5.f,0.01f},
+{62,BSX(0),BSX(0)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Cab Z",   "ohm",NULL,NULL, 8.f,2.f,32.f,0.5f},
+{63,BSX(1),BSX(1)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Cone res","Hz", NULL,NULL,75.f,30.f,200.f,1.f},
+{64,BSX(2),BSX(2)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Coil Re", "ohm",NULL,NULL,6.9f,2.f,20.f,0.1f},
+{65,BSX(3),BSX(3)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Coil Le", "mH", NULL,NULL,0.68f,0.05f,5.f,0.01f},
+/* Mic B's POSITION is deliberately absent: it is dragged in the room like
+   mic A's, which is the whole reason the room view exists. */
+{100,BSX(4),BSX(4)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Pre-dly","ms",NULL,NULL, 0.f,0.f,50.f,0.5f},
+{101,BSX(5),BSX(5)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Makeup", "dB",NULL,NULL, 0.f,-24.f,24.f,0.5f},
+{102,BSX(6),BSX(6)+SPK_LBL,SPKF_Y,K_NUM,PANEL_CAB,"Wood",   "",  NULL,NULL, 0.35f,0.f,1.f,0.01f},
 
 /* --- scope: plumbing intact, panel disengaged (PANEL_OFF is neither
        drawn nor hit-tested, and the plugin's notify port is simply left
@@ -504,7 +533,13 @@ static const Ctl CTLS[] = {
 #define P_IN_PEAK_UI    77      /* output: input level, linear peak           */
 #define P_OUT_PEAK_UI   78      /* output: output level, linear peak          */
 #define P_TBL_MISS_UI   85      /* output: clipper table misses per second    */
-#define N_PORTS 90   /* 0..89: ..., 8x region A, 2x power stage */
+/* 0..104. This MUST track the TTL: vals[] is indexed by port number and
+   port_event() drops anything at or past it, so a stale value here does not
+   fail loudly -- the new controls simply read uninitialised memory and the
+   host's values never arrive. That is exactly what happened when the cab
+   gained ports 96..104: the panel drew "-nan" and "1.6e-28" for Wood and
+   Width, which looked like a rendering bug and was a buffer overrun. */
+#define N_PORTS 105  /* 0..104: ..., mic B, room pre-delay, wood, width */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -745,7 +780,7 @@ typedef struct {
 
     int  hover, hover_part, mode_hover, tab_hover;
     int  pwr_hover, nfb_hover, bass_hover;
-    int  mic_drag;                  /* dragging the mic on the floor plane */
+    int  mic_drag;                  /* 0 none, 1 = mic A, 2 = mic B        */
     int  hover_mx, hover_my;        /* pointer, for the cab-room selectors */
     int  sel_hover;                 /* which cab/mic segment, -1 for none  */
     /* The response curve costs ~240 cab_mag evaluations, each about 25
@@ -1995,10 +2030,18 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
         return;
     }
 
-    if (green) {                  /* centred over the control, like an amp */
+    /* A KNOB is labelled above it, on any panel. The cab panel used to take
+       the else branch below, which puts the label at (lx, y + 15) -- correct
+       for a number field, where lx is the gutter to the left of the box, and
+       wrong for a knob, where lx IS x. The label was therefore painted
+       underneath the knob face and only the odd letter poked out past the
+       rim. Harmless while those knobs were DISTANCE and OFFSET and nobody
+       needed to read them; not harmless once two of them were renamed. */
+    if (green || c->kind == K_KNOB || c->kind == K_TRIM) {
         const double w = (c->kind == K_KNOB || c->kind == K_TRIM)
                        ? KDIA(c->kind) : BOX_W;
         cairo_text_extents_t te; cairo_text_extents(cr, c->label, &te);
+        if (!green) cairo_set_source_rgb(cr, 0.72, 0.78, 0.72);
         cairo_move_to(cr, c->x + (w - te.width) / 2 - te.x_bearing, c->y - 6);
     } else cairo_move_to(cr, c->lx, c->y + 15);
     cairo_show_text(cr, c->label);
@@ -2342,16 +2385,29 @@ static void cb_parts(const UI* u, CabParts* q)
     q->lowcut  = u->vals[73];
     q->highcut = u->vals[74];
     q->fs_drv  = u->vals[63];
+    q->bdist   = u->vals[96] * 0.01;
+    q->baxis   = u->vals[97] * 0.01;
+    q->bmic    = (int)(u->vals[98] + 0.5f);
+    q->bblend  = u->vals[99];
+    q->predelay= u->vals[100] * 1e-3;
+    q->makeup  = powf(10.0f, u->vals[101] / 20.0f);
+    q->wood    = u->vals[102];
+    q->width   = u->vals[104];
     cab_clamp_parts(q);
 }
 
 static const char* CAB_NAMES[3] = { "1x12 OPEN", "2x12 OPEN", "4x12 CLOSED" };
 static const char* MIC_NAMES[3] = { "DYNAMIC", "RIBBON", "CONDENSER" };
 
+/* Three rows now -- the second microphone needs its capsule chosen too --
+   so the row pitch comes in from 38 to 24 and the segments lose 4 px of
+   height. The strip has to finish clear of the field row at CB_Y + 308:
+   the last row now ends at CB_Y + 290, which leaves 18. */
 #define SEL_W 118
-#define SEL_H 24
-#define SEL_CY (CRV_Y + CRV_H + 22)
-#define SEL_MY (CRV_Y + CRV_H + 60)
+#define SEL_H 20
+#define SEL_CY (CRV_Y + CRV_H + 14)
+#define SEL_MY (CRV_Y + CRV_H + 38)
+#define SEL_BY (CRV_Y + CRV_H + 62)
 
 /* which selector, if any, is under the pointer: 0..2 cab, 10..12 mic */
 static int cb_sel_hit(int mx, int my)
@@ -2361,18 +2417,26 @@ static int cb_sel_hit(int mx, int my)
         if (mx >= x && mx < x + SEL_W) {
             if (my >= SEL_CY && my < SEL_CY + SEL_H) return i;
             if (my >= SEL_MY && my < SEL_MY + SEL_H) return 10 + i;
+            if (my >= SEL_BY && my < SEL_BY + SEL_H) return 20 + i;
         }
     }
     return -1;
 }
 
+/* 1 = mic A, 2 = mic B, 0 = neither. A is tested first so that when the two
+   are stacked -- which they are until one is moved -- the one you grab is the
+   one drawn on top. */
 static int cb_mic_hit(const UI* u, int mx, int my)
 {
     const int cab = (int)(u->vals[67] + 0.5f);
-    const double d = u->vals[69] * 0.01, a = u->vals[70] * 0.01;
-    const double mxp = cb_mx(cab, a, d), myp = cb_my(cab, d);
-    const double dx = mx - mxp, dy = my - myp;
-    return (dx * dx + dy * dy) < 26.0 * 26.0;
+    for (int m = 0; m < 2; m++) {
+        const double d = u->vals[m ? 96 : 69] * 0.01;
+        const double a = u->vals[m ? 97 : 70] * 0.01;
+        const double mxp = cb_mx(cab, a, d), myp = cb_my(cab, d);
+        const double dx = mx - mxp, dy = my - myp;
+        if (dx * dx + dy * dy < 26.0 * 26.0) return m + 1;
+    }
+    return 0;
 }
 
 static void cb_seg(cairo_t* cr, double x, double y, const char* s,
@@ -2653,9 +2717,18 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     cairo_clip(cr);
     cb_cone(q.cab, &u->cone_x, &u->cone_y);
 
-    /* ---- the microphone ------------------------------------------- */
-    {
-        const double d = q.dist, a = q.axis;
+    /* ---- the microphones -------------------------------------------
+     * Two of them now. B is drawn first so A ends up on top, which matches
+     * cb_mic_hit testing A first: the one you see is the one you grab. B is
+     * painted through a group at reduced alpha so it reads as the second
+     * mic without needing a different shape -- it IS the same kind of
+     * object, just the one you are not holding. */
+    for (int mic_i = 1; mic_i >= 0; mic_i--) {
+        const int isb = (mic_i == 1);
+        const int dragging = (u->mic_drag == (isb ? 2 : 1));
+        cairo_push_group(cr);
+        const double d = isb ? q.bdist : q.dist;
+        const double a = isb ? q.baxis : q.axis;
         const double mx = cb_mx(q.cab, a, d), my = cb_my(q.cab, d);
         const double sc = cb_sc(d) * 0.62;
 
@@ -2705,9 +2778,21 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         cairo_restore(cr);
 
         /* grab ring, brighter while it is being dragged */
-        cairo_set_line_width(cr, u->mic_drag ? 2.0 : 1.2);
-        cairo_set_source_rgba(cr, 0.55, 0.90, 0.62, u->mic_drag ? 0.85 : 0.40);
+        cairo_set_line_width(cr, dragging ? 2.0 : 1.2);
+        cairo_set_source_rgba(cr, 0.55, 0.90, 0.62, dragging ? 0.85 : 0.40);
         cairo_arc(cr, mx, my, 13, 0, 2 * M_PI); cairo_stroke(cr);
+        /* B is labelled, because two identical microphones with no marking
+           is a puzzle rather than an interface */
+        if (isb) {
+            cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
+                                   CAIRO_FONT_WEIGHT_BOLD);
+            cairo_set_font_size(cr, 10.0);
+            cairo_set_source_rgba(cr, 0.62, 0.86, 0.68, 0.95);
+            cairo_move_to(cr, mx + 16, my + 4);
+            cairo_show_text(cr, "B");
+        }
+        cairo_pop_group_to_source(cr);
+        cairo_paint_with_alpha(cr, isb ? 0.68 : 1.0);
     }
     cairo_restore(cr);   /* room clip */
 
@@ -2718,8 +2803,10 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     cairo_stroke(cr);
     {
         char s[128];
-        snprintf(s, sizeof s, "%.1f cm out   %+.1f cm off the cone   %.0f\xc2\xb0",
-                 q.dist * 100.0, q.axis * 100.0, q.angle);
+        snprintf(s, sizeof s,
+                 "A  %.1f cm out  %+.1f off  %.0f\xc2\xb0      B  %.1f cm out  %+.1f off",
+                 q.dist * 100.0, q.axis * 100.0, q.angle,
+                 q.bdist * 100.0, q.baxis * 100.0);
         cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 10.0);
         cairo_set_source_rgba(cr, 0.62, 0.80, 0.66, 0.85);
@@ -2794,13 +2881,16 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
         cairo_set_font_size(cr, 9.0);
         cairo_set_source_rgba(cr, 0.50, 0.58, 0.52, 0.9);
-        cairo_move_to(cr, CRV_X + 2, SEL_CY + 16); cairo_show_text(cr, "CAB");
-        cairo_move_to(cr, CRV_X + 2, SEL_MY + 16); cairo_show_text(cr, "MIC");
+        cairo_move_to(cr, CRV_X + 2, SEL_CY + 14); cairo_show_text(cr, "CAB");
+        cairo_move_to(cr, CRV_X + 2, SEL_MY + 14); cairo_show_text(cr, "MIC");
+        cairo_move_to(cr, CRV_X + 2, SEL_BY + 14); cairo_show_text(cr, "MIC B");
         const int cabi = (int)(u->vals[67] + 0.5f), mici = (int)(u->vals[68] + 0.5f);
+        const int mbi  = (int)(u->vals[98] + 0.5f);
         for (int i = 0; i < 3; i++) {
             const double x = CRV_X + 74 + i * (SEL_W + 8);
             cb_seg(cr, x, SEL_CY, CAB_NAMES[i], i == cabi, hov == i, u->tolex_i);
             cb_seg(cr, x, SEL_MY, MIC_NAMES[i], i == mici, hov == 10 + i, u->tolex_i);
+            cb_seg(cr, x, SEL_BY, MIC_NAMES[i], i == mbi,  hov == 20 + i, u->tolex_i);
         }
     }
 
@@ -3133,6 +3223,33 @@ static void take_focus(UI* u)
 }
 #endif
 
+/* Seed every value the panel can draw. Shared, because there are two entry
+   points -- LV2 instantiate() and otr_core_create() -- and only the first
+   ever ran this. In core mode the panel therefore drew with every control at
+   zero, which made the headless render useless for judging layout: the
+   defaults it showed were not the defaults the plugin ships. */
+static void ui_seed_defaults(UI* u)
+{
+for (int i = 0; i < NCTLS; i++) {
+        const Ctl* c = &CTLS[i];
+        if (c->port >= 0) u->vals[c->port] = c->def;
+        else              u->uivals[-c->port - 1] = c->def;
+    }
+    /* Ports the panel DRAWS but has no field for. The loop above seeds vals[]
+       from the control table, so anything not in it starts at zero -- and mic
+       B's position is set by dragging it in the room, not by a field, so it
+       would sit on top of mic A until the host's first port_event arrived.
+       These have to match the TTL defaults. */
+    u->vals[96] = 15.0f;    /* mic B distance, cm  */
+    u->vals[97] =  0.0f;    /* mic B off centre    */
+    u->vals[98] =  0.0f;    /* mic B capsule       */
+    u->vals[67] =  1.0f;    /* cab type: the TTL says 2x12 open */
+    u->vals[68] =  2.0f;    /* mic A capsule: condenser         */
+    u->vals[69] =  2.5f;    /* mic A distance, also field-less now */
+    u->vals[70] =  5.0f;    /* mic A off centre                    */
+    u->vals[71] =  0.0f;    /* mic angle is a knob, but keep the set together */
+}
+
 #ifndef OTR_GUI_CORE
 static LV2UI_Handle instantiate(
     const LV2UI_Descriptor* d, const char* plugin_uri, const char* bundle,
@@ -3242,11 +3359,7 @@ static LV2UI_Handle instantiate(
     u->surf = cairo_xlib_surface_create(u->dpy, u->win, u->vis, WIN_W, WIN_H_ONLY);
     make_backbuf(u, WIN_W, WIN_H_ONLY);
 
-    for (int i = 0; i < NCTLS; i++) {
-        const Ctl* c = &CTLS[i];
-        if (c->port >= 0) u->vals[c->port] = c->def;
-        else              u->uivals[-c->port - 1] = c->def;
-    }
+    ui_seed_defaults(u);
     /* kept so knob_face_get can look for knob.png beside the .so */
     if (bundle) { u->bundle = strdup(bundle); }
     u->resize = rz;
@@ -3438,14 +3551,14 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
             const int s = cb_sel_hit(x, y);
             if (s >= 0) {
                 edit_commit(u);
-                write_port(u, s >= 10 ? 68 : 67, (float)(s >= 10 ? s - 10 : s));
+                write_port(u, s >= 20 ? 98 : s >= 10 ? 68 : 67,
+                           (float)(s >= 20 ? s - 20 : s >= 10 ? s - 10 : s));
                 u->redraw = 1;
                 return;
             }
-            if (cb_mic_hit(u, x, y)) {
-                edit_commit(u);
-                u->mic_drag = 1; u->redraw = 1;
-                return;
+            {
+                const int mh = cb_mic_hit(u, x, y);
+                if (mh) { edit_commit(u); u->mic_drag = mh; u->redraw = 1; return; }
             }
         }
         const int mk = mode_hit(x, y);
@@ -3545,8 +3658,10 @@ static void on_motion(UI* u, int x, int y, int shift)
                 if (d > 3.0)   d = 3.0;
                 if (a < -0.20) a = -0.20;
                 if (a >  0.20) a =  0.20;
-                write_port(u, 69, (float)(d * 100.0));
-                write_port(u, 70, (float)(a * 100.0));
+                const int pd = (u->mic_drag == 2) ? 96 : 69;
+                const int pa = (u->mic_drag == 2) ? 97 : 70;
+                write_port(u, pd, (float)(d * 100.0));
+                write_port(u, pa, (float)(a * 100.0));
                 u->redraw = 1;
                 return;
             }
@@ -3754,6 +3869,7 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
     u->hover = -1; u->sel = -1; u->edit = -1; u->mode_hover = -1;
     u->drag = -1; u->last_click_i = -1;
     u->sel_hover = -1; u->slot_hover = -1; u->slot_active = -1;
+    ui_seed_defaults(u);        /* same defaults the LV2 path seeds */
     skin_load(&u->skin, bundle ? bundle : ".");
     presets_load(u);
 
