@@ -93,6 +93,7 @@
 #define NODE_B  4
 #define NODE_M  5
 #define NODE_W  6          /* volume wiper: the node the plugin outputs */
+#define GRID_C  150e-12    /* next stage's grid: Miller + Cgk + wiring  */
 #define ROW_V   7
 
 /* Blackface component values. */
@@ -509,6 +510,13 @@ static void rebuild(OTR* p, double t, double b, double m, int wide_mid,
     stamp(G,  NODE_W,  -1,      1.0 / (q->rv * vol));
     stamp(G,  NODE_W,  -1,      1.0 / q->rleak);
     if (q->bright) stamp(Cm, NODE_X, NODE_W, q->cbr);
+    /* The wiper IS the next tube's grid, and a grid is not a bare node:
+       Miller Cgp(1+A) is ~100 pF on a 12AX7 gain stage, plus Cgk and
+       wiring. Fed from a 1M pot whose source impedance reaches ~250k at
+       mid rotation, that is a low-pass in the low kHz -- and it is the
+       only thing that turns this network's treble rise over. Without it
+       the response peaked at 20 kHz and was still climbing. */
+    stamp(Cm, NODE_W, -1, GRID_C);
 
     /* ideal voltage source from `in` to ground */
     G[ROW_V][NODE_IN] += 1.0;

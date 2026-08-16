@@ -112,7 +112,7 @@ static void amp_dump_row(const double* r)
 }
 #endif
 
-#define AN       19
+#define AN       20
 #define A_IN     0      /* drive, positive phase                         */
 #define A_INN    1      /* drive, inverted phase (from a phase inverter) */
 #define A_G1     2
@@ -129,6 +129,9 @@ static void amp_dump_row(const double* r)
 #define A_ROWT   13     /* transformer common-mode current               */
 #define A_S1     14     /* speaker: past the voice coil resistance       */
 #define A_S2     15     /* speaker: past the voice coil inductance       */
+#define A_L1     19     /* OT secondary side, past the leakage inductance.
+                          The load hangs here rather than straight off the
+                          primary, so the leakage is IN SERIES with it.   */
 #define A_PRS    18     /* the feedback divider's tap. Presence shunts it to
                           ground through a cap, so the loop weakens with
                           frequency and the top comes back.              */
@@ -291,6 +294,14 @@ typedef struct {
     double rg2, cg2;                            /* screen dropper and its cap */
     double ms, ja, jk, jc, jal;                 /* core material            */
     double turns, area, path, dbeps;            /* core geometry            */
+    /* Output transformer bandwidth. Without these the OT is primary DCR
+       plus the core plus the reflected load, which has no upper limit at
+       all -- the model's response peaked at 20 kHz and was still climbing.
+       A real guitar OT is deliberately narrow and is a large part of why a
+       cranked amp is not fizzy. lleak = 0 restores the old topology exactly,
+       so the A/B stays honest the way spk_on's does. */
+    double lleak;                   /* leakage inductance, H, plate-to-plate */
+    double cw;                      /* effective shunt C across the primary  */
     SpkParts spk;                   /* reactive load; see spk.h             */
     int      spk_on;                /* 0 = the old fixed rload resistor     */
 } AmpParts;
@@ -329,6 +340,8 @@ typedef struct {
      * PATTERN and is exact for every input. */
     int    nrz, rz[AN];             /* rhs rows that can be nonzero        */
     int    nxr, xr[AN];             /* node rows the history reads back    */
+    int    onode;                   /* load side of the leakage: A_L1 or A_A1 */
+    int    leak_was;                /* so lleak crossing 0 resets like spk_on */
     double Rp[A_NP][AN];            /* Nv.Ainv, packed to the rz columns   */
     double Tx[AN][AN];              /* Ainv rows for xr, packed likewise   */
     double Bx[AN][A_NP];            /* Ainv[r][ra]-Ainv[r][rb] for xr      */
@@ -392,6 +405,7 @@ static void amp_defaults(AmpParts* q)
     q->rg2 = 1.0e3; q->cg2 = 16e-6;   /* AB763: 1k dropper, 16uF filter */
     q->ms = A_JMS; q->ja = A_JA; q->jk = A_JK; q->jc = A_JC; q->jal = A_JAL;
     q->turns = 3000.0; q->area = 6e-4; q->path = 0.30; q->dbeps = A_DBEPS;
+    q->lleak = 0.020; q->cw = 100e-12;
     spk_defaults(&q->spk); q->spk_on = 1;
 }
 
@@ -437,6 +451,8 @@ static int amp_clamp_parts(AmpParts* q)
     q->ck    = amp_clampd(q->ck,    1e-12, 1e-1);
     q->rpri  = amp_clampd(q->rpri,  0.1,   1e5);
     q->rload = amp_clampd(q->rload, 1.0,   1e6);
+    q->lleak = amp_clampd(q->lleak, 0.0,   1.0);
+    q->cw    = amp_clampd(q->cw,    0.0,   1e-6);
     q->vpp   = amp_clampd(q->vpp,   1.0,   1000.0);
     q->rht   = amp_clampd(q->rht,   1.0,   1e5);
     q->cht   = amp_clampd(q->cht,   1e-9,  1e-2);
@@ -468,6 +484,8 @@ static int amp_clamp_parts(AmpParts* q)
     if (q->rk != in.rk)       n++;
     if (q->ck != in.ck)       n++;
     if (q->rpri != in.rpri)   n++;
+    if (q->lleak != in.lleak) n++;
+    if (q->cw != in.cw)       n++;
     if (q->rload != in.rload) n++;
     if (q->vpp != in.vpp)     n++;
     if (q->rht != in.rht)     n++;
@@ -568,11 +586,38 @@ static void amp_rebuild(AmpStage* s)
      * and it never touches the signal, since nothing else connects to them.
      */
     s->nlnz = 0;
+    /* ---- output transformer bandwidth --------------------------------
+     *
+     * The load hangs off A_L1 rather than A_A1, with the leakage inductance
+     * between the two, so it is in SERIES with whatever the load is -- which
+     * is what makes it a low-pass working against the reflected impedance.
+     * The core (the magnetising branch, nonlinear port A_NP-1) stays across
+     * A_A1..A_A2, i.e. on the primary side of the leakage, which is where a
+     * transformer's magnetising branch belongs.
+     *
+     * Cw is the winding's effective shunt capacitance, across the primary.
+     * With Lleak it forms the resonance every real OT has; here it mostly
+     * just steepens the roll-off, the resonance being above the audio band.
+     *
+     * lleak = 0 hands the load straight back to A_A1 and the topology is bit
+     * for bit what it was before this existed. */
+    const int leak = (q->lleak > 0.0);
+    const int oa   = leak ? A_L1 : A_A1;      /* the node the load hangs off */
+    s->onode = oa;
+    if (leak) {
+        const double gll = 1.0 / (2.0 * s->fs * q->lleak);
+        amp_stamp(G, A_A1, A_L1, gll);
+        s->lnz[s->nlnz].a = A_A1; s->lnz[s->nlnz].b = A_L1;
+        s->lnz[s->nlnz].gl = gll; s->nlnz++;
+    } else {
+        amp_stamp(G, A_L1, -1, 1.0);          /* park it, as S1/S2 are      */
+    }
+    if (q->cw > 0.0) amp_stamp(Cm, A_A1, A_A2, q->cw);
     if (q->spk_on) {
         SpkElem e;
         spk_elements(&q->spk, SPK_REFLECT(q->rload), &e);
 
-        amp_stamp(G, A_A1, A_S1, 1.0 / e.re);       /* voice coil DCR       */
+        amp_stamp(G, oa, A_S1, 1.0 / e.re);         /* voice coil DCR       */
         amp_stamp(G, A_S1, A_S2, 1.0 / e.rle);      /* shunt across Le      */
         amp_stamp(G, A_S2, A_A2, 1.0 / e.res);      /* motional losses      */
         amp_stamp(Cm, A_S2, A_A2, e.ces);           /* moving mass          */
@@ -587,7 +632,7 @@ static void amp_rebuild(AmpStage* s)
         s->lnz[s->nlnz].a = A_S2; s->lnz[s->nlnz].b = A_A2;
         s->lnz[s->nlnz].gl = gles; s->nlnz++;
     } else {
-        amp_stamp(G,  A_A1, A_A2, 1.0 / q->rload);
+        amp_stamp(G,  oa, A_A2, 1.0 / q->rload);
         amp_stamp(G,  A_S1, -1, 1.0);               /* park the dead nodes  */
         amp_stamp(G,  A_S2, -1, 1.0);
     }
@@ -637,7 +682,7 @@ static void amp_rebuild(AmpStage* s)
         G[A_PRS][A_PRS] += 1.0 / A_PRS_RF;
         /* the tap is driven from the plates: a controlled source, so only
            these two entries and not their transposes */
-        G[A_PRS][A_A1]  -= 1.0 / A_PRS_RF;
+        G[A_PRS][oa]    -= 1.0 / A_PRS_RF;
         G[A_PRS][A_A2]  += 1.0 / A_PRS_RF;
         if (q->prs > 0.0) amp_stamp(Cm, A_PRS, -1, q->prs);
     } else {
@@ -711,7 +756,11 @@ static void amp_rebuild(AmpStage* s)
      * state across a sample-rate change. So this resets on a change of
      * TOPOLOGY only.
      */
-    if (s->spk_was != (q->spk_on ? 1 : 0)) {
+    /* lleak crossing zero moves the load onto a different node and brings a
+       new inductor in, so it is a topology change in exactly the sense the
+       comment above means -- and A_L1 must arrive at the same potential as
+       the branch it joins, not at zero, for the same reason S1/S2 must. */
+    if (s->spk_was != (q->spk_on ? 1 : 0) || s->leak_was != leak) {
         /* Bring the branch in carrying NO energy, which means every element
            in it at the same potential and no current anywhere -- not at
            zero volts. A1 and A2 idle at the B+ rail, so zeroing S1/S2 puts
@@ -719,10 +768,11 @@ static void amp_rebuild(AmpStage* s)
            spike this is meant to remove. */
         const double cm = 0.5 * (s->x[A_A1] + s->x[A_A2]);
         memset(s->iL, 0, sizeof s->iL);
-        s->x[A_S1] = s->x[A_S2] = cm;
-        s->w[A_S1] = s->w[A_S2] = 0.0;
+        s->x[A_S1] = s->x[A_S2] = s->x[A_L1] = cm;
+        s->w[A_S1] = s->w[A_S2] = s->w[A_L1] = 0.0;
         s->w[A_A2] = 0.0;           /* Ces history lived here too */
         s->spk_was = q->spk_on ? 1 : 0;
+        s->leak_was = leak;
     }
     {   /* no capacitor on this row => no history current on it */
         int has_c[AN];
@@ -774,6 +824,7 @@ static void amp_rebuild(AmpStage* s)
         nz[A_ROWV] = nz[A_ROWVN] = nz[A_ROWB] = 1;
         /* amp_step's topology-change reset reads these four directly */
         need[A_A1] = need[A_A2] = need[A_S1] = need[A_S2] = 1;
+        need[A_L1] = 1;     /* the reset above reads it, and it is the output */
 
         s->nrz = s->nxr = 0;
         for (int r = 0; r < AN; r++) if (nz[r])   s->rz[s->nrz++] = r;
@@ -1383,7 +1434,7 @@ static inline double amp_step(AmpStage* s, double u)
     for (int i2 = 0; i2 < s->nxr; i2++) s->x[s->xr[i2]] = xn[s->xr[i2]];
 
     /* differential primary voltage; the secondary is this over the ratio */
-    return xn[A_A1] - xn[A_A2];
+    return xn[s->onode] - xn[A_A2];
 }
 
 #endif /* OTR_AMPPP_H */
