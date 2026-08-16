@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 97 parameters, of which 5 are read-only readouts.
+ * 100 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom).
  */
 typedef struct {
@@ -319,6 +319,15 @@ static const OtrParam OTR_PARAMS[] = {
       "", LBL_mic_b_type, 3 },
     { 0x0F48C390u,  99, "mic_blend", "Mic Blend", "Cabinet/Mic",
       0, 1, 0.25, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0xAE9531D2u, 100, "cab_predelay", "Room Pre-Delay (ms)", "Cabinet",
+      0, 50, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0x2BC09DEDu, 101, "cab_makeup", "Cab Makeup (dB)", "Cabinet",
+      -24, 24, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "dB", NULL, 0 },
+    { 0xD2A8F023u, 102, "cab_wood", "Panel Resonance", "Cabinet",
+      0, 1, 0.35, CLAP_PARAM_IS_AUTOMATABLE,
       "", NULL, 0 },
 };
 

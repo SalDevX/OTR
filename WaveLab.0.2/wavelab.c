@@ -233,6 +233,9 @@ typedef struct {
 #define P_MIC_B_AXIS 97     /* second mic: off centre, cm                 */
 #define P_MIC_B_TYPE 98     /* second mic: capsule                        */
 #define P_MIC_BLEND  99     /* how much of mic B is in the sum            */
+#define P_CAB_PREDLY 100    /* room pre-delay, ms                         */
+#define P_CAB_MAKEUP 101    /* cabinet output trim, dB                    */
+#define P_CAB_WOOD   102    /* panel resonance amount                     */
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -254,6 +257,9 @@ typedef struct {
     const float* mic_b_axis;
     const float* mic_b_type;
     const float* mic_blend;
+    const float* cab_predelay;
+    const float* cab_makeup;
+    const float* cab_wood;
     const float* amp_sag;
     const float* amp_lleak;
     const float* amp_cw;
@@ -423,7 +429,7 @@ typedef struct {
     const float* ts_asym;
     Cab          cab;
     Bass         bboost;   /* the BASS knob owns `bass`; this is the stage */
-    float        last_cab[13];
+    float        last_cab[16];
     int          cab_primed;
     int          cab_dirty;         /* a change is pending a rebuild        */
     double       cab_wait;          /* samples since the last rebuild       */
@@ -813,6 +819,9 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_MIC_B_AXIS: p->mic_b_axis = (const float*)data; break;
         case P_MIC_B_TYPE: p->mic_b_type = (const float*)data; break;
         case P_MIC_BLEND:  p->mic_blend  = (const float*)data; break;
+        case P_CAB_PREDLY: p->cab_predelay = (const float*)data; break;
+        case P_CAB_MAKEUP: p->cab_makeup   = (const float*)data; break;
+        case P_CAB_WOOD:   p->cab_wood     = (const float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
         case P_AMP_CW:     p->amp_cw     = (const float*)data; break;
@@ -1178,7 +1187,7 @@ static void run(LV2_Handle h, uint32_t n)
        48000 times, and the branch is what keeps the stage free when it is
        off -- which is how it ships. */
     const int bass_on = (p->bass_boost && *p->bass_boost > 0.5f);
-    const float cp[13] = {
+    const float cp[16] = {
         p->cab_type   ? *p->cab_type   : 1.0f,
         p->mic_type   ? *p->mic_type   : 0.0f,
         p->mic_dist   ? *p->mic_dist   : 2.5f,
@@ -1193,7 +1202,10 @@ static void run(LV2_Handle h, uint32_t n)
         p->mic_b_dist ? *p->mic_b_dist : 15.0f,
         p->mic_b_axis ? *p->mic_b_axis : 0.0f,
         p->mic_b_type ? *p->mic_b_type : 0.0f,
-        p->mic_blend  ? *p->mic_blend  : 0.25f
+        p->mic_blend  ? *p->mic_blend  : 0.25f,
+        p->cab_predelay ? *p->cab_predelay : 0.0f,
+        p->cab_makeup   ? *p->cab_makeup   : 0.0f,
+        p->cab_wood     ? *p->cab_wood     : 0.35f
     };
     /* Rate limit.
      *
@@ -1226,6 +1238,9 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab.p.baxis   = cp[10] * 0.01;
         p->cab.p.bmic    = (int)(cp[11] + 0.5f);
         p->cab.p.bblend  = cp[12];
+        p->cab.p.predelay = cp[13] * 1e-3;      /* ms -> s */
+        p->cab.p.makeup   = pow(10.0, cp[14] / 20.0);
+        p->cab.p.wood     = cp[15];
         cab_rebuild(&p->cab);
         if (!p->cab_primed) {
             memcpy(p->cab.h, p->cab.target, sizeof p->cab.h);

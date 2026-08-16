@@ -63,6 +63,9 @@ typedef struct {
        reads as honky next to them. blend 0 is exactly one mic. */
     double bdist, baxis;    /* mic B position                                */
     double bblend;          /* 0 = A only, 1 = B only                        */
+    double predelay;        /* seconds before the room arrives               */
+    double makeup;          /* linear gain on the cabinet's output           */
+    double wood;            /* panel resonance amount, 0..1                  */
     int    bmic;            /* B's capsule; often not the same as A's        */
 } CabParts;
 
@@ -74,6 +77,7 @@ static void cab_defaults(CabParts* q)
     q->lowcut = 70.0; q->highcut = 18000.0;
     q->fs_drv = 75.0;
     q->bdist = 0.15; q->baxis = 0.0; q->bblend = 0.25; q->bmic = 0;
+    q->predelay = 0.0; q->makeup = 1.0; q->wood = 0.35;
 }
 
 static double cab_clampd(double v, double lo, double hi)
@@ -100,6 +104,9 @@ static int cab_clamp_parts(CabParts* q)
     q->bdist   = cab_clampd(q->bdist,   0.005, 3.0);
     q->baxis   = cab_clampd(q->baxis,  -0.20,  0.20);
     q->bblend  = cab_clampd(q->bblend,  0.0,   1.0);
+    q->predelay= cab_clampd(q->predelay,0.0,   0.050);
+    q->makeup  = cab_clampd(q->makeup,  0.05,  16.0);
+    q->wood    = cab_clampd(q->wood,    0.0,   1.0);
     if (q->cab != in.cab || q->mic != in.mic) n++;
     if (q->dist != in.dist)       n++;
     if (q->axis != in.axis)       n++;
@@ -108,6 +115,8 @@ static int cab_clamp_parts(CabParts* q)
     if (q->bdist != in.bdist)     n++;
     if (q->baxis != in.baxis)     n++;
     if (q->bblend != in.bblend)   n++;
+    if (q->predelay != in.predelay) n++;
+    if (q->wood != in.wood)       n++;
     if (q->lowcut != in.lowcut)   n++;
     if (q->highcut != in.highcut) n++;
     return n;
@@ -384,6 +393,29 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
     const double rs = f / fstep;
     m *= 0.5 + 0.5 * rs / sqrt(1.0 + rs * rs);
 
+    /* PANEL RESONANCE -- the "wood".
+     *
+     * A guitar cab is a plywood box and its panels flex. Those modes store
+     * energy and give it back slightly late, which is most of what people
+     * mean by a cabinet sounding wooden rather than like a driver on a
+     * baffle. The model had box ALIGNMENT and baffle step and no panel modes
+     * at all, so that character was simply absent.
+     *
+     * Three modes in the 90-240 Hz region, which is where 12-18 mm ply on a
+     * cabinet-sized panel actually sits, at moderate Q. Because the response
+     * is realised as minimum phase, a magnitude peak here becomes a genuine
+     * ringing decay in the impulse response -- the resonance is not faked
+     * with an EQ bump, it rings, which is the audible part.
+     *
+     * A closed back is stiffer and better braced than an open one, so it
+     * gets less of it. */
+    if (q->wood > 1e-4) {
+        const double w = q->wood * (g->open ? 1.0 : 0.7);
+        m *= cab_bell(f,  96.0, 5.0, 3.4 * w);
+        m *= cab_bell(f, 158.0, 6.5, 2.6 * w);
+        m *= cab_bell(f, 237.0, 8.0, 1.8 * w);
+    }
+
     if (g->open) {
         /* open back: a dipole cancellation notch where the path round the
            baffle is half a wavelength, and less weight under it */
@@ -527,6 +559,15 @@ typedef struct {
      *
      * cab_room 0 leaves every buffer untouched and silent, so the control
      * still bypasses to exactly the previous behaviour. */
+    /* Pre-delay ahead of the room only. The direct sound is not delayed --
+       delaying that would just add latency and change nothing you can hear.
+       What a pre-delay is FOR is widening the gap between the direct sound
+       and the space behind it, which is what makes a room read as large. */
+    float  pdbuf[8192];         /* 50 ms pre-delay + 10.5 ms of path, at 96k */
+    int    pdpos, pdlen;
+    int    rfd[3];              /* reflection delays, in samples             */
+    float  rfg[3], rfa[3], rflp[3];   /* gain, absorption coeff, filter state */
+    float  mkup;                /* makeup, applied to the cabinet's output  */
     float  cbuf[4][1600];
     float  abuf[2][700];
     int    cpos[4], apos[2];
@@ -642,73 +683,24 @@ static void cab_rebuild(Cab* c)
         c->ir[i] = re[i] * w;
     }
 
-    /* ---- room: discrete early reflections -------------------------
-     * Floor bounce first and always, because a cab sits on a floor and the
-     * mic is a foot off it; then the back wall behind the amp and one side.
-     * Each is delayed by its true extra path length, attenuated by 1/r and
-     * by an absorption low-pass, and the floor one is inverted because the
-     * reflection is off a rigid boundary at grazing incidence. Their delays
-     * relative to the direct sound are the whole point -- that comb is what
-     * a room sounds like. */
-    if (c->p.room > 1e-4) {
-        const double r0 = sqrt(c->p.dist * c->p.dist + c->p.axis * c->p.axis);
-        const double paths[3] = { 0.85, 2.30, 3.60 };   /* extra metres */
-        const double gains[3] = { -0.55, 0.40, 0.28 };
-        const double lps[3]   = { 6500.0, 3500.0, 2500.0 };
-        /* Each reflection is a delayed, absorbed copy of the DIRECT sound,
-           so it has to be read from a snapshot. Reading c->ir while writing
-           into it made every reflection feed the next one and turned the
-           room control into a runaway echo. */
-        memcpy(c->dry, c->ir, sizeof c->dry);
-        for (int rfl = 0; rfl < 3; rfl++) {
-            const double extra = paths[rfl];
-            const int d = (int)(extra / 343.0 * c->fs + 0.5);
-            if (d <= 0 || d >= CAB_NTAP - 4) continue;
-            const double amp = c->p.room * gains[rfl]
-                             * (r0 / (r0 + extra));     /* 1/r on the path */
-            /* one-pole absorption: soft boundaries eat the top of every
-               bounce, which is why a reflection never sounds like the
-               direct sound arriving twice */
-            const double a = exp(-2.0 * M_PI * lps[rfl] / c->fs);
-            const double s = 1.0 - a;
-            double y = 0.0;
-            for (int i = 0; i < CAB_NTAP - d; i++) {
-                y = s * c->dry[i] + a * y;
-                c->ir[i + d] += amp * y;
-            }
-        }
-    }
+    /* The early reflections used to be convolved into this IR. They are not
+       any more: a delayed, absorbed copy of the direct sound is exactly what
+       a delay line does, and putting them in the FIR capped their delay at
+       CAB_NTAP. With a room pre-delay of 30 ms the first reflection landed at
+       1559 samples in a 1024-tap IR and was silently dropped by the bounds
+       check -- so the control deleted the early room instead of moving it.
+       They now live in cab_step, off the same buffer the pre-delay uses,
+       where nothing constrains how late they can arrive. */
 
-    /* Normalise so that moving the mic changes tone, not level. The 1/r
-       term is deliberately dropped: it is real, but a player dragging a mic
-       across a cone wants to hear the tone change without riding a fader to
-       keep up.
+    /* Normalise the midband to unity, so changing mic position or cabinet
+       does not change level. Taken from the analytic curve rather than by
+       summing the IR: twenty cab_mag calls cost nothing where an FFT of the
+       finished IR cost 0.477 ms of a 5.3 ms block on the audio thread.
 
-       Getting this right took three goes, and the two failures are worth
-       recording because both are the obvious thing to do:
-
-         peak tap -> +13.5 dB on the dust cap, +17.6 dB at the rim. The
-           largest tap says nothing about the gain of a 1024-tap filter.
-         unit energy -> still +5.4 / +9.5 dB, and still louder at the rim
-           than on the cap. Unit energy is unity gain for WHITE noise, and
-           a guitar amplifier's output is nothing like white. A darker IR
-           packs the same energy into a narrower low band, so it comes out
-           louder on real material -- backwards.
-
-       What "the same level" actually means to an ear is the same midband
-       gain, so that is what is normalised: the geometric mean of |H| over
-       150 Hz to 2 kHz is forced to unity.
-
-       Taken from the ANALYTIC magnitude, not by transforming the finished
-       impulse response. The minimum-phase construction preserves magnitude
-       to within 0.05 dB from 100 Hz up (measured), so the two are the same
-       number -- but the DFT version evaluated 20 bins across 1024 taps,
-       which is 41 000 sin/cos calls, and cost 0.477 ms of a 5.3 ms block on
-       the audio thread. Twenty cab_mag calls cost nothing.
-
-       The room reflections are deliberately excluded from the reference:
-       they are a comb, so their contribution to any single bin is arbitrary
-       and would make the Room control shift the level. */
+       The room is deliberately excluded from the reference -- it is a comb,
+       so its contribution to any single bin is arbitrary and would make the
+       Room control shift the level. That is truer now than it was: the
+       reflections are not even in this IR any more. */
     double lg = 0.0;
     int nf = 0;
     for (double f = 150.0; f <= 2000.0; f *= 1.15) {
@@ -717,12 +709,10 @@ static void cab_rebuild(Cab* c)
         lg += log(m);
         nf++;
     }
-    /* cab_mag is the response of a unit impulse through the magnitude
-       curve; the IR carries the same gain, so the scale that takes the
-       analytic midband to unity takes the IR there too. */
     const double sc = (nf > 0) ? exp(-lg / nf) : 1.0;
     for (int i = 0; i < CAB_NTAP; i++)
         c->target[CAB_NTAP - 1 - i] = (float)(c->ir[i] * sc);   /* reversed */
+
     cab_tail_setup(c);          /* decay and mix follow room and fs */
     c->fading = 1;
 }
@@ -786,6 +776,32 @@ static void cab_tail_setup(Cab* c)
        first 10 ms of the room, so this only has to supply what is behind
        them; too much and the cab stops sounding close-miked. */
     c->room_g = (float)(0.42 * c->p.room);
+    c->mkup   = (float)c->p.makeup;
+    /* Floor bounce first and always -- a cab sits on a floor and the mic is a
+       foot off it -- then the back wall behind the amp and one side. The
+       floor one is inverted because that reflection is off a rigid boundary
+       at grazing incidence. Delays are the true extra path plus whatever
+       pre-delay asks for; gains fall as 1/r along that path. */
+    {
+        const double r0 = sqrt(c->p.dist * c->p.dist + c->p.axis * c->p.axis);
+        const double paths[3] = { 0.85, 2.30, 3.60 };
+        const double gains[3] = { -0.55, 0.40, 0.28 };
+        const double lps[3]   = { 6500.0, 3500.0, 2500.0 };
+        const int cap = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]) - 2;
+        for (int k = 0; k < 3; k++) {
+            int d = (int)((paths[k] / 343.0 + c->p.predelay) * c->fs + 0.5);
+            if (d < 1) d = 1;
+            if (d > cap) d = cap;
+            c->rfd[k] = d;
+            c->rfg[k] = (float)(c->p.room * gains[k] * (r0 / (r0 + paths[k])));
+            c->rfa[k] = (float)exp(-2.0 * M_PI * lps[k] / c->fs);
+        }
+    }
+    int pl = (int)(c->p.predelay * c->fs + 0.5);
+    if (pl < 0) pl = 0;
+    if (pl > (int)(sizeof c->pdbuf / sizeof c->pdbuf[0])) 
+        pl = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]);
+    c->pdlen = pl;
 }
 
 /* Four damped combs in parallel into two allpasses. Ten-ish operations. */
@@ -851,7 +867,25 @@ static inline float cab_step(Cab* c, float x)
     /* The room hears the CABINET, not the amp, so it is fed the FIR's output
        and added behind it -- which is also why it needs no colouring of its
        own beyond the absorption in the combs. */
-    return dir + cab_tail(c, dir);
+    /* One shared buffer: the discrete reflections read taps out of it and
+       the diffuse tail is fed from the pre-delay point. */
+    const int NB = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]);
+    c->pdbuf[c->pdpos] = dir;
+    float room = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        int r = c->pdpos - c->rfd[k];
+        if (r < 0) r += NB;
+        /* one-pole absorption: soft boundaries eat the top of every bounce,
+           which is why a reflection never sounds like the direct sound
+           arriving twice */
+        c->rflp[k] = c->pdbuf[r] * (1.0f - c->rfa[k]) + c->rflp[k] * c->rfa[k];
+        room += c->rfg[k] * c->rflp[k];
+    }
+    int t = c->pdpos - c->pdlen;
+    if (t < 0) t += NB;
+    const float tin = c->pdlen > 0 ? c->pdbuf[t] : dir;
+    if (++c->pdpos >= NB) c->pdpos = 0;
+    return (dir + room + cab_tail(c, tin)) * c->mkup;
 }
 
 #endif /* OTR_CAB_H */
