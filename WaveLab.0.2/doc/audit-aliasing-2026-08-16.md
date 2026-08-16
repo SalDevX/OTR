@@ -237,6 +237,64 @@ should be measured against real amp output rather than a sine before choosing.
 
 ---
 
+## 2c. The cabinet is 15 dB too bright at 8 kHz — this is the sizzle
+
+**Found after the oversampling fixes did NOT remove the reported buzz.** That
+negative result is the important one: it rules fold-back out as the cause and
+points at something linear passing high frequency that should not be there.
+
+Compared against a real IR on this machine — `AMPS/Celestion Vintage 30 - 2002
+Mesa Boogie Traditional 4x12 - SM57`, dead centre, on axis — with the model
+matched to it as closely as it allows (`cab_type=2` 4x12 closed,
+`mic_type=0` dynamic). On-axis magnitude relative to 200–400 Hz:
+
+| | 1k | 2k | 3k | 4k | 5k | 6k | 8k | 10k |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **REAL V30 4x12 SM57** | −5.0 | −1.0 | −0.2 | −0.5 | +1.5 | **−9.8** | **−28.4** | −21.1 |
+| **MODEL, matched** | −0.9 | +5.0 | +7.0 | +1.4 | +0.2 | −3.1 | −13.0 | −22.0 |
+| **error** | +4.1 | **+6.0** | **+7.2** | +1.9 | −1.4 | **+6.8** | **+15.5** | −0.9 |
+
+Two separate faults, and they compound:
+
+1. **A +6 to +7 dB presence bump at 2–3 kHz that the real speaker does not
+   have.** The V30 is flat through there (−1.0, −0.2 dB). In `cab_driver()`
+   the bump is hand-placed: `cab_bell(f, 1800, 1.5, 3.5)` and
+   `cab_bell(f, 3000, 2.2, 5.0)`, +3.5 and +5 dB of "presence bite". The
+   header's reasoning — *"a driver that is flat to 10 kHz sounds like a
+   hi-fi"* — is right about the cliff and wrong about the bump.
+
+2. **There is no cliff.** The real V30 falls **18.6 dB between 6 and 8 kHz**.
+   The model falls 9.9 dB. `cab_lp(f, 4800.0, 3.2)` is roughly half the order
+   it needs; a real guitar speaker's collapse above breakup is far more
+   savage than third-order.
+
+So the band fret buzz occupies is boosted at the bottom and not removed at the
+top. **That is the reported symptom exactly**: rattle arriving as hash instead
+of as music, because on a real rig the speaker destroys the rattle's high end
+and here it does not.
+
+`cab_highcut` **defaults to 18 kHz**, which leaves the whole error exposed.
+Pulling it down is an immediate, no-rebuild mitigation:
+
+| | 6k | 8k | 10k |
+|---|---:|---:|---:|
+| real V30 | −9.8 | −28.4 | −21.1 |
+| model, highcut 18 kHz (default) | −3.1 | −13.0 | −22.0 |
+| model, highcut 5 kHz | −7.9 | −21.6 | −33.9 |
+| **model, highcut 4 kHz** | **−10.8** | **−25.1** | −37.6 |
+
+At 4 kHz the highcut tracks the real speaker at 6 and 8 kHz to about a dB.
+It does **not** fix the 2–3 kHz bump, which needs those two bells reduced.
+
+**Caveats, stated because this area has misled before** (see
+`speaker-and-cab-gotchas`): one IR, one cab, one mic position. Speakers vary —
+but not by 15 dB at 8 kHz, because they all cliff hard above breakup, and that
+is the property being missed. Note also that `mic_type` **defaults to 2
+(condenser)**, brighter still than the dynamic used for this comparison, so
+the shipping default is worse than the table above.
+
+---
+
 ## 3. Switching `amp_os` stalls the audio thread for 15–19 ms
 
 `wavelab.c:1200` calls `amp_settle()` on every `amp_os` change, and
