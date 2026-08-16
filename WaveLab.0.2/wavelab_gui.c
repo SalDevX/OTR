@@ -172,9 +172,12 @@
  * there -- and because without it the only way to reach the port is the
  * host's parameter list, which is where this control went missing once
  * already. */
-#define NFB_SW_X   (560 + CDX)   /* the global feedback loop, in or out */
-#define PWR_SW_X   (660 + CDX)   /* screens strapped to the plates      */
-#define PWR_SW_Y   MODE_Y
+/* Both moved off the bottom strip into the 2x2 block by AMP, which is
+   where the mockup puts them. */
+#define NFB_SW_X   AG_SW3        /* the global feedback loop, in or out */
+#define NFB_SW_Y   AG_SWR1
+#define PWR_SW_X   AG_SW3        /* screens strapped to the plates      */
+#define PWR_SW_Y   AG_SWR0
 #define PWR_LBL_HIT 74
 /* What the switch dials in. 7.4 dB of gain reduction at 1 kHz, which is
    blackface territory; the port itself stays continuous for anyone who wants
@@ -185,14 +188,14 @@
  * Centred on that switch's column. Only 44 px of panel above it, so this is
  * the artwork switch rather than a bat toggle, with the name over the top.
  * Its LED sits at MINI_Y + 9 = 124, and this clears it by 16 px. */
-#define BASS_SW_X  (AG_BLACK + (MINI_W - (int)SW_W) / 2)
+#define BASS_SW_X  AG_SW1
 /* The two switches are one column and are centred on the knob row's axis
    (KNOB_Y .. KNOB_Y+KNOB_D, centre 139) rather than each sitting where its
    own kind usually does. BASS's label top and MID's caption baseline are
    equidistant from that axis, with 20 px between the artwork switch and the
    bat assembly below it. MID therefore hangs 18 px lower than the other bat
    switches, which is deliberate -- it is in a column, they are in a row. */
-#define BASS_SW_Y  (GP_Y + 22)
+#define BASS_SW_Y  AG_SWR0
 #define MID_SW_Y   (MINI_Y + 18)
 
 /* ---- tone stack trim -------------------------------------------------
@@ -212,14 +215,16 @@
  * they are two rows and not one -- and why the banks light red where a
  * voicing lights green.
  */
-#define NPRESET     4
+/* Five as of the 2026-08-16 layout -- the mockup's bottom strip reads
+   A B C D E. Widening this is all it takes: the store, its used flags and
+   its per-port mask are all sized from it, and presets_load() skips slots the
+   saved file does not have, so an existing four-slot file still loads. */
+#define NPRESET     5
 #define PRE_PITCH   40
 #define PRE_Y       MODE_Y
-/* Written in the amp row's own coordinates, like the knobs above it, so it
-   follows if AG_DX is ever retuned: the four sit under V1a..AMP and stop
-   143 px short of the IN meter. AG_DX is defined further down with that row;
-   a macro only has to exist by the time it is USED. */
-#define PRE_X0      (1128 - AG_DX + CDX)
+/* Measured off the mockup: centres 1111 to 1271, 40 apart. PRE_SLOT_X is a
+   LEFT edge, and a slot is PRE_W wide. */
+#define PRE_X0      (1111 - (int)SW_W / 2)
 #define PRE_SLOT_X(k) (PRE_X0 + (k) * PRE_PITCH)
 
 /* fold-out tab for the component plate */
@@ -250,7 +255,16 @@
 
 /* K_TRIM is a K_KNOB at TRIM_D instead of KNOB_D -- a small pot for a
    set-and-forget gain, so it does not read as one of the playing controls. */
-enum { K_NUM, K_TOGGLE, K_KNOB, K_MINI, K_TRIM };
+/* K_MINI2 is the ARTWORK switch with its caption underneath -- the same part
+   BASS, TRIODE and NFB already use, and the same one the voicing and preset
+   buttons are made of. The 2026-08-16 layout stands the switches in columns
+   between the knob groups, where a 62 px bat assembly with IN/OUT beside it
+   does not fit: the 2x2 block by TRIODE has 47 px between its two columns,
+   and this part is 27. */
+enum { K_NUM, K_TOGGLE, K_KNOB, K_MINI, K_TRIM, K_MINI2 };
+#define MINI2_W ((int)SW_W)
+#define MW(k)   ((k) == K_MINI2 ? MINI2_W : MINI_W)
+#define IS_BAT(k) ((k) == K_MINI || (k) == K_MINI2)
 /* miniature bat-handle toggle with an LED, as on the TSA15H front panel */
 #define MINI_W 62
 #define MINI_H 52
@@ -406,22 +420,44 @@ typedef struct {
    Spacing WITHIN the row is untouched; the whole block just moves. The room
    comes from the gap step 3 opened up after the Tube Screamer sub-panel,
    which still leaves 40 px between the two sections. */
-#define AG_DX     70
-#define AG_BASS   (612 - AG_DX + CDX)
-#define AG_MID    (708 - AG_DX + CDX)
-#define AG_TREB   (804 - AG_DX + CDX)
-#define AG_BLACK  (900 - AG_DX + CDX)
-#define AG_VOL    (974 - AG_DX + CDX)
+/* ---- 2026-08-16 layout, measured off amp_panel_new switches_location.png
+ *
+ * The mockup is the panel at 0.6744 scale: its chassis spans 1071 px where
+ * this one spans 1588, and MASTER and BALANCE land on 1381 and 1476 against
+ * the 1380 and 1476 already here -- so the right-hand end is fixed and
+ * everything else was measured against it.
+ *
+ * What changed: the switches that were interleaved with the knobs are pulled
+ * out into columns between the knob GROUPS, which frees about 135 px, and
+ * everything from BASS to AMP slides left by that. TRIM takes the gap that
+ * opens before MASTER and becomes a full-size knob rather than a trim pot.
+ *
+ * Knob positions are LEFT edges: measured centre minus KNOB_D/2. */
+#define AG_BASS   445
+#define AG_MID    542
+#define AG_TREB   639
+#define AG_BLACK  (AG_SW1)          /* the old mid-switch slot, now a column */
+#define AG_VOL    809
 /* These two were the only entries in the row missing the + CDX that every
    other one carries, so they sat CDX = 16 px left of where the 96 px step
    puts them: VOLUME's 84 px box ended at 1004 and V1a's began at 1000, a
    4 px OVERLAP where every other pair in the row has a 12 px gap. */
-#define AG_V1A   (1070 - AG_DX + CDX)
-#define AG_V1ASW (1166 - AG_DX + CDX)
-#define AG_AMP   (1240 - AG_DX + CDX)
-#define AG_AMPSW (1336 - AG_DX + CDX)
-#define AG_MAST  (1410 - AG_DX + CDX)
-#define AG_BAL   (1506 - AG_DX + CDX)
+#define AG_V1A    906
+#define AG_AMP    1077
+#define AG_MAST   1381
+#define AG_BAL    1476
+
+/* Switch columns. Measured centres 765 and 1034 between the knob groups, and
+   a 2x2 block at 1206 and 1253 in the gap before TRIM -- those two are only
+   47 apart, which is why the bat there had to lose its legends and become
+   K_MINI2 at 44 px. */
+#define AG_SW1    (765 - MINI2_W / 2)   /* BASS / MID        */
+#define AG_SW2    (1034 - MINI2_W / 2)  /* AMP / V1a         */
+#define AG_SW3    (1206 - MINI2_W / 2)  /* TRIODE / NFB      */
+#define AG_SW4    (1253 - MINI2_W / 2)  /* reserved, drawn but inert */
+#define AG_SWR0   107                   /* upper row; measured centre 117 */
+#define AG_SWR1   151                   /* lower; measured 44 apart       */
+#define AG_TRIM   1280                  /* now a full knob, not a pot */
 #define CX(c) (COL_X0 + (c) * COL_W)
 #define CB(c) (CX(c) + LBL_W + BTN_W)
 #define CY(r) (ROW_Y0 + (r) * ROW_H)
@@ -455,7 +491,9 @@ static const Ctl CTLS[] = {
    switched out. */
 {86,TSX(2),TSX(2),KNOB_Y,K_KNOB, PANEL_GREEN,"LEVEL", "",  NULL,NULL, 1.f,0.f,1.f,0.01f},
 /* The stack makeup, off the pedal plate at last. Small on purpose. */
-{ 5,TRIM_X, TRIM_X, TRIM_Y, K_TRIM, PANEL_GREEN,"TRIM", "dB",NULL,NULL,12.f,-24.f,24.f,0.5f},
+/* TRIM is a full knob now and stands in the gap the switch columns opened
+   before MASTER. It was a small pot squeezed beside the pedal. */
+{ 5,AG_TRIM, AG_TRIM, KNOB_Y, K_KNOB, PANEL_GREEN,"TRIM", "dB",NULL,NULL,12.f,-24.f,24.f,0.5f},
 /* No legend: the TUBE SCREAMER rule brackets this switch, which says what it
    belongs to more clearly than the word CLIPPER did. Same as BOOST below. */
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
@@ -470,12 +508,15 @@ static const Ctl CTLS[] = {
 /* Both positions are blackface -- the switch only decides whether the mid
    leg is a pot or a fixed resistor, i.e. Super/Twin against Deluxe. An
    earlier legend of "TWEED" here was simply wrong. */
-{51,AG_BLACK,AG_BLACK,MID_SW_Y,K_MINI, PANEL_GREEN,"MID","","DELUXE","SUPER", 0.f,0.f,1.f,1.f},
+/* Column 1, under BASS: the tone-stack switch. It lost its DELUXE/SUPER
+   legends with the bat -- the caption says MID and the artwork says which
+   way it is thrown, which is what the mockup draws. */
+{51,AG_SW1,AG_SW1,AG_SWR1,K_MINI2, PANEL_GREEN,"MID","",NULL,NULL, 0.f,0.f,1.f,1.f},
 {53,AG_VOL,  AG_VOL,  KNOB_Y,K_KNOB, PANEL_GREEN,"VOLUME","", NULL,NULL, 0.7f,0.f,1.f,0.01f},
 {44,AG_V1A,  AG_V1A,  KNOB_Y,K_KNOB, PANEL_GREEN,"V1a",  "dB",NULL,NULL, 0.f,-20.f,30.f,0.5f},
-{43,AG_V1ASW,AG_V1ASW,MINI_Y,K_MINI, PANEL_GREEN,"V1a TRIODE","","IN","OUT", 0.f,0.f,1.f,1.f},
+{43,AG_SW2,AG_SW2,AG_SWR1,K_MINI2, PANEL_GREEN,"V1a","",NULL,NULL, 0.f,0.f,1.f,1.f},
 {33,AG_AMP,  AG_AMP,  KNOB_Y,K_KNOB, PANEL_GREEN,"AMP",  "dB",NULL,NULL,12.f,-20.f,40.f,0.5f},
-{32,AG_AMPSW,AG_AMPSW,MINI_Y,K_MINI, PANEL_GREEN,"AMP",  "", "ON","OFF",  1.f,0.f,1.f,1.f},
+{32,AG_SW2,AG_SW2,AG_SWR0,K_MINI2, PANEL_GREEN,"AMP","",NULL,NULL, 1.f,0.f,1.f,1.f},
 {34,AG_MAST, AG_MAST, KNOB_Y,K_KNOB, PANEL_GREEN,"MASTER","dB",NULL,NULL,-34.f,-60.f,12.f,0.5f},
 {35,AG_BAL,  AG_BAL,  KNOB_Y,K_KNOB, PANEL_GREEN,"BALANCE","",NULL,NULL, 1.f,0.2f,3.f,0.01f},
 
@@ -1087,24 +1128,25 @@ static int mode_hit(int mx, int my)
     return -1;
 }
 
-/* The triode strap. Its own hit test rather than a CTLS entry: the knob row
-   is full, and this belongs in the strip with the other artwork switches. */
+/* The triode strap. Its own hit test rather than a CTLS entry, kept that way
+   because it carries a label to one side. Its caption is UNDER it now, in the
+   2x2 block, so the box is the switch itself plus room for that caption. */
 static int pwr_hit(int mx, int my)
 {
-    if (my < MODE_Y - 4 || my >= MODE_Y + SW_H + 4) return 0;
-    return mx >= PWR_SW_X - PWR_LBL_HIT && mx < PWR_SW_X + SW_W;
+    return mx >= PWR_SW_X - 4 && mx < PWR_SW_X + SW_W + 4 &&
+           my >= PWR_SW_Y - 4 && my < PWR_SW_Y + (int)SW_H + 16;
 }
 
 static int bass_hit(int mx, int my)
 {
     return mx >= BASS_SW_X - 4 && mx < BASS_SW_X + SW_W + 4 &&
-           my >= BASS_SW_Y - 14 && my < BASS_SW_Y + SW_H + 4;
+           my >= BASS_SW_Y - 4 && my < BASS_SW_Y + (int)SW_H + 16;
 }
 
 static int nfb_hit(int mx, int my)
 {
-    if (my < MODE_Y - 4 || my >= MODE_Y + SW_H + 4) return 0;
-    return mx >= NFB_SW_X - 44 && mx < NFB_SW_X + SW_W;
+    return mx >= NFB_SW_X - 4 && mx < NFB_SW_X + SW_W + 4 &&
+           my >= NFB_SW_Y - 4 && my < NFB_SW_Y + (int)SW_H + 16;
 }
 
 /* 0 = neither, 1 = the component plate, 2 = the cab room. They are
@@ -1127,9 +1169,11 @@ static int hit(const UI* u, int mx, int my, int* part)
                 my >= c->y && my < c->y + kd + 22) { *part = HIT_BOX; return i; }
             continue;
         }
-        if (c->kind == K_MINI) {
-            if (mx >= c->x && mx < c->x + MINI_W &&
-                my >= c->y && my < c->y + MINI_H) { *part = HIT_BOX; return i; }
+        if (IS_BAT(c->kind)) {
+            if (mx >= c->x && mx < c->x + MW(c->kind) &&
+                my >= c->y && my < c->y + (c->kind == K_MINI2 ? (int)SW_H + 16
+                                                              : MINI_H)) {
+                *part = HIT_BOX; return i; }
             continue;
         }
         if (my < c->y || my >= c->y + BOX_H) continue;
@@ -1957,15 +2001,18 @@ static void knob(cairo_t* cr, UI* u, int i, double x, double y, double d,
 
 /* ---- miniature bat-handle toggle, as on the TSA15H front panel -------
  * Two legends stacked over an LED and a chrome bat switch. `up` picks which
- * legend is lit and which way the bat leans. Bounding box is MINI_W x
- * MINI_H from (x,y); hit testing uses the same box. */
-static void mini_toggle(cairo_t* cr, double x, double y,
-                        const char* up_s, const char* dn_s, int up)
+ * legend is lit and which way the bat leans. Bounding box is `w` x MINI_H
+ * from (x,y); hit testing uses the same box. With no legends the bat centres
+ * in that box instead of hugging its right edge. */
+static void mini_toggle_w(cairo_t* cr, double x, double y, double w,
+                          const char* up_s, const char* dn_s, int up)
 {
     /* The switch sits to the RIGHT of its two legends, as on the real panel.
        Stacking the legends above and below put the bat handle straight
        through the lower one. */
-    const double cx = x + MINI_W - 18, rx = x + MINI_W - 30;
+    const int bare = (!up_s && !dn_s);
+    const double cx = bare ? x + w / 2 : x + w - 18;
+    const double rx = x + w - 30;
 
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 8);
@@ -2018,6 +2065,10 @@ static void mini_toggle(cairo_t* cr, double x, double y,
 
 }
 
+static void mini_toggle(cairo_t* cr, double x, double y,
+                        const char* up_s, const char* dn_s, int up)
+{ mini_toggle_w(cr, x, y, MINI_W, up_s, dn_s, up); }
+
 /* ---------------- widgets ------------------------------------------ */
 
 /* Rectangle a control occupies, padded for its label and +/- buttons. */
@@ -2028,8 +2079,8 @@ static void field_box(int i, int* x, int* y, int* w, int* h)
                              *x = c->x - 6;  *y = c->y - 6;
                              *w = (int)KDIA(c->kind) + 12;
                              *h = (int)KDIA(c->kind) + 34; }
-    else if (c->kind == K_MINI) { *x = c->x - 6;  *y = c->y - 6;
-                             *w = MINI_W + 12; *h = MINI_H + 26; }
+    else if (IS_BAT(c->kind)) { *x = c->x - 6;  *y = c->y - 6;
+                             *w = MW(CTLS[i].kind) + 12; *h = MINI_H + 26; }
     else                   { *x = c->lx - 6; *y = c->y - 16;
                              *w = (c->x - c->lx) + BOX_W + 2 * BTN_W + 16;
                              *h = BOX_H + 26; }
@@ -2041,7 +2092,7 @@ static void field_box(int i, int* x, int* y, int* w, int* h)
 static int hover_shows(int i)
 {
     if (i < 0 || i >= NCTLS) return 0;
-    return CTLS[i].kind != K_KNOB && CTLS[i].kind != K_MINI &&
+    return CTLS[i].kind != K_KNOB && !IS_BAT(CTLS[i].kind) &&
            CTLS[i].kind != K_TRIM;
 }
 
@@ -2094,18 +2145,25 @@ static void draw_field_inner(cairo_t* cr, UI* u, int i)
     if (green) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
     else cairo_set_source_rgb(cr, 0.30, 0.29, 0.25);
 
-    if (c->kind == K_MINI) {
+    if (IS_BAT(c->kind)) {
         /* the two legends ARE the label on a bat switch, so the caption sits
            under the whole assembly rather than over it -- and is skipped
-           entirely when the legends already name the control */
+           entirely when the legends already name the control. K_MINI2 has no
+           legends at all, so its caption is the only thing naming it, and it
+           sits just under the artwork rather than under a 52 px bat. */
         if (c->label[0]) {
             cairo_text_extents_t te; cairo_text_extents(cr, c->label, &te);
             cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
-            cairo_move_to(cr, c->x + (MINI_W - te.width) / 2 - te.x_bearing,
-                          c->y + MINI_H + 13);
+            cairo_move_to(cr, c->x + (MW(c->kind) - te.width) / 2 - te.x_bearing,
+                          c->y + (c->kind == K_MINI2 ? (int)SW_H + 12
+                                                     : MINI_H + 13));
             cairo_show_text(cr, c->label);
         }
-        mini_toggle(cr, c->x, c->y, c->on_s, c->off_s, on);
+        if (c->kind == K_MINI2)
+            art_switch(cr, &u->skin, on ? SKIN_SW_ON : SKIN_SW_OFF,
+                       c->x, c->y, hov);
+        else
+            mini_toggle_w(cr, c->x, c->y, MW(c->kind), c->on_s, c->off_s, on);
         return;
     }
 
@@ -2298,7 +2356,7 @@ static void draw_scope(cairo_t* cr, UI* u)
 
 
 /* Rides with the amp row, or it drifts out from under the knobs it belongs to. */
-#define MET_X (1418 - AG_DX + CDX)
+#define MET_X 1388   /* measured: the meters do not move */
 /* the strip between the knob values and the etched maker line */
 #define MET_Y (200 + CDY)
 #define MET_W 66
@@ -3166,29 +3224,32 @@ static void draw(UI* u)
                    BASS_SW_X, BASS_SW_Y, u->bass_hover);
     }
 
-    /* feedback and the triode strap, same row and same idiom as the voicing */
+    /* Feedback and the triode strap. They used to sit in the bottom strip
+       with their names to the LEFT, which is why they collided the moment the
+       layout stacked them into a column 27 px wide -- "TRIODE" is wider than
+       the switch it names. Captions go underneath now, like every other
+       switch in these columns. */
     {
         const int fb = u->vals[P_AMP_NFB_UI] > 0.001f;
+        art_switch(cr, &u->skin, fb ? SKIN_SW_ON : SKIN_SW_OFF,
+                   NFB_SW_X, NFB_SW_Y, u->nfb_hover);
         cairo_text_extents_t fe; cairo_text_extents(cr, "NFB", &fe);
         if (fb) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
         else    cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
-        cairo_move_to(cr, NFB_SW_X - MODE_LBL_GAP - fe.width - fe.x_bearing,
-                      PWR_SW_Y + SW_H / 2 + 3.5);
+        cairo_move_to(cr, NFB_SW_X + ((int)SW_W - fe.width) / 2 - fe.x_bearing,
+                      NFB_SW_Y + (int)SW_H + 12);
         cairo_show_text(cr, "NFB");
-        art_switch(cr, &u->skin, fb ? SKIN_SW_ON : SKIN_SW_OFF,
-                   NFB_SW_X, PWR_SW_Y, u->nfb_hover);
     }
     {
         const int tri = u->vals[P_AMP_TRI_UI] > 0.5f;
-        const char* lbl = "TRIODE";
-        cairo_text_extents_t te; cairo_text_extents(cr, lbl, &te);
-        if (tri) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
-        else     cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
-        cairo_move_to(cr, PWR_SW_X - MODE_LBL_GAP - te.width - te.x_bearing,
-                      PWR_SW_Y + SW_H / 2 + 3.5);
-        cairo_show_text(cr, lbl);
         art_switch(cr, &u->skin, tri ? SKIN_SW_ON : SKIN_SW_OFF,
                    PWR_SW_X, PWR_SW_Y, u->pwr_hover);
+        cairo_text_extents_t te; cairo_text_extents(cr, "TRIODE", &te);
+        if (tri) cairo_set_source_rgb(cr, 0.87, 0.89, 0.84);
+        else     cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.62);
+        cairo_move_to(cr, PWR_SW_X + ((int)SW_W - te.width) / 2 - te.x_bearing,
+                      PWR_SW_Y + (int)SW_H + 12);
+        cairo_show_text(cr, "TRIODE");
     }
 
     preset_strap(cr, u);
@@ -3695,7 +3756,7 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
         return;
     }
 
-    if (c->kind == K_TOGGLE || c->kind == K_MINI) {
+    if (c->kind == K_TOGGLE || IS_BAT(c->kind)) {
         if (u->edit >= 0) edit_commit(u);
         setv(u, c, getv(u, c) > 0.5f ? 0.0f : 1.0f); u->sel = i; return;
     }
