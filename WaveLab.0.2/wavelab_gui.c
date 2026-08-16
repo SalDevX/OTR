@@ -398,16 +398,24 @@ typedef struct {
    toggles -- a hole in a box rather than space between groups. What is left
    over now reads as the gap between the pedal and the amp, which is what it
    actually is: the amp's own controls start at AG_BASS = 612. */
-/* Ends 20 px past the CLIPPER switch, not the BASS one. BASS moved out on
-   2026-08-16 because it is not a pedal control -- the port behind it is
-   the bass booster, which sits after the cabinet -- and the plate should
-   only enclose the pedal. What that frees, 494..582, is where the tone
-   stack TRIM went, and outside the plate is the honest place for it. */
-#define TSP_W   (MINIX(0) + MINI_W + 20 - TSP_X)
+/* Ends just past the CLIPPER switch's bat, not past the whole assembly.
+   BASS moved out on 2026-08-16 because it is not a pedal control -- the port
+   behind it is the bass booster, which sits after the cabinet.
+
+   RESIZED 2026-08-16, second pass. The amp group moved 136 px left to match
+   the new layout and this plate did not follow, so its right edge sat at 494
+   with the BASS knob starting at 445: the rule ran 49 px INSIDE the knob and
+   the switch's OFF legend was underneath it. The mockup puts the edge at
+   about 416 and the bat at 417, which is what these two now give. LEVEL ends
+   at 387 and BASS starts at 445, so the whole assembly has 58 px to live in
+   and the plate closes 13 px clear of the knob. */
+#define TSP_W   (MINIX(0) + MINI_W - 3 - TSP_X)
 #define TSP_H   141
 #define TSX(i)  (60 + CDX + (i) * 102)
 #define MINI_Y  (KNOB_Y + 18)
-#define MINIX(i) (TSX(3) + 6 + (i) * 68)
+/* The bat sits at MINIX(0) + MINI_W - 18, so 373 puts it on 417 where the
+   mockup draws it, with the ON/OFF legends ending at 400 to its left. */
+#define MINIX(i) (373 + (i) * 68)
 
 /* The amp group is a MIXED row -- every switch sits beside the knob it
    belongs to, rather than in a separate strip underneath -- so the
