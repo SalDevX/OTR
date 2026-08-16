@@ -326,7 +326,16 @@ static double cab_micpolar(int mic, double f, double angdeg)
  * Through flat monitors the whole plugin read +21 dB at 3 kHz against the
  * real cab's -0.2, which is what "harsh and brittle" was.
  *
- * This table IS that measurement, with the model's other terms divided out
+ * There are now THREE of these, one per cab_type, each fitted to a different
+ * measured cabinet from the Origin Effects library: a Brown Deluxe 1x12 for
+ * the open 1x12 (this plugin models an AB763 Deluxe, so that is its own
+ * cabinet), an American Twin 2x12 for the open 2x12, and a British
+ * Checkerboard 4x12 for the closed 4x12. They are genuinely different voices
+ * -- the Twin is scooped 8.3 dB at 3 kHz where the Deluxe is only 0.3 -- and
+ * before this the three cab types shared one curve and differed only by
+ * baffle width, which is why they measured within 1-2 dB of each other.
+ *
+ * Each table IS that measurement, with the model's other terms divided out
  * of it -- so it is the breakup section only. Alignment, baffle step,
  * directivity, proximity and mic response all stay parametric and keep
  * varying with position, which is the whole reason this is not a sampled
@@ -349,22 +358,48 @@ static const float CAB_DRV_F[CAB_NDRV] = {
        3039.82f,    3446.62f,    3907.86f,    4430.82f,    5023.77f,    5696.07f,    6458.34f,    7322.62f,
        8302.56f,    9413.63f,   10673.40f,   12101.75f,   13721.25f,   15557.47f,   17639.43f,   20000.00f,
 };
-static const float CAB_DRV_DB[CAB_NDRV] = {
+static const float CAB_DRV_DB[3][CAB_NDRV] = {
+    /* cab_type 0: fitted to Brown Deluxe 1x12 (open) */
+    {
         0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
         0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
-        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,    -0.09f,    -0.45f,
-       -1.10f,    -3.88f,    -3.26f,    -2.88f,    -3.38f,    -3.67f,    -3.76f,    -4.32f,
-       -4.31f,    -3.98f,    -3.90f,    -2.90f,    -2.40f,    -2.67f,    -2.86f,    -2.19f,
-       -2.75f,    -3.18f,    -2.32f,    -4.78f,    -9.47f,   -15.22f,   -21.28f,   -24.01f,
-      -25.29f,   -25.07f,   -23.68f,   -25.81f,   -31.48f,   -34.94f,   -39.78f,   -45.67f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.13f,     0.26f,
+       -0.18f,    -1.01f,    -1.68f,    -2.45f,    -2.11f,    -1.86f,    -2.05f,    -1.61f,
+       -1.09f,    -1.41f,    -1.19f,    -0.28f,     0.10f,     1.04f,     1.16f,     0.65f,
+       -0.30f,    -1.96f,    -4.23f,    -7.67f,   -10.99f,   -16.57f,   -21.38f,   -24.98f,
+      -27.28f,   -33.21f,   -35.22f,   -40.16f,   -44.11f,   -47.97f,   -51.49f,   -54.04f,
+    },
+    /* cab_type 1: fitted to American Twin 2x12 (open) */
+    {
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.01f,    -0.16f,
+       -0.47f,    -0.64f,    -0.35f,    -0.05f,    -0.12f,    -0.59f,    -0.83f,    -1.51f,
+       -2.35f,    -2.45f,    -2.79f,    -3.74f,    -4.73f,    -5.09f,    -6.27f,    -7.48f,
+       -8.28f,   -10.45f,   -12.06f,   -14.36f,   -19.06f,   -21.14f,   -23.31f,   -27.83f,
+      -31.17f,   -33.43f,   -38.51f,   -40.95f,   -41.95f,   -41.76f,   -40.84f,   -40.53f,
+    },
+    /* cab_type 2: fitted to British Checkerboard 4x12 (closed) */
+    {
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,
+        0.00f,     0.00f,     0.00f,     0.00f,     0.00f,     0.00f,    -0.07f,    -0.52f,
+       -1.29f,    -2.21f,    -2.53f,    -2.30f,    -2.50f,    -3.24f,    -3.22f,    -3.59f,
+       -4.28f,    -3.29f,    -2.68f,    -2.51f,    -1.34f,    -1.47f,    -3.30f,    -4.21f,
+       -4.95f,    -5.10f,    -6.43f,    -8.47f,   -11.06f,   -14.02f,   -19.19f,   -23.86f,
+      -27.58f,   -30.46f,   -32.11f,   -33.38f,   -34.03f,   -37.19f,   -40.50f,   -44.04f,
+    },
 };
 
 /* log-frequency, linear-decibel interpolation. Called once per grid point
    when a control moves, never per sample, so the binary search is free. */
-static double cab_breakup(double f)
+static double cab_breakup(int type, double f)
 {
-    if (f <= CAB_DRV_F[0])            return pow(10.0, CAB_DRV_DB[0] / 20.0);
-    if (f >= CAB_DRV_F[CAB_NDRV - 1]) return pow(10.0, CAB_DRV_DB[CAB_NDRV-1] / 20.0);
+    if (type < 0) type = 0;
+    if (type > 2) type = 2;
+    const float* db = CAB_DRV_DB[type];
+    if (f <= CAB_DRV_F[0])            return pow(10.0, db[0] / 20.0);
+    if (f >= CAB_DRV_F[CAB_NDRV - 1]) return pow(10.0, db[CAB_NDRV-1] / 20.0);
     int lo = 0, hi = CAB_NDRV - 1;
     while (hi - lo > 1) {
         const int m = (lo + hi) / 2;
@@ -372,8 +407,7 @@ static double cab_breakup(double f)
     }
     const double w = (log(f) - log((double)CAB_DRV_F[lo]))
                    / (log((double)CAB_DRV_F[hi]) - log((double)CAB_DRV_F[lo]));
-    return pow(10.0, ((double)CAB_DRV_DB[lo]
-                    + w * ((double)CAB_DRV_DB[hi] - (double)CAB_DRV_DB[lo])) / 20.0);
+    return pow(10.0, ((double)db[lo] + w * ((double)db[hi] - (double)db[lo])) / 20.0);
 }
 
 /* The loudspeaker itself: box alignment, baffle step, cone breakup and the
@@ -425,7 +459,7 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
     }
 
     /* cone breakup and the cliff above it, from the measured curve */
-    m *= cab_breakup(f);
+    m *= cab_breakup(q->cab, f);
     return m;
 }
 
