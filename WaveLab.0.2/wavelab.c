@@ -980,7 +980,7 @@ static void run(LV2_Handle h, uint32_t n)
                             (p->mid_fix   ? *p->mid_fix   : 6.8f) * 1e3,
                             (p->stack_type && *p->stack_type > 0.5f) ? 1 : 0,
                             (!p->bright || *p->bright > 0.5f) ? 1 : 0,
-                            (p->grid_c ? *p->grid_c : 150.0f) * 1e-12 };
+                            (p->grid_c ? *p->grid_c : 15.0f) * 1e-12 };
     if (memcmp(&sp, &p->sp, sizeof sp)) { p->sp = sp; p->primed = 0; }
 
     if (tw_changed || !p->primed) {
@@ -1110,7 +1110,7 @@ static void run(LV2_Handle h, uint32_t n)
         p->amp_nfb   ? *p->amp_nfb   : 0.0f,
         p->amp_prs   ? *p->amp_prs   : 0.0f,
         p->amp_lleak ? *p->amp_lleak : 20.0f,
-        p->amp_cw    ? *p->amp_cw    : 100.0f
+        p->amp_cw    ? *p->amp_cw    : 150.0f
     };
     if (memcmp(ap, p->last_amp, sizeof ap) != 0 || !p->amp_primed) {
         memcpy(p->last_amp, ap, sizeof ap);

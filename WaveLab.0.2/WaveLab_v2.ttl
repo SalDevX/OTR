@@ -650,15 +650,15 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 92 ; lv2:symbol "amp_cw" ; lv2:name "OT Winding C (pF)" ;
-    lv2:default 100.0 ; lv2:minimum 0.0 ; lv2:maximum 5000.0 ;
+    lv2:default 150.0 ; lv2:minimum 0.0 ; lv2:maximum 5000.0 ;
     units:unit <urn:saldev:unit_pf> ;
     rdfs:comment "The output transformer winding's effective shunt capacitance, across the primary. With amp_lleak it forms the resonance every real OT has; on its own it is a gentle top cut working against the reflected load. Kept small by default so the resonance sits above the audio band and the roll-off stays monotonic."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 93 ; lv2:symbol "grid_c" ; lv2:name "Next Grid C (pF)" ;
-    lv2:default 150.0 ; lv2:minimum 0.0 ; lv2:maximum 1000.0 ;
+    lv2:default 15.0 ; lv2:minimum 0.0 ; lv2:maximum 1000.0 ;
     units:unit <urn:saldev:unit_pf> ;
-    rdfs:comment "Capacitance at the volume wiper, which IS the following tube grid: Miller Cgp(1+A) is around 100 pF on a 12AX7 gain stage, plus Cgk and wiring. Fed from a 1M pot whose source impedance reaches roughly 250k at mid rotation, it is a low-pass in the low kHz and the only thing that turns this network treble rise over. Zero restores the old behaviour, where the response never turned over at all. This is the largest single term in how bright the plugin sounds; 150 pF moves the tone stack peak from 20 kHz to 5 kHz."
+    rdfs:comment "Capacitance at the volume wiper, which IS the following tube grid: Miller Cgp(1+A) is around 100 pF on a 12AX7 gain stage, plus Cgk and wiring. Fed from a 1M pot whose source impedance reaches roughly 250k at mid rotation, it is a low-pass in the low kHz and the only thing that turns this network treble rise over. Zero restores the old behaviour, where the response never turned over at all. This is the largest single term in how bright the plugin sounds: 150 pF moves the tone stack peak from 20 kHz to 5 kHz, which measured well and was judged MUFFLED on a real rig. It ships at 15 pF, chosen by ear against a real Peavey cabinet with the cab sim off -- physically that is below a 12AX7 grid's own Miller capacitance, and the justification is that a real speaker is doing the rest of the filtering downstream. Turn it up if you are monitoring anywhere the cab sim or a real cab is not."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 94 ; lv2:symbol "diode_type" ; lv2:name "Clipping Diodes" ;

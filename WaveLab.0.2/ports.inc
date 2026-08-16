@@ -93,8 +93,8 @@ static const PortDef PORTS[] = {
     { 89, "amp_os", 'C', 0.000000f },
     { 90, "amp_sag", 'C', 0.000000f },
     { 91, "amp_lleak", 'C', 20.000000f },
-    { 92, "amp_cw", 'C', 100.000000f },
-    { 93, "grid_c", 'C', 150.000000f },
+    { 92, "amp_cw", 'C', 150.000000f },
+    { 93, "grid_c", 'C', 15.000000f },
     { 94, "diode_type", 'C', 0.000000f },
     { 95, "diode_vt", 'C', 25.850000f },
 };
