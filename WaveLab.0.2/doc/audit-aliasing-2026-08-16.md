@@ -237,7 +237,89 @@ should be measured against real amp output rather than a sine before choosing.
 
 ---
 
-## 2c. The cabinet is 15 dB too bright at 8 kHz — this is the sizzle
+## 2c. THE SIZZLE: nothing in the drive path limits high frequency at all
+
+**This is the answer to the reported buzz.** Corrected after the user pointed
+out that they run with `cab_on=0` into a real Peavey cab — so §2d below, which
+blamed the cabinet model, is irrelevant to their signal path. Two wrong guesses
+preceded this one, both from inferring a setup instead of asking.
+
+Small-signal (so every stage is linear — no distortion involved), `cab_on=0`,
+relative to 200–400 Hz:
+
+| path | 440 | 1k | 2k | 3k | 5k | 8k | 12k | 16k | 20k |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| tone stack only | −1.3 | +6.6 | +12.4 | +14.5 | +17.2 | +18.9 | +20.0 | +20.4 | **+20.5** |
+| bright cap off | −1.3 | +6.5 | +12.0 | +13.7 | +15.4 | +16.0 | +16.3 | +16.3 | +16.3 |
+| **power amp on, drive 30** | −2.2 | +7.0 | +15.9 | +20.4 | +25.7 | +29.1 | +31.0 | +31.7 | **+32.0** |
+| pedal only | +1.1 | +10.0 | +12.7 | +11.8 | +10.0 | +6.6 | +2.5 | −1.3 | −14.3 |
+
+**The response rises monotonically to Nyquist and never turns over.** No
+physical amplifier does this. +32 dB of ultrasonic lift ahead of and around
+the distortion stages is why fret buzz — which is 2–8 kHz signal — arrives as
+hash: it is lifted 15–25 dB before anything clips it, and the products of
+clipping it are lifted again.
+
+It is also why **raising oversampling changed nothing**: this is linear. There
+was never any fold-back to remove.
+
+Note the pedal row: the TS-808 **turns over correctly** (−14.3 dB at 20 kHz)
+because its real capacitors are all modelled. It is not the problem. The fault
+is specific to the tone stack output and the power amp.
+
+### Three capacitances that exist in the circuit and not in the model
+
+1. **The volume wiper has no grid capacitance.** `NODE_W` is the next tube's
+   grid, and in `rebuild()` (`wavelab.c:508–511`) it carries *only* resistors:
+   `rv·vol`, `rleak`. A real 12AX7 grid there presents Miller
+   `Cgp·(1+A)` ≈ 100 pF, plus Cgk and wiring — call it 130–170 pF — fed from a
+   1 MΩ pot whose source impedance reaches ~250 kΩ at mid rotation. That is a
+   low-pass in the low kHz, sitting directly on the buzz band.
+
+   Measured, adding `stamp(Cm, NODE_W, -1, C)`:
+
+   | grid C | 3k | 5k | 8k | 12k | 20k |
+   |---|---:|---:|---:|---:|---:|
+   | none (ships) | +14.5 | +17.2 | +18.9 | +20.0 | +20.5 |
+   | 47 pF | +14.0 | +16.1 | +17.1 | +17.5 | +16.1 |
+   | 100 pF | +13.2 | +14.7 | +15.1 | +15.1 | +11.9 |
+   | 150 pF | +12.5 | +13.4 | +13.4 | +13.1 | **+9.0** |
+   | 220 pF | +11.3 | +11.8 | +11.4 | +10.9 | +6.1 |
+
+   Real, and worth ~11 dB at 20 kHz — but on its own it does not finish the
+   job. With the power amp engaged, 150 pF takes 20 kHz from +32.0 to +20.5.
+
+2. **The output transformer has no leakage inductance and no interwinding
+   capacitance.** `grep` for either in `amp_pp.h` returns nothing. The OT is
+   primary DCR + the core + the reflected load, and that combination has
+   **no upper bandwidth limit at all**. A real guitar OT is deliberately narrow
+   and is the single biggest reason a cranked amp is not fizzy.
+
+3. **The power tube grids have no Miller capacitance either.** The phase
+   inverter drives them directly.
+
+### What is NOT at fault
+
+- Aliasing. The whole §1/§2 axis is real and worth fixing, but it is not this.
+- The cabinet model (§2d) — switched off in this rig.
+- The pedal. It rolls off correctly.
+- The solvers. `solver_nc` and `tbl_miss` read 0 through a chord attack.
+
+### Proposed fix
+
+Add the three capacitances, in that order of value: OT bandwidth first (it is
+worth the most and is the most physically wrong), then the wiper grid
+capacitance, then the power-tube grids. All three are real components with
+defensible values, not voicing tweaks — this is a **missing-physics** bug, not
+a taste question, which is why the model sounds brighter than the circuit it
+copies at every setting.
+
+---
+
+## 2d. The cabinet model is also 15 dB too bright at 8 kHz (not this rig)
+
+Kept because it is a real defect and will matter to anyone using `cab_on=1`,
+but it is **not** the cause of the reported buzz — this rig runs the cab off.
 
 **Found after the oversampling fixes did NOT remove the reported buzz.** That
 negative result is the important one: it rules fold-back out as the cause and
