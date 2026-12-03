@@ -2895,8 +2895,18 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             cairo_fill(cr);
             cairo_set_font_size(cr, 8.0);
             cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.70);
-            cairo_move_to(cr, RENV_X + 5, RENV_Y + 10);
-            cairo_show_text(cr, "ROOM");
+            /* The span on the right is the picture's time axis (300 ms,
+               more for a big room so its tail fits) -- not the room. The
+               room's own length is its decay time, which SIZE sets: 0.45 s
+               at 1x, measured at 1 kHz (cab_tail_setup). */
+            {
+                char t[32];
+                const double sz = u->vals[120] < CAB_SIZE_MIN ? CAB_SIZE_MIN
+                                : (u->vals[120] > CAB_SIZE_MAX ? CAB_SIZE_MAX : u->vals[120]);
+                snprintf(t, sizeof t, "ROOM  decay %.2f s", 0.45 * sz);
+                cairo_move_to(cr, RENV_X + 5, RENV_Y + 10);
+                cairo_show_text(cr, t);
+            }
             char ms[16]; snprintf(ms, sizeof ms, "%.0f ms", u->renv_ms);
             cairo_text_extents_t te; cairo_text_extents(cr, ms, &te);
             cairo_move_to(cr, RENV_X + RENV_W - 5 - te.x_advance, RENV_Y + 10);
