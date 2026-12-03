@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wave Lab — a guitar amplifier solved as a circuit · saldev</title>
+<meta name="description" content="On The Road Wave Lab: a native nodal-DK guitar amplifier. Overdrive, blackface tone stack, spring reverb, push-pull power stage and a two-mic cabinet, each solved as an electrical circuit in real time. AU, VST3, CLAP and standalone for macOS.">
+<meta property="og:title" content="Wave Lab — a guitar amplifier solved as a circuit">
+<meta property="og:description" content="A native nodal-DK amp modeller with its own character. AU, VST3, CLAP and standalone for macOS.">
+<meta property="og:image" content="img/og.jpg">
+<meta name="theme-color" content="#0f1413">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="bar">
+  <a class="mark" href="#top">Wave Lab <span>by saldev</span></a>
+  <nav>
+    <a href="#listen">Listen</a>
+    <a href="#circuit">Circuit</a>
+    <a href="#formats">Formats</a>
+    <a class="btn btn-sm" href="#download">Download</a>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero">
+  <p class="eyebrow">On The Road · Wave Lab 0.2</p>
+  <h1>A guitar amplifier<br>solved as a circuit.</h1>
+  <p class="lede">
+    Wave Lab doesn't play back a captured amp. Every stage, from the overdrive's
+    diodes to the output transformer, is solved as an electrical network, sample
+    by sample, while you play. The pick attack, the sag and the way the controls
+    interact come out of the circuit itself, and give the amp its own character.
+  </p>
+  <div class="cta">
+    <a class="btn" href="#download">Download for macOS</a>
+    <a class="btn btn-ghost" href="#listen">Listen first</a>
+  </div>
+  <p class="fine">AU · VST3 · CLAP · standalone · Apple Silicon and Intel · free pre-release</p>
+</section>
+
+<figure class="panel">
+  <img src="img/panel-1200.jpg"
+       srcset="img/panel-1200.jpg 1200w, img/panel.jpg 2400w"
+       sizes="(max-width: 1320px) 100vw, 1280px"
+       width="2400" height="1080"
+       alt="The Wave Lab panel: a green amp head with overdrive, tone stack and power controls, and below it the cabinet room with two microphones, the cabinet response curve and the mic, room and reverb knobs.">
+</figure>
+
+<!-- ============================================================ LISTEN -->
+<section id="listen" class="section">
+  <div class="head">
+    <h2>Listen</h2>
+    <p>
+      Each clip is one DI performance played two ways. <b>A</b> is the dry input,
+      <b>B</b> is Wave Lab, and switching keeps the same point in the take, so you
+      hear the amp and nothing else. Levels are matched. Headphones or monitors
+      recommended: from the microphones on, the output is stereo.
+    </p>
+  </div>
+
+  <div class="demos">
+    <article class="demo" data-a="audio/01-clean-di.mp3" data-b="audio/01-clean-amp.mp3">
+      <h3>Clean, blackface</h3>
+      <p class="set">The amp alone, below breakup</p>
+    </article>
+    <article class="demo" data-a="audio/02-edge-di.mp3" data-b="audio/02-edge-amp.mp3">
+      <h3>Edge of breakup</h3>
+      <p class="set">Volume up until the power stage starts to work</p>
+    </article>
+    <article class="demo" data-a="audio/03-pushed-di.mp3" data-b="audio/03-pushed-amp.mp3">
+      <h3>Overdrive into the amp</h3>
+      <p class="set">The 808-style overdrive pushing the amp</p>
+    </article>
+    <article class="demo" data-a="audio/04-spring-di.mp3" data-b="audio/04-spring-amp.mp3">
+      <h3>Spring reverb</h3>
+      <p class="set">The three-spring tank, before the power stage</p>
+    </article>
+    <article class="demo" data-a="audio/05-twomics-di.mp3" data-b="audio/05-twomics-amp.mp3">
+      <h3>Two microphones, wide</h3>
+      <p class="set">Two microphones spread to stereo</p>
+    </article>
+    <article class="demo" data-a="audio/06-f2b-di.mp3" data-b="audio/06-f2b-amp.mp3">
+      <h3>Studio preamp in front</h3>
+      <p class="set">The F-2B-style rack preamp in front of the amp</p>
+    </article>
+  </div>
+</section>
+
+<!-- ============================================================ CIRCUIT -->
+<section id="circuit" class="section">
+  <div class="head">
+    <h2>The signal path</h2>
+    <p>
+      Stages in the order the amp has them. The reverb sits <em>before</em> the
+      power stage, as it does in the amp, so its tail is compressed by the output
+      tubes and coloured by the speaker along with everything else.
+    </p>
+  </div>
+
+  <ol class="chain">
+    <li><span class="n">01</span><h3>Overdrive</h3><p>808-style clipper: op-amp, diode pair and tone control, solved as one network.</p></li>
+    <li><span class="n">02</span><h3>Studio preamp</h3><p>Optional F-2B-style rack preamp, in front of the amp or in place of its preamp.</p></li>
+    <li><span class="n">03</span><h3>12AX7 preamp</h3><p>The first triode stage, with the volume control in the network.</p></li>
+    <li><span class="n">04</span><h3>Tone stack</h3><p>Blackface bass, mid and treble, a passive network where every knob moves the others.</p></li>
+    <li><span class="n">05</span><h3>Spring tank</h3><p>Three springs with their dispersion modelled: every echo is a descending chirp.</p></li>
+    <li><span class="n">06</span><h3>Power stage</h3><p>Push-pull output tubes, output transformer, sag, and a reactive speaker load.</p></li>
+    <li><span class="n">07</span><h3>Cabinet &amp; room</h3><p>Three cabinets, two positionable microphones and a room: stereo from here on.</p></li>
+  </ol>
+</section>
+
+<section class="section split">
+  <div>
+    <h2>Modelled, not captured</h2>
+    <p>
+      Wave Lab uses the nodal DK method: each stage is written down as its circuit,
+      assembled by modified nodal analysis, discretised with the trapezoidal rule,
+      and its nonlinear parts (tubes, diodes, transformer core) solved by Newton's
+      method on every sample.
+    </p>
+    <p>
+      Because it is the circuit, its parts are the controls. Change a cabinet, a
+      microphone's position or the speaker's impedance, and the amp responds the
+      way the real network would, not the way a snapshot of it did.
+    </p>
+  </div>
+  <dl class="stats">
+    <div><dt>0.072 dB</dt><dd>tone stack against ngspice on the same netlist, 20 Hz – 15 kHz</dd></div>
+    <div><dt>−74.8 dB</dt><dd>transient residual of the 12AX7 stage against ngspice</dd></div>
+    <div><dt>2 mics</dt><dd>positioned by dragging them in the room, blended and spread to stereo</dd></div>
+    <div><dt>3 springs</dt><dd>tank with decay, damping and dispersion, on a knob of its own</dd></div>
+  </dl>
+</section>
+
+<figure class="section shot">
+  <img src="img/cab.jpg" loading="lazy" width="3160" height="656"
+       alt="The cabinet room: a speaker cabinet on a wooden floor with microphones A and B in front of it, the live cabinet and mic response curve, and knobs for blend, width, angle, reverb, room, low cut and high cut.">
+  <figcaption>
+    The cabinet room. Drag either microphone across the floor; the curve beside
+    it is the response actually being applied, computed by the same code that
+    runs the audio.
+  </figcaption>
+</figure>
+
+<!-- ============================================================ FORMATS -->
+<section id="formats" class="section">
+  <div class="head">
+    <h2>Formats</h2>
+    <p>One universal installer for Apple Silicon and Intel Macs, macOS 10.15 or later.</p>
+  </div>
+  <table class="formats">
+    <thead><tr><th>Host</th><th>Format</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Logic Pro, GarageBand, MainStage</td><td>Audio Unit</td><td><span class="ok">Ready</span> Passes Apple's <code>auval</code> on both architectures</td></tr>
+      <tr><td>Ableton Live, Cubase, Studio One, Reaper and other VST3 hosts</td><td>VST3</td><td><span class="ok">Ready</span></td></tr>
+      <tr><td>Bitwig, Reaper and other CLAP hosts</td><td>CLAP</td><td><span class="ok">Ready</span></td></tr>
+      <tr><td>No DAW</td><td>Standalone app</td><td><span class="ok">Ready</span> Plays straight from your audio interface</td></tr>
+      <tr><td>Pro Tools</td><td>AAX</td><td><span class="wait">Coming</span> Passes Avid's AAX Validator. Loads in Pro Tools Developer today; retail Pro Tools needs Avid's signing, which is being arranged.</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Insert it on a <b>mono</b> track: guitar in, stereo out. In Logic that's the Mono → Stereo version.</p>
+</section>
+
+<!-- ============================================================ DOWNLOAD -->
+<section id="download" class="section download">
+  <h2>Download</h2>
+  <p>Wave Lab 0.2 for macOS · pre-release · 53 MB</p>
+  <a class="btn" href="https://github.com/SalDevX/OTR/releases/download/v0.2.0/OTR-nodal-DK-0.2.0.pkg">Download the installer (.pkg)</a>
+  <ol class="steps">
+    <li><b>Open it with right-click → Open</b> the first time. The installer isn't notarized by Apple yet, so a double-click is refused; or allow it in System Settings → Privacy &amp; Security.</li>
+    <li>Pick the formats you want. AAX is left unticked: only Pro Tools Developer can load it for now.</li>
+    <li>Restart your DAW and find it under <b>saldev → On The Road Wave Lab 0.2</b>.</li>
+  </ol>
+  <p class="fine">
+    Installing over 0.1 replaces it, and sessions made with 0.1 open in 0.2.
+    <a href="https://github.com/SalDevX/OTR/releases/tag/v0.2.0">Release notes and checksum</a>
+  </p>
+</section>
+
+</main>
+
+<footer class="foot">
+  <span>Wave Lab · On The Road · saldev</span>
+  <span>A pre-release: <a href="https://github.com/SalDevX/OTR/issues">tell us what you hear</a>.</span>
+</footer>
+
+<script src="main.js" defer></script>
+</body>
+</html>
