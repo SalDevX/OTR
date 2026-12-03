@@ -2535,11 +2535,15 @@ static double cb_sc(double d) { return 1.0 + 1.6 * cb_tn(d); }
  * has them, not because the DSP sums them. The mic is therefore placed
  * against one designated driver, which is also what anybody actually does
  * with a 4x12: you mic one speaker, not the cabinet. */
-/* The cabinets as built: width from cab_geom (the DSP's), height and the
-   speaker layout from the real boxes. 12-inch drivers on 34-35 cm centres,
-   which is what keeps their 31 cm frames apart. */
+/* The cabinets as built, for the PICTURE: outside dimensions of the real
+   boxes and 12-inch drivers on 36 cm centres. cab_geom's baffle_w is the
+   DSP's acoustic width and is not this -- drawn at 0.70 / 0.75 m the 2x12
+   and 4x12 had their frame running over the outer speakers. At these sizes
+   every speaker has about 2 cm of cloth between it and the frame. */
 #define CAB_FEET 4.0
-static double cab_h_m(int cab) { return cab == 2 ? 0.75 : (cab == 1 ? 0.46 : 0.44); }
+static double cab_h_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.48 : 0.44); }
+static double cab_w_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.78 : 0.50); }
+#define SPK_DX_M 0.18                  /* speaker centre from the middle    */
 #define SPK_R_M  0.150                 /* a 12-inch frame, radius            */
 
 /* Pixels per metre at the baffle: as close as PPM_MAX, but never so close
@@ -2553,9 +2557,8 @@ static double cb_ppm(int cab)
 
 static void cb_cabbox(int cab, double* cw, double* ch, double* x0, double* y0)
 {
-    CabGeom g; cab_geom(cab, &g);
     const double ppm = cb_ppm(cab);
-    *cw = g.baffle_w * ppm;
+    *cw = cab_w_m(cab) * ppm;
     *ch = cab_h_m(cab) * ppm + CAB_FEET;       /* the body, on its feet */
     *x0 = ROOM_CX - *cw / 2.0;
     *y0 = BAFFLE_Y - *ch;
@@ -2569,9 +2572,9 @@ static int cb_spk(int cab, int i, double* sx, double* sy)
     const double ppm = cb_ppm(cab);
     const double mx = ROOM_CX, my = y0 + (ch - CAB_FEET) / 2;
     if (cab == 0) { *sx = mx; *sy = my; return 1; }
-    if (cab == 1) { *sx = mx + (i ? 0.17 : -0.17) * ppm; *sy = my; return 2; }
-    *sx = mx + ((i & 1) ? 0.175 : -0.175) * ppm;
-    *sy = my + ((i < 2) ? -0.175 : 0.175) * ppm;
+    if (cab == 1) { *sx = mx + (i ? SPK_DX_M : -SPK_DX_M) * ppm; *sy = my; return 2; }
+    *sx = mx + ((i & 1) ? SPK_DX_M : -SPK_DX_M) * ppm;
+    *sy = my + ((i < 2) ? -SPK_DX_M : SPK_DX_M) * ppm;
     return 4;
 }
 

@@ -7,7 +7,7 @@
  * draws what stands there.
  *
  * All vector, all original: generic studio objects, no maker's design or
- * name. The badge says OTR.
+ * name, and no badge.
  *
  * THE MICROPHONES are solids of revolution drawn as stacked rings: every
  * ring of the profile is an ellipse (a circle seen at an angle), painted
@@ -742,34 +742,6 @@ static void rm_cabinet(cairo_t* cr, int cab, double x0, double y0, double cw,
         cairo_set_source_rgba(cr, 1, 0.95, 0.80, 0.45);
         cairo_move_to(cr, gx - 0.6, gy - 0.9); cairo_line_to(cr, gx + gw, gy - 0.9);
         cairo_stroke(cr);
-    }
-
-    /* the badge, a brass plate stamped OTR, in the clear cloth between the
-       speakers: upper left of a 1x12, top centre of a 2x12, the middle of
-       a 4x12 */
-    {
-        const double w = fmax(20.0, fmin(26.0, cw * 0.13)), h = w * 0.36;
-        double bx, by;
-        if (cab == 0)      { bx = gx + 6;             by = gy + 5; }
-        else if (cab == 1) { bx = gx + (gw - w) / 2;  by = gy + 5; }
-        else               { bx = gx + (gw - w) / 2;  by = gy + (gh - h) / 2; }
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.40);
-        rrect(cr, bx + 0.8, by + 1.0, w, h, 1.2); cairo_fill(cr);
-        cairo_pattern_t* pb = cairo_pattern_create_linear(bx, by, bx, by + h);
-        cairo_pattern_add_color_stop_rgb(pb, 0.0, 0.96, 0.85, 0.52);
-        cairo_pattern_add_color_stop_rgb(pb, 0.5, 0.78, 0.62, 0.28);
-        cairo_pattern_add_color_stop_rgb(pb, 1.0, 0.58, 0.44, 0.17);
-        rrect(cr, bx, by, w, h, 1.2);
-        cairo_set_source(cr, pb); cairo_fill(cr); cairo_pattern_destroy(pb);
-        cairo_select_font_face(cr, "serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, h * 0.80);
-        cairo_text_extents_t te; cairo_text_extents(cr, "OTR", &te);
-        const double tx = bx + (w - te.width) / 2 - te.x_bearing;
-        const double ty = by + (h + te.height) / 2 - 0.3;
-        cairo_set_source_rgba(cr, 1, 0.95, 0.78, 0.55);
-        cairo_move_to(cr, tx + 0.4, ty + 0.5); cairo_show_text(cr, "OTR");
-        cairo_set_source_rgb(cr, 0.22, 0.14, 0.04);
-        cairo_move_to(cr, tx, ty); cairo_show_text(cr, "OTR");
     }
 
     /* the 4x12's corner protectors */
