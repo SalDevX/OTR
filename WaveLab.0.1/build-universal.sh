@@ -143,13 +143,25 @@ done
 # ---- skin -----------------------------------------------------------------
 # As in build-au.sh: Contents/Resources, so codesign can seal it.
 say "== skin =="
+# ONLY the files wavelab_gui.c's SKIN_FILE[] names, read from the source so
+# the list cannot drift. skin/ is also the artwork's working folder -- SVG
+# masters, @2x renders, references, _superseded/ -- 114 MB of it, which
+# copied wholesale into four bundles made a 370 MB installer for 8.5 MB of
+# images the panel actually loads.
 if [ -d "$SRC/skin" ]; then
+    SKINS=()
+    while IFS= read -r f; do SKINS+=("$f"); done \
+        < <(grep -oE '"skin/[^"]+"' "$SRC/wavelab_gui.c" | tr -d '"' | sort -u)
+    [ "${#SKINS[@]}" -gt 0 ] || fail "no skin/ paths found in wavelab_gui.c"
+    for f in "${SKINS[@]}"; do
+        [ -f "$SRC/$f" ] || fail "wavelab_gui.c loads $f but it is not in $SRC"
+    done
     for b in "$OUT/assets/"*.component "$OUT/assets/"*.vst3 \
              "$OUT/assets/"*.clap "$OUT/assets/"*.app; do
         mkdir -p "$b/Contents/Resources/skin"
-        cp -R "$SRC/skin/." "$b/Contents/Resources/skin/"
+        for f in "${SKINS[@]}"; do cp "$SRC/$f" "$b/Contents/Resources/skin/"; done
     done
-    echo "  copied into every bundle"
+    echo "  ${#SKINS[@]} files ($(cd "$SRC" && du -ck "${SKINS[@]}" | tail -1 | cut -f1) KB) into every bundle"
 else
     echo "  no $SRC/skin -- the panel will draw its fallback tolex"
 fi

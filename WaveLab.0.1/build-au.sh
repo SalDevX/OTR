@@ -129,12 +129,16 @@ if [ -d "$SRC/skin" ]; then
              "$BUILD/assets/"*.clap "$BUILD/assets/"*.app; do
         [ -d "$b/Contents" ] || continue
         mkdir -p "$b/Contents/Resources/skin"
-        # Contents of skin/, not the directory: `cp -R skin dest/` does not
-        # merge when dest/skin already exists, it nests skin/skin inside it.
-        cp -R "$SRC/skin/." "$b/Contents/Resources/skin/" || fail "skin copy failed"
+        # Only what wavelab_gui.c's SKIN_FILE[] loads: skin/ also holds the
+        # artwork's working files (114 MB of SVG masters, @2x renders and
+        # references). See build-universal.sh.
+        grep -oE '"skin/[^"]+"' "$SRC/wavelab_gui.c" | tr -d '"' | sort -u |
+        while IFS= read -r f; do
+            cp "$SRC/$f" "$b/Contents/Resources/skin/" || fail "skin copy failed: $f"
+        done
         n=$((n + 1))
     done
-    echo "  $(ls "$SRC/skin" | wc -l | tr -d ' ') files into $n bundle(s)"
+    echo "  $(grep -oE '"skin/[^"]+"' "$SRC/wavelab_gui.c" | sort -u | wc -l | tr -d ' ') files into $n bundle(s)"
 else
     echo "  no $SRC/skin -- the panel will draw its fallback tolex"
 fi
