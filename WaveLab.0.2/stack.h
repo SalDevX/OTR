@@ -30,6 +30,24 @@
 #define NODE_W  6          /* volume wiper: the node a caller reads */
 #define ROW_V   7
 
+/* Blackface component values. */
+#define RT_VAL  250e3      /* treble pot   */
+#define RB_VAL  250e3      /* bass pot     */
+#define RM_10K   10e3      /* mid pot, stock               */
+#define RS_VAL  100e3      /* slope resistor */
+#define C1_VAL  250e-12    /* treble cap   */
+#define C2_VAL  100e-9     /* bass cap     */
+#define C3_VAL   47e-9     /* mid cap      */
+
+/* 0.1 additions. The volume pot and mid resistor are the standard blackface
+   parts; the bright cap value is the one usually quoted for a blackface
+   volume pot and is a control port so it can be corrected against the
+   schematic without a rebuild. */
+#define RV_VAL    1e6      /* volume pot                   */
+#define CBR_VAL   120e-12  /* bright cap across its top    */
+#define RLEAK_VAL 1e6      /* what the wiper drives        */
+#define RMFIX_VAL 6.8e3    /* fixed mid resistor           */
+
 #define RM_WIDE   2.5      /* Wide Mid switch: the common 25k modification */
 #define POT_EPS 1e-4       /* a pot never reaches a true zero-ohm end */
 

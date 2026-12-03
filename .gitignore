@@ -48,3 +48,7 @@ build/
 # Built VST3/AU bundles
 *.vst3
 *.component
+
+# Python bytecode from the build/test scripts
+__pycache__/
+*.pyc

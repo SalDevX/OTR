@@ -624,4 +624,150 @@ lv2:port
     lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ;
     lv2:portProperty lv2:integer ;
     rdfs:comment "0 = base rate, 1 = 2x, 2 = 4x for the power stage and its transformer core. amp_pp.h has always said oversampling this stage buys nothing, on the strength of a RESIDUAL comparison that read -9.32 dB identically at 1x, 2x and 4x. That conclusion is wrong and the identical readings were the clue: a null test cannot measure aliasing. Measured with an incommensurate probe, worst alias line, power stage alone: at amp_drive 12 dB it is -91.8 and fine, at 24 dB -82.7, at 36 dB -39.8 which is exactly the figure this bundle calls paper cracking, and at 44 dB -21.7. The pentode is worse than the triode connection at every drive because its sharper knee throws off more high-order content to fold. What the ratios buy, and the returns diminish sharply: at 36 dB, -39.8 base, -65.8 at 2x, -77.9 at 4x; at 44 dB, -21.7, -51.5, -61.5. Cost on the whole plugin: +46% for 2x and +131% for 4x, because this stage alone is 54% of it. 2x is the one to reach for; 4x is there for extremes and still does not reach -67 at 44 dB, where the honest answer is less drive or the TRIODE switch. NOTE this is unlike os_hi: the power stage has reactive state -- the transformer core, the cathode bypass, the speaker -- so oversampling re-discretises those too and the harmonics move by up to 0.27 dB. The oversampled answer is the more accurate one, but it is not identical, which os_hi's is."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 90 ; lv2:symbol "amp_sag" ; lv2:name "Sag" ;
+    lv2:default 0.0 ; lv2:minimum -50.0 ; lv2:maximum 150.0 ;
+    rdfs:comment "How hard B+ collapses under load. It multiplies the supply resistance amp_rht already describes, by 20 raised to (sag/100): 0 is exactly that resistance and is bit-identical to having no sag control at all, +100 is twenty times it, +150 is ninety times (11.6k, verified stable with zero non-convergences), and negative values stiffen the supply toward a solid-state rectifier. The scale is exponential because the effect is not: measured droop on a constant burst with the amp driven is -0.23 dB at the stock 130 ohm, still only -0.55 dB at 1k, and -1.24 dB at 2k -- a linear percentage spends nearly all its travel doing nothing, which is why the first version of this control was rebuilt. It scales rht rather than replacing it because the two dimensions of sag are the same component: depth is the volts lost across it, and recovery is rht times cht, so one knob moves both the way the circuit does. Raising it also LOWERS B+, which is the trade a rectifier choice really is -- a saggier amp is a quieter, browner one, not just a springier one."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 91 ; lv2:symbol "amp_lleak" ; lv2:name "OT Leakage (mH)" ;
+    lv2:default 20.0 ; lv2:minimum 0.0 ; lv2:maximum 200.0 ;
+    units:unit <urn:saldev:unit_mh> ;
+    rdfs:comment "Output transformer leakage inductance, plate to plate, in series with the reflected load -- which is what makes it a low-pass and gives the OT an upper bandwidth at all. Zero removes it and restores the topology this plugin had before 2026-08-16, bit for bit, so the A/B is honest. It matters because without it the model response peaked at 20 kHz and was still climbing, which no physical amplifier does. Note it resonates against amp_cw: 50 mH into 300 pF put a peak at 12 kHz and made 8 kHz worse, so large values of both together are not a free brightness cut."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 92 ; lv2:symbol "amp_cw" ; lv2:name "OT Winding C (pF)" ;
+    lv2:default 150.0 ; lv2:minimum 0.0 ; lv2:maximum 5000.0 ;
+    units:unit <urn:saldev:unit_pf> ;
+    rdfs:comment "The output transformer winding's effective shunt capacitance, across the primary. With amp_lleak it forms the resonance every real OT has; on its own it is a gentle top cut working against the reflected load. Kept small by default so the resonance sits above the audio band and the roll-off stays monotonic."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 93 ; lv2:symbol "grid_c" ; lv2:name "Next Grid C (pF)" ;
+    lv2:default 15.0 ; lv2:minimum 0.0 ; lv2:maximum 1000.0 ;
+    units:unit <urn:saldev:unit_pf> ;
+    rdfs:comment "Capacitance at the volume wiper, which IS the following tube grid: Miller Cgp(1+A) is around 100 pF on a 12AX7 gain stage, plus Cgk and wiring. Fed from a 1M pot whose source impedance reaches roughly 250k at mid rotation, it is a low-pass in the low kHz and the only thing that turns this network treble rise over. Zero restores the old behaviour, where the response never turned over at all. This is the largest single term in how bright the plugin sounds: 150 pF moves the tone stack peak from 20 kHz to 5 kHz, which measured well and was judged MUFFLED on a real rig. It ships at 15 pF, chosen by ear against a real Peavey cabinet with the cab sim off -- physically that is below a 12AX7 grid's own Miller capacitance, and the justification is that a real speaker is doing the rest of the filtering downstream. Turn it up if you are monitoring anywhere the cab sim or a real cab is not."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 94 ; lv2:symbol "diode_type" ; lv2:name "Clipping Diodes" ;
+        lv2:scalePoint [ rdfs:label "Custom (use Is/n)" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Si 1N4148 (stock)" ; rdf:value 1 ] ;
+        lv2:scalePoint [ rdfs:label "Si 1N4148 x2 series" ; rdf:value 2 ] ;
+        lv2:scalePoint [ rdfs:label "Ge 1N34A" ; rdf:value 3 ] ;
+        lv2:scalePoint [ rdfs:label "Schottky 1N5817" ; rdf:value 4 ] ;
+        lv2:scalePoint [ rdfs:label "LED red" ; rdf:value 5 ] ;
+        lv2:scalePoint [ rdfs:label "LED green" ; rdf:value 6 ] ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 6.0 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "Which pair sits across the feedback resistor. 0 leaves the dis_na and dn ports in charge and is bit-identical to not having this control; every other setting overrides both with a published SPICE model, so Is and n move together as they do in a real device rather than independently. 1 is the stock TS-808 pair and is the same numbers 0 defaults to. 2 is two in series per leg, the usual headroom mod, done as twice the emission coefficient because that is what a series pair is. Germanium and Schottky clip lower and softer, LEDs much higher and harder. Note this changes LEVEL as well as character -- a higher forward voltage means the diodes intervene later, so the stage gets louder and cleaner, and comparing two settings without matching level compares loudness."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 95 ; lv2:symbol "diode_vt" ; lv2:name "Diode Vt (mV)" ;
+    lv2:default 25.85 ; lv2:minimum 5.0 ; lv2:maximum 60.0 ;
+    units:unit <urn:saldev:unit_v> ;
+    rdfs:comment "The diode thermal voltage kT/q, which together with the emission coefficient sets the knee: vth = n * Vt. Nominal is 25.85 mV at 25 C and it moves about 0.086 mV per kelvin, so the first millivolt either side really is temperature -- a cold amp against a hot one. Past that it stops being a temperature and becomes a knee-shape control, which is the useful part of having it on a port. The direction is the opposite of the obvious one, and is measured: LARGER Vt gives MORE distortion and MORE aliasing, because it raises the voltage the diode needs to conduct, so the stage swings further before it clamps and clips harder once it does. Probe 3100 Hz at drive 1.0, alias and H3: 10 mV gives -80.6 and -32.5, nominal gives -74.0 and -26.8, 50 mV gives -69.9 and -23.9. It applies whatever the diode set is, so it shapes a chosen device rather than replacing it. Note the default is not bit-identical to the old compile-time constant -- a float port cannot hold 0.02585 exactly -- but the residual against the old constant measures -150 dB, which is numerically nothing."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 96 ; lv2:symbol "mic_b_dist" ; lv2:name "Mic B Distance (cm)" ;
+    lv2:default 15.0 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
+    units:unit units:cm ;
+    rdfs:comment "How far the second microphone sits from the baffle. Its DIFFERENCE from the first mic's distance is what matters: the extra path is a delay, and the delay is what combs the two together. That comb is the upper-mid scoop every commercial multi-mic IR has and a single close mic does not."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 97 ; lv2:symbol "mic_b_axis" ; lv2:name "Mic B Off Centre (cm)" ;
+    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
+    units:unit units:cm ;
+    rdfs:comment "Lateral offset of the second mic from the cone centre. Off the cone the driver beams less and the capture is darker, which is exactly why engineers put the second mic there rather than beside the first."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 98 ; lv2:symbol "mic_b_type" ; lv2:name "Mic B" ;
+        lv2:scalePoint [ rdfs:label "Dynamic" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Ribbon" ; rdf:value 1 ] ;
+        lv2:scalePoint [ rdfs:label "Condenser" ; rdf:value 2 ] ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 2.0 ;
+    lv2:portProperty lv2:integer ;
+    rdfs:comment "The second capsule. Defaults to a ribbon because a bright close dynamic paired with a darker ribbon further back is the standard pairing this is modelled on."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 99 ; lv2:symbol "mic_blend" ; lv2:name "Mic Blend" ;
+    lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "How much of the second microphone is in the sum. 0 is one mic and is bit-identical to not having this at all; 1 is mic B alone. The interesting settings are in the middle, where the two paths comb and put a broad scoop in the upper mids. Measured, one mic on axis sits 4-7 dB hotter than every mix in the Origin Effects library across 600 Hz to 4 kHz -- this is the mechanism that closes that gap, and it closes it the way the real recordings do rather than with an EQ curve."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 100 ; lv2:symbol "cab_predelay" ; lv2:name "Room Pre-Delay (ms)" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 50.0 ;
+    units:unit units:ms ;
+    rdfs:comment "How long the room waits before it arrives. It delays the reflections and the diffuse tail ONLY -- the direct sound is untouched, because delaying that would add latency and change nothing you can hear. Widening the gap between the direct sound and the space behind it is the whole mechanism by which a room reads as large, so this is the control that makes the cabinet sound like it is standing somewhere rather than pressed against the microphone. 0 is the geometry's own path lengths, which is what it did before this existed."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 101 ; lv2:symbol "cab_makeup" ; lv2:name "Cab Makeup (dB)" ;
+    lv2:default 0.0 ; lv2:minimum -24.0 ; lv2:maximum 24.0 ;
+    units:unit units:db ;
+    rdfs:comment "Output trim on the cabinet stage. Note it is a convenience, not a compensation: measured on a broadband signal the cabinet is roughly level neutral, coming out 1.2 dB LOUDER than bypass rather than quieter, because what it takes off the top it gives back in the low end and the room. Use it to match levels when switching the cabinet in and out."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 102 ; lv2:symbol "cab_wood" ; lv2:name "Panel Resonance" ;
+    lv2:default 0.35 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "How much the box itself rings. A guitar cabinet is a plywood box and its panels flex; those modes store energy and hand it back slightly late, and that is most of what people mean when they call a cabinet wooden rather than a driver on a baffle. Three modes at 96, 158 and 237 Hz, which is where 12-18 mm ply on a panel that size actually sits. Because the response is realised as minimum phase these are not EQ bumps -- a magnitude peak becomes a real ringing decay in the impulse response, which is the audible part. A closed back is stiffer and better braced so it gets 70 percent of what an open back does. The model had box alignment and baffle step and no panel modes at all before this, so the character was simply missing."
+] , [
+    a lv2:AudioPort , lv2:OutputPort ;
+    lv2:index 103 ; lv2:symbol "out_r" ; lv2:name "Out R" ;
+    rdfs:comment "Right output. The plugin is one in, two out: the amplifier and every stage before the cabinet are mono, because a real amplifier is one circuit producing one signal, and the stereo appears exactly where it does on a real session -- at the microphones. With the cabinet switched off both outputs carry the same thing."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 104 ; lv2:symbol "mic_width" ; lv2:name "Mic Width" ;
+    lv2:default 0.6 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "How far apart the two microphones are panned. It does NOT simply pan one mic left and the other right: each output is its own coherent blend of the pair, weighted apart as width rises -- left toward mic A, right toward mic B -- so the path-length comb stays inside each channel where it belongs. At 0 both channels use the fitted mic_blend and are identical, which is the mono voicing the cabinet curves were fitted against and is bit-identical to the mono build. At 1 the left is mic A alone and the right is mic B alone. Summing to mono at high width will not give you the width-0 tone, because two microphones in different places genuinely do not sum to either of them -- that is a property of real multi-miking, not of this model."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 105 ; lv2:symbol "f2b_on" ; lv2:name "Studio Preamp" ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The Alembic F-2B in front of the amp: two 12AX7 halves either side of a Fender tone stack, with the volume pot inside that stack and a master on the way out. Its front end IS a blackface Fender preamp in a rack, which is why it sits in front of so many amplifiers. Off costs nothing at all, which is how it ships -- two triodes and a stack make it the most expensive thing here after the power stage."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 106 ; lv2:symbol "f2b_mode" ; lv2:name "Preamp Routing" ;
+        lv2:scalePoint [ rdfs:label "In front of amp" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Instead of amp preamp" ; rdf:value 1 ] ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "IN FRONT drives the amp's own preamp with it, which is what patching one into an input actually does -- two Fender preamps in series with the second being pushed. INSTEAD OF takes the amp's V1a and tone stack out of the way and lets the F-2B feed the power stage directly, which is the studio use: a clean controlled front end into a power amp and a speaker. The pedal is unaffected either way; a Tube Screamer is not part of the amp's preamp."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 107 ; lv2:symbol "f2b_drive" ; lv2:name "Preamp Drive (dB)" ;
+    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 30.0 ;
+    units:unit units:db ;
+    rdfs:comment "How hard the first 12AX7 is pushed. This is a real triode with grid conduction, so leaning on it makes the grid conduct, charges the coupling cap and ducks the gain for a few tens of milliseconds -- blocking distortion, the same behaviour the amp's own V1a has."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 108 ; lv2:symbol "f2b_bass" ; lv2:name "Preamp Bass" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Bass, on the F-2B's own tone stack. The same blackface FMV network the amp uses, with a mid POT rather than the Deluxe's fixed resistor."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 109 ; lv2:symbol "f2b_mid" ; lv2:name "Preamp Middle" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Middle, on the F-2B's own tone stack."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 110 ; lv2:symbol "f2b_treble" ; lv2:name "Preamp Treble" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Treble, on the F-2B's own tone stack."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 111 ; lv2:symbol "f2b_volume" ; lv2:name "Preamp Volume" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The volume pot, which sits INSIDE the tone stack rather than after it -- so it loads the network, and the bright cap across its top does progressively more as it comes down. That interaction is the reason it is modelled in the network at all."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 112 ; lv2:symbol "f2b_bright" ; lv2:name "Preamp Bright" ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The bright cap across the top of the volume pot. It does almost nothing at full volume and a great deal at low, which is the whole point of it."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 113 ; lv2:symbol "f2b_master" ; lv2:name "Preamp Master (dB)" ;
+    lv2:default 0.0 ; lv2:minimum -40.0 ; lv2:maximum 12.0 ;
+    units:unit units:db ;
+    rdfs:comment "What leaves the F-2B. With INSTEAD OF selected this is what drives the power stage, so it is the control that decides how hard the output tubes work."
 ] .

@@ -106,5 +106,14 @@ static const PortDef PORTS[] = {
     {102, "cab_wood", 'C', 0.350000f },
     {103, "out_r", 'A', 0.000000f },
     {104, "mic_width", 'C', 0.600000f },
+    {105, "f2b_on", 'C', 0.000000f },
+    {106, "f2b_mode", 'C', 0.000000f },
+    {107, "f2b_drive", 'C', 0.000000f },
+    {108, "f2b_bass", 'C', 0.500000f },
+    {109, "f2b_mid", 'C', 0.500000f },
+    {110, "f2b_treble", 'C', 0.500000f },
+    {111, "f2b_volume", 'C', 0.500000f },
+    {112, "f2b_bright", 'C', 0.000000f },
+    {113, "f2b_master", 'C', 0.000000f },
 };
 #define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))

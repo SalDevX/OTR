@@ -730,4 +730,56 @@ lv2:port
     lv2:index 104 ; lv2:symbol "mic_width" ; lv2:name "Mic Width" ;
     lv2:default 0.6 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "How far apart the two microphones are panned. It does NOT simply pan one mic left and the other right: each output is its own coherent blend of the pair, weighted apart as width rises -- left toward mic A, right toward mic B -- so the path-length comb stays inside each channel where it belongs. At 0 both channels use the fitted mic_blend and are identical, which is the mono voicing the cabinet curves were fitted against and is bit-identical to the mono build. At 1 the left is mic A alone and the right is mic B alone. Summing to mono at high width will not give you the width-0 tone, because two microphones in different places genuinely do not sum to either of them -- that is a property of real multi-miking, not of this model."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 105 ; lv2:symbol "f2b_on" ; lv2:name "Studio Preamp" ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The Alembic F-2B in front of the amp: two 12AX7 halves either side of a Fender tone stack, with the volume pot inside that stack and a master on the way out. Its front end IS a blackface Fender preamp in a rack, which is why it sits in front of so many amplifiers. Off costs nothing at all, which is how it ships -- two triodes and a stack make it the most expensive thing here after the power stage."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 106 ; lv2:symbol "f2b_mode" ; lv2:name "Preamp Routing" ;
+        lv2:scalePoint [ rdfs:label "In front of amp" ; rdf:value 0 ] ;
+        lv2:scalePoint [ rdfs:label "Instead of amp preamp" ; rdf:value 1 ] ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "IN FRONT drives the amp's own preamp with it, which is what patching one into an input actually does -- two Fender preamps in series with the second being pushed. INSTEAD OF takes the amp's V1a and tone stack out of the way and lets the F-2B feed the power stage directly, which is the studio use: a clean controlled front end into a power amp and a speaker. The pedal is unaffected either way; a Tube Screamer is not part of the amp's preamp."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 107 ; lv2:symbol "f2b_drive" ; lv2:name "Preamp Drive (dB)" ;
+    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 30.0 ;
+    units:unit units:db ;
+    rdfs:comment "How hard the first 12AX7 is pushed. This is a real triode with grid conduction, so leaning on it makes the grid conduct, charges the coupling cap and ducks the gain for a few tens of milliseconds -- blocking distortion, the same behaviour the amp's own V1a has."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 108 ; lv2:symbol "f2b_bass" ; lv2:name "Preamp Bass" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Bass, on the F-2B's own tone stack. The same blackface FMV network the amp uses, with a mid POT rather than the Deluxe's fixed resistor."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 109 ; lv2:symbol "f2b_mid" ; lv2:name "Preamp Middle" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Middle, on the F-2B's own tone stack."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 110 ; lv2:symbol "f2b_treble" ; lv2:name "Preamp Treble" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "Treble, on the F-2B's own tone stack."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 111 ; lv2:symbol "f2b_volume" ; lv2:name "Preamp Volume" ;
+    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The volume pot, which sits INSIDE the tone stack rather than after it -- so it loads the network, and the bright cap across its top does progressively more as it comes down. That interaction is the reason it is modelled in the network at all."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 112 ; lv2:symbol "f2b_bright" ; lv2:name "Preamp Bright" ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The bright cap across the top of the volume pot. It does almost nothing at full volume and a great deal at low, which is the whole point of it."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 113 ; lv2:symbol "f2b_master" ; lv2:name "Preamp Master (dB)" ;
+    lv2:default 0.0 ; lv2:minimum -40.0 ; lv2:maximum 12.0 ;
+    units:unit units:db ;
+    rdfs:comment "What leaves the F-2B. With INSTEAD OF selected this is what drives the power stage, so it is the control that decides how hard the output tubes work."
 ] .

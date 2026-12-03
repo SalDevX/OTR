@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 101 parameters, of which 5 are read-only readouts.
+ * 110 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom), out_r (audio).
  */
 typedef struct {
@@ -27,6 +27,7 @@ static const char* const LBL_mic_type[] = { "Dynamic", "Ribbon", "Condenser" };
 static const char* const LBL_amp_os[] = { "Base rate", "2x", "4x" };
 static const char* const LBL_diode_type[] = { "Custom (use Is/n)", "Si 1N4148 (stock)", "Si 1N4148 x2 series", "Ge 1N34A", "Schottky 1N5817", "LED red", "LED green" };
 static const char* const LBL_mic_b_type[] = { "Dynamic", "Ribbon", "Condenser" };
+static const char* const LBL_f2b_mode[] = { "In front of amp", "Instead of amp preamp" };
 
 static const OtrParam OTR_PARAMS[] = {
     { 0x396F1A43u,   2, "treble", "Treble", "Tone Stack",
@@ -332,6 +333,33 @@ static const OtrParam OTR_PARAMS[] = {
     { 0x88F74197u, 104, "mic_width", "Mic Width", "Cabinet/Mic",
       0, 1, 0.6, CLAP_PARAM_IS_AUTOMATABLE,
       "", NULL, 0 },
+    { 0x48DFB83Bu, 105, "f2b_on", "Studio Preamp", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
+      "", NULL, 0 },
+    { 0x2DA035A9u, 106, "f2b_mode", "Preamp Routing", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM,
+      "", LBL_f2b_mode, 2 },
+    { 0x0B6AB1A6u, 107, "f2b_drive", "Preamp Drive (dB)", "",
+      -20, 30, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "dB", NULL, 0 },
+    { 0x4AF11629u, 108, "f2b_bass", "Preamp Bass", "",
+      0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0xEA41F148u, 109, "f2b_mid", "Preamp Middle", "",
+      0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0xB2F80BECu, 110, "f2b_treble", "Preamp Treble", "",
+      0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0x0A268CE4u, 111, "f2b_volume", "Preamp Volume", "",
+      0, 1, 0.5, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0x9EC1F0E2u, 112, "f2b_bright", "Preamp Bright", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
+      "", NULL, 0 },
+    { 0x492EFDA0u, 113, "f2b_master", "Preamp Master (dB)", "",
+      -40, 12, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "dB", NULL, 0 },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

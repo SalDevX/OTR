@@ -588,7 +588,7 @@ static const Ctl CTLS[] = {
    host's values never arrive. That is exactly what happened when the cab
    gained ports 96..104: the panel drew "-nan" and "1.6e-28" for Wood and
    Width, which looked like a rendering bug and was a buffer overrun. */
-#define N_PORTS 105  /* 0..104: ..., mic B, room pre-delay, wood, width */
+#define N_PORTS 114  /* 0..113: ..., the F-2B studio preamp */
 #define N_UIV   2
 
 #define NCOLS 7

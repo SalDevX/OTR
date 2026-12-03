@@ -19,6 +19,7 @@
 #include <lv2/urid/urid.h>
 #include "stack.h"
 #include "ts.h"
+#include "f2b.h"
 #include "amp_pp.h"
 #include "pre.h"
 #include "fir.h"
@@ -87,23 +88,6 @@
  * It is a control port because it is a lumped stand-in, not a coupled solve.
  */
 
-/* Blackface component values. */
-#define RT_VAL  250e3      /* treble pot   */
-#define RB_VAL  250e3      /* bass pot     */
-#define RM_10K   10e3      /* mid pot, stock               */
-#define RS_VAL  100e3      /* slope resistor */
-#define C1_VAL  250e-12    /* treble cap   */
-#define C2_VAL  100e-9     /* bass cap     */
-#define C3_VAL   47e-9     /* mid cap      */
-
-/* 0.1 additions. The volume pot and mid resistor are the standard blackface
-   parts; the bright cap value is the one usually quoted for a blackface
-   volume pot and is a control port so it can be corrected against the
-   schematic without a rebuild. */
-#define RV_VAL    1e6      /* volume pot                   */
-#define CBR_VAL   120e-12  /* bright cap across its top    */
-#define RLEAK_VAL 1e6      /* what the wiper drives        */
-#define RMFIX_VAL 6.8e3    /* fixed mid resistor           */
 
 
 /* Every component in both networks is a control port. The values below are
@@ -218,6 +202,16 @@
 #define P_CAB_WOOD   102    /* panel resonance amount                     */
 #define P_OUT_R      103    /* right output: the plugin is 1-in 2-out now */
 #define P_MIC_WIDTH  104    /* how far apart the two mics are panned      */
+/* ---- the studio preamp, an Alembic F-2B in front of the amp ---------- */
+#define P_F2B_ON     105
+#define P_F2B_MODE   106    /* 0 = in front of the amp, 1 = instead of it  */
+#define P_F2B_DRIVE  107
+#define P_F2B_BASS   108
+#define P_F2B_MID    109
+#define P_F2B_TREB   110
+#define P_F2B_VOL    111
+#define P_F2B_BRIGHT 112
+#define P_F2B_MASTER 113
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -243,6 +237,9 @@ typedef struct {
     const float* cab_makeup;
     const float* cab_wood;
     const float* mic_width;
+    const float* f2b_on;    const float* f2b_mode;  const float* f2b_drive;
+    const float* f2b_bass;  const float* f2b_mid;   const float* f2b_treb;
+    const float* f2b_vol;   const float* f2b_bright;const float* f2b_master;
     float*       out_r;
     const float* amp_sag;
     const float* amp_lleak;
@@ -310,6 +307,14 @@ typedef struct {
     int     up2_pos, dn2_pos;
 
     Stack  stk;            /* the tone stack, its own type since 2026-08-17 */
+    /* The studio preamp and its own 2x region. It sits ahead of everything,
+       so it cannot share the clipper's region -- that one is downstream. */
+    F2B    f2b;
+    float  last_f2b[8];
+    int    f2b_primed;
+    double f2b_up[OTR_PH2];
+    double f2b_dn[OTR_NTAP2];
+    int    f2b_up_pos, f2b_dn_pos;
 
     float  last_t, last_b, last_m, last_mp, last_vol;
     int    primed;
@@ -519,6 +524,7 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     }
     p->fs = rate;
     stack_init(&p->stk, rate);   /* memsets, so it goes FIRST */
+    f2b_init(&p->f2b, rate * OTR_OS2);   /* it runs in its own 2x region */
     p->stk.p = (StackParts){ RT_VAL, RB_VAL, RM_10K, RS_VAL, C1_VAL, C2_VAL, C3_VAL,
                           RV_VAL, CBR_VAL, RLEAK_VAL, RMFIX_VAL, 0, 1 };
         stack_rebuild(&p->stk, 0.5, 0.5, 0.5, 0, 0.7);
@@ -689,6 +695,15 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_CAB_MAKEUP: p->cab_makeup   = (const float*)data; break;
         case P_CAB_WOOD:   p->cab_wood     = (const float*)data; break;
         case P_MIC_WIDTH:  p->mic_width    = (const float*)data; break;
+        case P_F2B_ON:     p->f2b_on     = (const float*)data; break;
+        case P_F2B_MODE:   p->f2b_mode   = (const float*)data; break;
+        case P_F2B_DRIVE:  p->f2b_drive  = (const float*)data; break;
+        case P_F2B_BASS:   p->f2b_bass   = (const float*)data; break;
+        case P_F2B_MID:    p->f2b_mid    = (const float*)data; break;
+        case P_F2B_TREB:   p->f2b_treb   = (const float*)data; break;
+        case P_F2B_VOL:    p->f2b_vol    = (const float*)data; break;
+        case P_F2B_BRIGHT: p->f2b_bright = (const float*)data; break;
+        case P_F2B_MASTER: p->f2b_master = (const float*)data; break;
         case P_OUT_R:      p->out_r        = (float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
@@ -712,6 +727,10 @@ static void activate(LV2_Handle h)
     OTR* p = (OTR*)h;
     memset(p->stk.x, 0, sizeof p->stk.x);
     memset(p->stk.w, 0, sizeof p->stk.w);
+    f2b_reset(&p->f2b);
+    memset(p->f2b_up, 0, sizeof p->f2b_up);
+    memset(p->f2b_dn, 0, sizeof p->f2b_dn);
+    p->f2b_up_pos = p->f2b_dn_pos = 0;
     memset(p->up_hist, 0, sizeof p->up_hist);
     memset(p->dn_hist, 0, sizeof p->dn_hist);
     p->up_pos = p->dn_pos = 0;
@@ -1046,6 +1065,37 @@ static void run(LV2_Handle h, uint32_t n)
         if (!p->amp_primed) amp_settle(p);
     }
 
+    /* ---- the studio preamp ------------------------------------------ */
+    const int f2b_on = (p->f2b_on && *p->f2b_on > 0.5f);
+    /* 1 = INSTEAD OF: the F-2B replaces the amp's own preamp and drives the
+       power stage directly, which is the studio use. 0 = IN FRONT, two
+       Fender preamps in series, which is what patching one into an input
+       actually does. */
+    const int f2b_inst = (p->f2b_mode && *p->f2b_mode > 0.5f);
+    {
+        const float fp[8] = {
+            p->f2b_drive  ? *p->f2b_drive  : 0.0f,
+            p->f2b_bass   ? *p->f2b_bass   : 0.5f,
+            p->f2b_mid    ? *p->f2b_mid    : 0.5f,
+            p->f2b_treb   ? *p->f2b_treb   : 0.5f,
+            p->f2b_vol    ? *p->f2b_vol    : 0.5f,
+            (p->f2b_bright && *p->f2b_bright > 0.5f) ? 1.0f : 0.0f,
+            p->f2b_master ? *p->f2b_master : 0.0f,
+            0.0f
+        };
+        if (memcmp(fp, p->last_f2b, sizeof fp) != 0 || !p->f2b_primed) {
+            memcpy(p->last_f2b, fp, sizeof fp);
+            f2b_set(&p->f2b, fp[3], fp[1], fp[2], fp[4],
+                    fp[5] > 0.5f, fp[0], fp[6]);
+            if (!p->f2b_primed) {
+                /* Both triodes bias through their cathode networks and start
+                   nowhere near where they settle. 0.5 s, as pre_settle uses. */
+                f2b_settle(&p->f2b, 0.5);
+                p->f2b_primed = 1;
+            }
+        }
+    }
+
     /* ---- cabinet, microphone and room ------------------------------
      * The IR is rebuilt only when a control actually moves. That costs a
      * pair of 4096-point FFTs, which is far too much to do every block but
@@ -1246,11 +1296,49 @@ static void run(LV2_Handle h, uint32_t n)
            would be pure overhead. Measured -- forcing the split in that case
            cost 5.361 ms against 4.876 merged. Region B exists only for the
            case the ratios genuinely differ. */
+        /* ---- region F: the studio preamp, ahead of everything ---------
+         *
+         * Its own region and not the clipper's, because the clipper is
+         * DOWNSTREAM: region A is entered after this and cannot contain it.
+         * 2x, on the same measurement that puts the amp's V1a there -- it is
+         * the same 12AX7, and that device measures -154 dB of fold-back at 2x
+         * at drive 1.0. Two triodes and a stack, so it is the most expensive
+         * thing in the plugin after the power stage; it costs nothing at all
+         * when the switch is off, which is how it ships. */
+        if (f2b_on) {
+            p->f2b_up[p->f2b_up_pos] = src;
+            if (++p->f2b_up_pos == OTR_PH2) p->f2b_up_pos = 0;
+            for (int ph = 0; ph < OTR_OS2; ++ph) {
+                double acc = 0.0;
+                int idx = p->f2b_up_pos;
+                for (int k = 0; k < OTR_PH2; ++k) {
+                    idx = (idx == 0) ? OTR_PH2 - 1 : idx - 1;
+                    acc += otr_fir2[k * OTR_OS2 + ph] * p->f2b_up[idx];
+                }
+                p->f2b_dn[p->f2b_dn_pos] = f2b_step(&p->f2b, acc * OTR_OS2);
+                if (++p->f2b_dn_pos == OTR_NTAP2) p->f2b_dn_pos = 0;
+            }
+            double acc = 0.0;
+            int idx = p->f2b_dn_pos;
+            for (int k = 0; k < OTR_NTAP2; ++k) {
+                idx = (idx == 0) ? OTR_NTAP2 - 1 : idx - 1;
+                acc += otr_fir2[k] * p->f2b_dn[idx];
+            }
+            src = acc;
+        }
+
         const int pre4 = (pre_on && pre_ov);    /* triode rides region A */
         const int pre2 = (pre_on && !pre_ov);   /* triode gets region B  */
+        /* INSTEAD OF takes out the amp's PREAMP -- its V1a and its tone
+           stack -- and lets the F-2B drive the power stage. It does NOT take
+           out the pedal: a Tube Screamer is a pedal, not part of the amp's
+           preamp, and it goes on working in front of whichever preamp is
+           doing the work. Leaving the amp's stack in would be two tone
+           stacks in series, which is not what the switch says. */
+        const int amp_pre = !(f2b_on && f2b_inst);
 
         /* ---- region A: OTR_OS (4x) -- clipper, and the triode if 4x ---- */
-        if (clip || pre4) {
+        if (clip || (pre4 && amp_pre)) {
             const int osA = p->osA, ntA = p->ntapA;
             const double* fk = p->firA;
             p->up_hist[p->up_pos] = src;
@@ -1266,7 +1354,7 @@ static void run(LV2_Handle h, uint32_t n)
                 /* interpolation gain is the ratio, for a unity-sum prototype */
                 double y = acc * osA;
                 if (clip) y = ts_step(&p->ts, y);
-                if (pre4) y = pre_step(&p->pre, y * pre_in) * pre_out;
+                if (pre4 && amp_pre) y = pre_step(&p->pre, y * pre_in) * pre_out;
                 p->dn_hist[p->dn_pos] = y;
                 if (++p->dn_pos == ntA) p->dn_pos = 0;
             }
@@ -1296,7 +1384,7 @@ static void run(LV2_Handle h, uint32_t n)
          * this stage is capable of. The switch therefore picks the ratio
          * rather than the code picking it: OFF = 2x and cheap, ON = 4x and
          * clean under everything. */
-        if (pre2) {
+        if (pre2 && amp_pre) {
             p->up2_hist[p->up2_pos] = src;
             if (++p->up2_pos == OTR_PH2) p->up2_pos = 0;
 
@@ -1326,7 +1414,7 @@ static void run(LV2_Handle h, uint32_t n)
            cheap option is now 2x, which is 90 dB better there. */
 
         /* the wiper, not the stack output: the pot is in the network */
-        double y = stack_step(&p->stk, src) * g;
+        double y = amp_pre ? stack_step(&p->stk, src) * g : src * g;
         if (amp_on) {
             if (amp_ov) {
                 /* region C: the power stage at 2x */
