@@ -11,9 +11,11 @@
  *
  *   AAX                                   CLAP (wavelab_clap.c)
  *   ------------------------------------  ---------------------------------------
- *   one Effect, two components:           one plug-in, mono in / mono out
- *     WlbM  mono   -> mono
- *     WlbS  mono   -> stereo              (the mono output, copied to both sides)
+ *   one Effect, two components:           one plug-in, mono in, mono or stereo out
+ *     WlbM  mono   -> mono                one output channel: the CLAP makes its
+ *                                         own mono mix (0.2: the fitted blend)
+ *     WlbS  mono   -> stereo              both channels of a stereo CLAP; a mono
+ *                                         CLAP's one channel, copied to both
  *   AAX_CParameter "p<id in hex>"         clap.params, one per writable param
  *   Master Bypass                         input copied to output, CLAP not run
  *   native process proc                   clap_plugin.process
@@ -128,6 +130,18 @@ void entry_init_once()
     std::call_once(once, [] { otr_entry_init(nullptr); });
 }
 
+/* The plug-in's full name, from the CLAP descriptor: the one place every
+   format takes it from, so Pro Tools says what Logic says. */
+const char* clap_name()
+{
+    entry_init_once();
+    auto* fac = static_cast<const clap_plugin_factory_t*>(
+        otr_entry_get_factory(CLAP_PLUGIN_FACTORY_ID));
+    const clap_plugin_descriptor_t* d =
+        fac ? fac->get_plugin_descriptor(fac, 0) : nullptr;
+    return d && d->name && *d->name ? d->name : "On The Road Wave Lab";
+}
+
 class OtrGUI;
 
 /* ===================================================================== */
@@ -178,6 +192,7 @@ private:
     const clap_plugin_t*        plug_   = nullptr;
     const clap_plugin_params_t* params_ = nullptr;
     const clap_plugin_gui_t*    gui_    = nullptr;
+    int                         clapOutChannels_ = 1;   /* main output port */
     OtrGUI*                     guiOwner_ = nullptr;
     bool                        active_  = false;
     bool                        started_ = false;   /* audio thread only */
@@ -363,6 +378,12 @@ AAX_Result OtrAAX::EffectInit()
         plug_->get_extension(plug_, CLAP_EXT_PARAMS));
     gui_ = static_cast<const clap_plugin_gui_t*>(
         plug_->get_extension(plug_, CLAP_EXT_GUI));
+    if (auto* ap = static_cast<const clap_plugin_audio_ports_t*>(
+            plug_->get_extension(plug_, CLAP_EXT_AUDIO_PORTS))) {
+        clap_audio_port_info_t pi;
+        if (ap->count(plug_, false) > 0 && ap->get(plug_, 0, false, &pi))
+            clapOutChannels_ = std::max(1, std::min(2, (int)pi.channel_count));
+    }
 
     /* Master Bypass: the AAX convention, and what CanBypass refers to. */
     {
@@ -603,19 +624,25 @@ void OtrAAX::render(const float* in, float* const* outs, int nOut, int32_t frame
         [](const clap_input_events_t*, uint32_t) -> const clap_event_header_t* { return nullptr; },
     };
 
+    /* As many output channels as both sides have: a stereo CLAP in the
+       mono -> stereo component gets two, and in mono -> mono gets one (the
+       plug-in then makes its own mono mix); a mono CLAP always gets one,
+       copied to the other side below. */
+    const int nc = std::min(nOut, clapOutChannels_);
+
     for (int32_t off = 0; off < frames; off += (int32_t)kMaxBlock) {
         const uint32_t n = (uint32_t)std::min<int32_t>(frames - off, (int32_t)kMaxBlock);
         float* src = const_cast<float*>(in + off);
-        float* dst = outs[0] + off;
+        float* dst[2] = { outs[0] + off, nc > 1 ? outs[1] + off : nullptr };
         /* In place is not something the DSP promises, so never give it. */
-        if (src == dst) {
+        if (src == dst[0] || src == dst[1]) {
             std::memcpy(scratch_.data(), src, sizeof(float) * n);
             src = scratch_.data();
         }
         clap_audio_buffer_t ib = {};
         ib.data32 = &src;  ib.channel_count = 1;
         clap_audio_buffer_t ob = {};
-        ob.data32 = &dst;  ob.channel_count = 1;
+        ob.data32 = dst;   ob.channel_count = (uint32_t)nc;
 
         clap_process_t pr = {};
         pr.steady_time         = -1;
@@ -628,9 +655,10 @@ void OtrAAX::render(const float* in, float* const* outs, int nOut, int32_t frame
         pr.in_events           = off == 0 ? &inEv : &noEvents;
         pr.out_events          = &outEv;
         if (plug_->process(plug_, &pr) == CLAP_PROCESS_ERROR)
-            std::memset(dst, 0, sizeof(float) * n);   /* silence, not garbage */
+            for (int c = 0; c < nc; c++)                /* silence, not garbage */
+                std::memset(dst[c], 0, sizeof(float) * n);
     }
-    for (int c = 1; c < nOut; c++)
+    for (int c = nc; c < nOut; c++)
         std::memcpy(outs[c], outs[0], sizeof(float) * (size_t)frames);
 }
 
@@ -682,7 +710,7 @@ AAX_Result DescribeEffect(AAX_IEffectDescriptor* d)
 {
     AAX_CheckedResult err;
     /* Longest first; Pro Tools picks the longest that fits the space. */
-    err = d->AddName("On The Road Wave Lab 0.1");
+    err = d->AddName(clap_name());
     err = d->AddName("OTR Wave Lab");
     err = d->AddName("Wave Lab");
     err = d->AddName("WvLb");
@@ -716,7 +744,7 @@ AAX_Result GetEffectDescriptions(AAX_ICollection* collection)
         err = collection->AddEffect(kEffectID, d);
     );
     err = collection->SetManufacturerName("saldev");
-    err = collection->AddPackageName("On The Road Wave Lab 0.1");
+    err = collection->AddPackageName(clap_name());
     err = collection->AddPackageName("Wave Lab");
     err = collection->AddPackageName("WvLb");
     err = collection->SetPackageVersion(1);

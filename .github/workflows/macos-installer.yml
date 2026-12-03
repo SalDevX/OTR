@@ -18,7 +18,7 @@ on:
     branches: [master, 'macos-*']
     paths:
       - 'OTR-macOS/**'
-      - 'WaveLab.0.1/**'
+      - 'WaveLab.0.2/**'
       - '.github/workflows/macos-installer.yml'
       # Committing a built .pkg into dist/ is the RESULT of a run; it must not
       # start another one.
@@ -31,6 +31,12 @@ on:
 concurrency:
   group: macos-installer-${{ github.ref }}
   cancel-in-progress: true
+
+# The version being shipped. WaveLab.0.2 replaces 0.1 (same identity): the
+# kit copies WaveLab.0.2 in and build-installer.sh names the package from its
+# VERSION, so the three must move together.
+env:
+  PKG: OTR-macOS/dist/OTR-nodal-DK-0.2.0.pkg
 
 jobs:
   pkg:
@@ -87,7 +93,7 @@ jobs:
       - name: Assemble the kit as README.md describes
         run: |
           mkdir -p OTR-macOS/src
-          cp -R WaveLab.0.1 OTR-macOS/src/
+          cp -R WaveLab.0.2 OTR-macOS/src/
 
       - name: Build universal bundles
         run: bash OTR-macOS/build-universal.sh
@@ -97,7 +103,6 @@ jobs:
 
       - name: Check the package
         run: |
-          PKG=OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg
           pkgutil --expand "$PKG" "$RUNNER_TEMP/x"
           grep -q 'hostArchitectures="arm64,x86_64"' "$RUNNER_TEMP/x/Distribution" \
             || { echo "::error::package is not marked universal"; exit 1; }
@@ -109,7 +114,13 @@ jobs:
 
       - name: Install it and validate the Audio Unit, both architectures
         run: |
-          sudo installer -pkg OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg -target /
+          # Plant a stale 0.1 bundle under its old file name: the package's
+          # preinstall must remove it, or two bundles would claim one AU.
+          OLD="/Library/Audio/Plug-Ins/Components/On The Road Wave Lab 0.1.component"
+          sudo mkdir -p "$OLD/Contents"
+          sudo installer -pkg "$PKG" -target /
+          [ ! -e "$OLD" ] || { echo "::error::preinstall left the old 0.1 bundle in place"; exit 1; }
+          ls -d "/Library/Audio/Plug-Ins/Components/On The Road Wave Lab.component"
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 2
           auval -v aumf Wlb1 Sldv
@@ -147,5 +158,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: OTR-nodal-DK-pkg
-          path: OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg
+          path: ${{ env.PKG }}
           if-no-files-found: error

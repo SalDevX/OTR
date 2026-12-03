@@ -25,7 +25,7 @@
 # licensed GPLv3 or Steinberg's proprietary agreement. Building the VST3 target
 # links it. The CLAP and the AU carry no such condition.
 cmake_minimum_required(VERSION 3.21)
-project(WaveLab VERSION 0.1.0 LANGUAGES C CXX)
+project(WaveLab VERSION 0.2.0 LANGUAGES C CXX)
 
 # The AUv2 wrapper is Objective-C++, and clap-wrapper enables that language
 # from inside its own subdirectory. That is too late: CMake only emits the
@@ -333,7 +333,11 @@ endif()
 make_clapfirst_plugins(
     TARGET_NAME       wavelab
     IMPL_TARGET       wavelab-impl
-    OUTPUT_NAME       "On The Road Wave Lab 0.1"
+    # No version in the file name: 0.2 REPLACES 0.1 under the same identity
+    # (same CLAP id, AU codes, AAX ids), so it must not install as a second
+    # bundle beside it. build-installer.sh removes the old "... 0.1" bundles.
+    # The name hosts SHOW comes from the CLAP descriptor in wavelab_clap.c.
+    OUTPUT_NAME       "On The Road Wave Lab"
     ENTRY_SOURCE      wavelab_clap_entry.c
     BUNDLE_IDENTIFIER "org.saldev.wavelab.v1"
     BUNDLE_VERSION    ${PROJECT_VERSION}
@@ -392,7 +396,7 @@ if(WAVELAB_AAX_SDK)
     include("${WAVELAB_AAX_SDK}/cmake/AAX_SDKFunctions.cmake")
 
     aax_plugin(TARGET_NAME       wavelab_aax
-               OUTPUT_NAME       "On The Road Wave Lab 0.1"
+               OUTPUT_NAME       "On The Road Wave Lab"
                VERSION           ${PROJECT_VERSION}
                COPYRIGHT_STRING  "saldev"
                BUNDLE_IDENTIFIER "org.saldev.wavelab.aax"

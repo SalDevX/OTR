@@ -33,7 +33,7 @@
 set -eu
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$HERE/src/WaveLab.0.1"
+SRC="$HERE/src/WaveLab.0.2"
 SDKS="$HERE/sdkbundle"
 OUT="$HERE/build-universal"
 ARCHS=(x86_64 arm64)

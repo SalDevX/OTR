@@ -27,7 +27,7 @@
 set -eu
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$HERE/src/WaveLab.0.1"
+SRC="$HERE/src/WaveLab.0.2"
 BUILD="$HERE/build-cmake"
 
 say()  { printf '\033[1m%s\033[0m\n' "$*"; }

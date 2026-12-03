@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MAN_ID = "Sldv"
 PROD_ID = "Wlb1"
 PLUGINS = [("WlbM", "Mono"), ("WlbS", "Mono/Stereo")]
-TITLE = "On The Road Wave Lab 0.1"
+TITLE = "On The Road Wave Lab"   # no version: 0.1 and 0.2 share the ids
 BYPASS = "MasterBypassID"      # cDefaultMasterBypassID in AAX_CEffectParameters.h
 MAX_DISCRETE_STEPS = 128       # kMaxDiscreteSteps in wavelab_aax.cpp
 

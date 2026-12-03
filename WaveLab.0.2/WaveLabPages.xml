@@ -3,11 +3,11 @@
 <PageTables vers='6.4.0.89'>
 	<PageTableLayouts>
 		<Plugin manID='Sldv' prodID='Wlb1' plugID='WlbM'>
-			<Desc>On The Road Wave Lab 0.1 Mono saldev</Desc>
+			<Desc>On The Road Wave Lab Mono saldev</Desc>
 			<Layout>StandardLayout</Layout>
 		</Plugin>
 		<Plugin manID='Sldv' prodID='Wlb1' plugID='WlbS'>
-			<Desc>On The Road Wave Lab 0.1 Mono/Stereo saldev</Desc>
+			<Desc>On The Road Wave Lab Mono/Stereo saldev</Desc>
 			<Layout>StandardLayout</Layout>
 		</Plugin>
 		<PTLayout name='StandardLayout'>
@@ -2028,10 +2028,10 @@
 		<PluginList>
 			<RTAS>
 				<PluginID manID='Sldv' prodID='Wlb1' plugID='WlbM'>
-					<MenuStr>AAX Native: On The Road Wave Lab 0.1, Mono</MenuStr>
+					<MenuStr>AAX Native: On The Road Wave Lab, Mono</MenuStr>
 				</PluginID>
 				<PluginID manID='Sldv' prodID='Wlb1' plugID='WlbS'>
-					<MenuStr>AAX Native: On The Road Wave Lab 0.1, Mono/Stereo</MenuStr>
+					<MenuStr>AAX Native: On The Road Wave Lab, Mono/Stereo</MenuStr>
 				</PluginID>
 			</RTAS>
 		</PluginList>

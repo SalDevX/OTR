@@ -115,11 +115,16 @@ int main(void)
     if (!getd) { fprintf(stderr, "no lv2_descriptor in WaveLab_v2.so\n"); return 1; }
     const LV2_Descriptor* dsp = getd(0);
     if (!dsp) { fprintf(stderr, "lv2_descriptor(0) returned NULL\n"); return 1; }
-    static float ctl[N_PORTDEFS], lin[BLK], lout[BLK], cout[BLK];
+    static float ctl[N_PORTDEFS], lin[BLK], lout[BLK], lout_r[BLK], cout[BLK], cout_r[BLK];
     LV2_Handle lh = dsp->instantiate(dsp, FS, ".", NULL);
     for (int i = 0; i < N_PORTDEFS; i++) {
         ctl[i] = PORTS[i].def;
-        if (PORTS[i].type == 'A') dsp->connect_port(lh, PORTS[i].idx, PORTS[i].idx == 0 ? lin : lout);
+        /* in (0), out (1), and out_r (103) on a buffer of its own. Before
+           1802bc7 every non-input audio port went to lout; out_r then wrote
+           the RIGHT channel over the left, and the null failed on every
+           sample from that commit on -- a fault in this test, not the CLAP,
+           which nulls bit-exact against the LV2's left output. */
+        if (PORTS[i].type == 'A') dsp->connect_port(lh, PORTS[i].idx, PORTS[i].idx == 0 ? lin : PORTS[i].idx == 1 ? lout : lout_r);
         else if (PORTS[i].type == 'M') dsp->connect_port(lh, PORTS[i].idx, NULL);
         else dsp->connect_port(lh, PORTS[i].idx, &ctl[i]);
     }
@@ -133,11 +138,13 @@ int main(void)
             ph += 2.0 * M_PI * 196.0 / FS; n++;
         }
         const float* ins[1]  = { lin };
-        float*       outs[1] = { cout };
+        /* Stereo, as the CLAP declares: both channels are nulled, left
+           against the LV2's out and right against its out_r. */
+        float*       outs[2] = { cout, cout_r };
         clap_audio_buffer_t ab_in  = { .data32 = (float**)ins,  .data64 = NULL,
                                        .channel_count = 1, .latency = 0, .constant_mask = 0 };
         clap_audio_buffer_t ab_out = { .data32 = outs, .data64 = NULL,
-                                       .channel_count = 1, .latency = 0, .constant_mask = 0 };
+                                       .channel_count = 2, .latency = 0, .constant_mask = 0 };
         clap_process_t proc = {
             .steady_time = -1, .frames_count = BLK, .transport = NULL,
             .audio_inputs = &ab_in, .audio_outputs = &ab_out,
@@ -148,13 +155,17 @@ int main(void)
         dsp->run(lh, BLK);
         for (int i = 0; i < BLK; i++) {
             if (cout[i] != lout[i]) diff++;
+            if (cout_r[i] != lout_r[i]) diff++;
             double dd = fabs((double)cout[i] - (double)lout[i]);
+            double dr = fabs((double)cout_r[i] - (double)lout_r[i]);
             if (dd > peak) peak = dd;
+            if (dr > peak) peak = dr;
             if (fabs(lout[i]) > sig) sig = fabs(lout[i]);
+            if (fabs(lout_r[i]) > sig) sig = fabs(lout_r[i]);
         }
     }
     printf("\nnull vs the LV2 build of the same DSP:\n");
-    printf("  samples %ld   differing %ld   peak |diff| %.3g   (signal peak %.3g)\n",
+    printf("  samples %ld x 2 channels   differing %ld   peak |diff| %.3g   (signal peak %.3g)\n",
            n, diff, peak, sig);
     if (diff) ok = 0;
 

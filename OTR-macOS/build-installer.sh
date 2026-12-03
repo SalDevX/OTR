@@ -45,7 +45,7 @@ WORK="$HERE/build-installer"
 DIST="$HERE/dist"
 RES="$HERE/installer"
 
-VERSION="0.1.0"
+VERSION="0.2.0"
 PKGID="org.saldev.wavelab"
 TITLE="On The Road — Wave Lab"
 
@@ -95,9 +95,28 @@ rm -rf "$WORK"; mkdir -p "$WORK" "$DIST"
 # installs over THAT instead of the path chosen above. A user who once dragged
 # a copy to their Desktop gets the update written to their Desktop, the real
 # plugin left stale, and no error anywhere.
+# The same plug-in under an earlier, VERSIONED file name. 0.2 replaces 0.1
+# under the same identity (CLAP id, AU codes, AAX ids) but its bundles are now
+# called plain "On The Road Wave Lab": left in place, the old 0.1 bundle would
+# sit beside the new one claiming the same AU codes and AAX ids, and which one
+# a host loads would be up to the host. Each component's preinstall removes it.
+OLD_NAMES=("On The Road Wave Lab 0.1")
+
 component() {   # $1 = short name, $2 = bundle path, $3 = install location
     local name="$1" bundle="$2" dest="$3"
     [ -d "$bundle" ] || return 1
+
+    local scripts="$WORK/scripts-$name" ext="${bundle##*.}"
+    mkdir -p "$scripts"
+    {
+        echo '#!/bin/sh'
+        echo '# Remove this plug-in installed under an older, versioned file name.'
+        for o in "${OLD_NAMES[@]}"; do
+            printf 'rm -rf "%s/%s.%s"\n' "$dest" "$o" "$ext"
+        done
+        echo 'exit 0'
+    } > "$scripts/preinstall"
+    chmod 755 "$scripts/preinstall"
 
     local root="$WORK/root-$name"
     mkdir -p "$root"
@@ -129,6 +148,7 @@ component() {   # $1 = short name, $2 = bundle path, $3 = install location
              --identifier "$PKGID.$name" \
              --version "$VERSION" \
              --install-location "$dest" \
+             --scripts "$scripts" \
              "$WORK/$name.pkg" >/dev/null
     echo "  $name -> $dest"
     return 0

@@ -8,11 +8,18 @@ build is reproducible from the repository alone, with **no network on the Mac**
 Read `README-macOS.md` for how to actually build. This file only explains what
 is in here and what is deliberately not.
 
+**It builds `WaveLab.0.2`** (since 2026-12-03; before that, 0.1). 0.2 replaces
+0.1 under the same identity -- CLAP id, AU codes `aumf Wlb1 Sldv`, AAX ids --
+so sessions made with 0.1 open with 0.2: every 0.1 parameter id still exists,
+the 33 new ones start at their defaults (the F-2B preamp off). Its bundles are
+named plain "On The Road Wave Lab" and the installer removes the old "... 0.1"
+ones. `WaveLab.0.1/` stays as it was, as the reference.
+
 ## No Apple Silicon Mac? The usual way now
 
 `.github/workflows/macos-installer.yml` does all of the below on a
 GitHub-hosted Apple Silicon Mac, on every push to `master` (or a `macos-*`
-branch) that touches `WaveLab.0.1/` or `OTR-macOS/` — Markdown and `dist/`
+branch) that touches `WaveLab.0.2/` or `OTR-macOS/` — Markdown and `dist/`
 excepted. It builds universal, installs the `.pkg` on the runner and runs
 `auval` natively **and under Rosetta**; only if all of that passes is the
 package uploaded. Get it from the run's page under **Actions →
@@ -33,7 +40,7 @@ downloaded package there by hand when it is the one being shipped.
 # on the Mac, from a normal disk (NOT a FAT32 stick -- no exec bit, no symlinks)
 cp -R OTR-macOS ~/Desktop/
 cd ~/Desktop/OTR-macOS
-cp -R <repo>/WaveLab.0.1 src/          # the sources are NOT duplicated in here
+cp -R <repo>/WaveLab.0.2 src/          # the sources are NOT duplicated in here
 bash build-au.sh                        # host-arch test build, installs locally
 bash build-universal.sh                 # RELEASE: x86_64 + arm64, on the M-series Mac
 bash build-installer.sh                 # dist/OTR-nodal-DK-<version>.pkg
@@ -79,7 +86,7 @@ this folder 411 MB instead of 89 MB, and a diff unreadable.
 | `build-cmake/` (46 MB) | `build-au.sh` |
 | `build-cmake-x86_64/`, `build-cmake-arm64/`, `build-universal/`, `cairo-static-*/` | `build-universal.sh` |
 | `build-installer/` | `build-installer.sh` |
-| `src/` | **the repo's own `WaveLab.0.1/`** — copy it in, see above |
+| `src/` | **the repo's own `WaveLab.0.2/`** — copy it in, see above |
 
 **Avid's AAX SDK and validator are not here either, and must never be.** They
 are under Avid's commercial license and this repository is public. They live as
@@ -98,7 +105,7 @@ and the installer offers it unticked. Retail Pro Tools needs PACE's `wraptool`
 signing, which needs an agreement with PACE (write to audiosdk@avid.com) and is
 a release step like notarisation.
 
-`src/` is the important one. The sources live in `WaveLab.0.1/` and are not
+`src/` is the important one. The sources live in `WaveLab.0.2/` and are not
 duplicated here, because two copies of a source tree is precisely how the
 macOS port lost most of two days: a `wavelab_clap.c` on the Mac that predated
 the commit adding `clap.gui`, so the GUI could not have worked no matter what
@@ -107,7 +114,7 @@ else was fixed.
 ## The scripts are copies — keep them in step
 
 `build-au.sh`, `build-cairo-static.sh`, `build-installer.sh`, `build-universal.sh` and `installer/`
-exist **both** here and in `WaveLab.0.1/`. The copies in `WaveLab.0.1/` are
+exist **both** here and in `WaveLab.0.2/`. The copies in `WaveLab.0.2/` are
 canonical; these are the ones a Mac actually runs.
 
 That duplication is a known hazard, not an oversight — `build-au.sh` was for a
@@ -117,9 +124,9 @@ wrong place, but it has to be refreshed on purpose:
 
 ```sh
 # from the repo root, after changing any of them
-cp WaveLab.0.1/build-*.sh OTR-macOS/
-cp -R WaveLab.0.1/installer/. OTR-macOS/installer/
-diff -rq WaveLab.0.1/installer OTR-macOS/installer   # should print nothing
+cp WaveLab.0.2/build-*.sh OTR-macOS/
+cp -R WaveLab.0.2/installer/. OTR-macOS/installer/
+diff -rq WaveLab.0.2/installer OTR-macOS/installer   # should print nothing
 ```
 
 ## Size

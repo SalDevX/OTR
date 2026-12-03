@@ -101,6 +101,16 @@ struct Otr {
     float                 zoom_saved;
 };
 
+/* PORTS[] rows of the two ports process() handles specially, found by
+   symbol so a reordered ports.inc cannot silently break them. -1 = absent. */
+static int s_ix_out_r = -1, s_ix_width = -1;
+static int port_row(const char* sym)
+{
+    for (int i = 0; i < N_PORTDEFS; i++)
+        if (!strcmp(PORTS[i].sym, sym)) return i;
+    return -1;
+}
+
 static const OtrParam* param_by_id(clap_id id)
 {
     for (int i = 0; i < OTR_NPARAMS; i++)
@@ -241,9 +251,14 @@ static bool ap_get(const clap_plugin_t* p, uint32_t index, bool is_input,
     if (index != 0) return false;
     memset(info, 0, sizeof *info);
     info->id            = is_input ? 0 : 1;
-    info->channel_count = 1;                       /* the amp is mono */
+    /* Mono in, stereo out: the amp is one circuit and stays mono until the
+       microphones, which are where the stereo appears (out = mic mix L,
+       out_r = mic mix R; see Mic Width). Until 2026-12-03 this said 1 out,
+       and every DAW format got the LEFT channel alone -- at the default
+       width not the fitted mono blend the cabinets were voiced with. */
+    info->channel_count = is_input ? 1 : 2;
     info->flags         = CLAP_AUDIO_PORT_IS_MAIN;
-    info->port_type     = CLAP_PORT_MONO;
+    info->port_type     = is_input ? CLAP_PORT_MONO : CLAP_PORT_STEREO;
     info->in_place_pair = CLAP_INVALID_ID;
     snprintf(info->name, sizeof info->name, "%s", is_input ? "In" : "Out");
     return true;
@@ -737,12 +752,27 @@ static clap_process_status otr_process(const struct clap_plugin* p,
 
     if (pr->audio_inputs_count < 1 || pr->audio_outputs_count < 1)
         return CLAP_PROCESS_ERROR;
-    const float* in  = pr->audio_inputs[0].data32[0];
-    float*       out = pr->audio_outputs[0].data32[0];
+    const clap_audio_buffer_t* ob = &pr->audio_outputs[0];
+    const float* in    = pr->audio_inputs[0].data32[0];
+    float*       out   = ob->data32[0];
+    float*       out_r = ob->channel_count > 1 ? ob->data32[1] : NULL;
     if (!in || !out) return CLAP_PROCESS_ERROR;
 
     o->dsp->connect_port(o->h, 0, (void*)in);
     o->dsp->connect_port(o->h, 1, out);
+    if (s_ix_out_r >= 0)
+        o->dsp->connect_port(o->h, (uint32_t)PORTS[s_ix_out_r].idx, out_r);
+
+    /* A host that takes ONE output channel gets the fitted mono blend: width
+       0, where left and right are both the blend every cabinet curve was
+       voiced with. The DSP's width input is pointed at a constant zero for
+       the block rather than ctl[] being written, so the panel's knob still
+       shows what the user set and nothing flickers. */
+    if (s_ix_width >= 0) {
+        static const float zero = 0.0f;
+        o->dsp->connect_port(o->h, (uint32_t)PORTS[s_ix_width].idx,
+                             out_r ? (void*)&o->ctl[s_ix_width] : (void*)&zero);
+    }
     o->dsp->run(o->h, pr->frames_count);
 
     return CLAP_PROCESS_CONTINUE;
@@ -775,12 +805,19 @@ static const clap_plugin_descriptor_t s_descriptor = {
        an FX browser showing both is unusable when they read identically.
        The suffix is COSMETIC -- .id above is the identity that saved
        projects and automation lanes key on, and it does not move. */
+#if defined(__APPLE__)
+    /* No LV2 on macOS to tell it apart from, and this name is what Logic,
+       Pro Tools and every other macOS host show for the AU, VST3 and AAX
+       too: clap-wrapper and wavelab_aax.cpp take it from here. */
+    .name         = "On The Road Wave Lab 0.2",
+#else
     .name         = "On The Road Wave Lab 0.2 CLAP",
+#endif
     .vendor       = "saldev",
     .url          = "",
     .manual_url   = "",
     .support_url  = "",
-    .version      = "0.1",
+    .version      = "0.2",
     .description  = "Nodal DK guitar amp: TS-808 clipper, 12AX7 preamp, "
                     "push-pull power stage into a hysteretic transformer, "
                     "speaker and cabinet.",
@@ -813,6 +850,8 @@ static const clap_plugin_t* f_create(const clap_plugin_factory_t* f,
     if (!o->dsp) { free(o); return NULL; }
 
     for (int i = 0; i < N_PORTDEFS; i++) o->ctl[i] = PORTS[i].def;
+    s_ix_out_r = port_row("out_r");
+    s_ix_width = port_row("mic_width");
 
     o->plugin.desc             = &s_descriptor;
     o->plugin.plugin_data      = o;
