@@ -816,4 +816,9 @@ lv2:port
     lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
     lv2:portProperty lv2:toggled ;
     rdfs:comment "Off is the stock TS-808: its clipping stage is a non-inverting op-amp, so the output is the clean guitar at unity PLUS the clipped part, and the clean part is heard under the distortion, most on low notes and as a note decays. On is a mod that removes it: the pedal's roll-off, tone and level section are fed only the voltage across the feedback network -- the distortion without the clean guitar under it. 1-3 dB quieter. (0.2.1 had this as ts_clean with the opposite sense; renamed so a 0.2.1 session loads as stock rather than inverted.)"
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 120 ; lv2:symbol "cab_room_size" ; lv2:name "Room Size" ;
+    lv2:default 1.0 ; lv2:minimum 0.4 ; lv2:maximum 2.5 ;
+    rdfs:comment "How big the room around the cabinet is, as a multiple of the reference room (1.0, which is the room every earlier version had). It moves the walls -- the reflections' extra paths scale with it -- and sets the tail's length with them: 0.45 s to die away at 1.0, 0.17 s at 0.4 (a small booth), 1.1 s at 2.5 (a big live room). Room sets how much of it you hear; this sets what kind of room it is."
 ] .

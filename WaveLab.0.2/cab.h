@@ -44,6 +44,19 @@
                                        time-alias back onto itself          */
 #define CAB_HIST  (2 * CAB_NTAP)    /* written twice, so the read is linear */
 
+/* The room tail's delays are SECONDS, not samples: CAB_CD / CAB_AD below
+   are the reference room at 48 kHz and are scaled by fs/48000 and by the
+   room size. Until 2026-12-04 they were used as raw sample counts, so at
+   96 kHz every delay was half as long -- a room half the size, with its
+   echoes twice as dense -- while the decay time stayed put. Buffers are
+   sized for the largest room at 192 kHz; above that the room is capped. */
+#define CAB_SIZE_MIN  0.4
+#define CAB_SIZE_MAX  2.5
+#define CAB_REF_FS    48000.0
+#define CAB_FS_MAX    192000.0
+#define CAB_CMAX  14848             /* 1481 x 2.5 x 4, rounded up           */
+#define CAB_AMAX  6016              /*  601 x 2.5 x 4                       */
+
 /* ---- parameters ---------------------------------------------------- */
 
 typedef struct {
@@ -68,6 +81,12 @@ typedef struct {
     double predelay;        /* seconds before the room arrives               */
     double makeup;          /* linear gain on the cabinet's output           */
     double wood;            /* panel resonance amount, 0..1                  */
+    /* How big the room is, as a multiple of the reference room (1). Scales
+       the reflections' extra paths, the tail's delays and its decay time
+       together -- a room twice the size has its walls twice as far away
+       and, by Sabine, about twice the reverberation time. Room (above) is
+       only how MUCH of it reaches the mic. */
+    double size;
     int    bmic;            /* B's capsule; often not the same as A's        */
 } CabParts;
 
@@ -80,6 +99,7 @@ static void cab_defaults(CabParts* q)
     q->fs_drv = 75.0;
     q->bdist = 0.15; q->baxis = 0.0; q->bblend = 0.25; q->bmic = 0;
     q->predelay = 0.0; q->makeup = 1.0; q->wood = 0.35; q->width = 0.6;
+    q->size = 1.0;
 }
 
 static double cab_clampd(double v, double lo, double hi)
@@ -108,6 +128,7 @@ static int cab_clamp_parts(CabParts* q)
     q->bblend  = cab_clampd(q->bblend,  0.0,   1.0);
     q->width   = cab_clampd(q->width,   0.0,   1.0);
     q->predelay= cab_clampd(q->predelay,0.0,   0.050);
+    q->size    = cab_clampd(q->size,    CAB_SIZE_MIN, CAB_SIZE_MAX);
     q->makeup  = cab_clampd(q->makeup,  0.05,  16.0);
     q->wood    = cab_clampd(q->wood,    0.0,   1.0);
     if (q->cab != in.cab || q->mic != in.mic) n++;
@@ -120,6 +141,7 @@ static int cab_clamp_parts(CabParts* q)
     if (q->bblend != in.bblend)   n++;
     if (q->width != in.width)     n++;
     if (q->predelay != in.predelay) n++;
+    if (q->size != in.size)       n++;
     if (q->wood != in.wood)       n++;
     if (q->lowcut != in.lowcut)   n++;
     if (q->highcut != in.highcut) n++;
@@ -709,14 +731,16 @@ typedef struct {
        delaying that would just add latency and change nothing you can hear.
        What a pre-delay is FOR is widening the gap between the direct sound
        and the space behind it, which is what makes a room read as large. */
-    float  pdbuf[8192];         /* 50 ms pre-delay + 10.5 ms of path, at 96k */
+    float  pdbuf[16384];        /* 50 ms pre-delay + 26 ms of path (the
+                                   largest room's farthest wall), at 192k */
     int    pdpos, pdlen;
     int    rfd[3];              /* reflection delays, in samples             */
     float  rfg[3], rfa[3], rflp[3];   /* gain, absorption coeff, filter state */
     float  mkup;                /* makeup, applied to the cabinet's output  */
-    float  cbuf[4][1600];
-    float  abuf[4][700];
+    float  cbuf[4][CAB_CMAX];
+    float  abuf[4][CAB_AMAX];
     int    cpos[4], apos[4];
+    int    cd[4], ad[4];        /* this room's comb and allpass delays      */
     float  clp[4];              /* one-pole state in each comb's feedback   */
     float  cfb[4], cdamp;       /* feedback gain and damping, per rebuild   */
     float  room_g;              /* how much tail to mix in                  */
@@ -979,7 +1003,8 @@ static inline void cab_fade(Cab* c)
     }
 }
 
-/* Mutually prime delays, in samples at 48k. Schroeder's originals scaled up
+/* Mutually prime delays, in samples at 48k -- the reference room, scaled
+   to the actual rate and size by cab_tail_setup. Schroeder's originals scaled up
    from 44.1k and then nudged onto primes so no two comb peaks coincide. */
 static const int CAB_CD[4] = { 1217, 1291, 1399, 1481 };
 /* Two allpass pairs, one per output, with different delays. Same comb bank
@@ -990,15 +1015,50 @@ static const int CAB_AD[4] = {  601,  479,  557,  431 };
 /* Set the tail's decay and colour. RT60 is deliberately short -- this is a
    room a cabinet is standing in, not a hall -- and the damping is what keeps
    the tail darker than the direct sound, as absorption does. */
+static int cab_is_prime(int n)
+{
+    if (n < 2) return 0;
+    if (n % 2 == 0) return n == 2;
+    for (int d = 3; d * d <= n; d += 2) if (n % d == 0) return 0;
+    return 1;
+}
+
+/* the prime nearest n (the lower on a tie), at most hi */
+static int cab_prime_near(int n, int hi)
+{
+    if (n > hi) n = hi;
+    if (n < 2) n = 2;
+    for (int o = 0; o < n; o++) {
+        if (n - o >= 2 && cab_is_prime(n - o)) return n - o;
+        if (n + o <= hi && cab_is_prime(n + o)) return n + o;
+    }
+    return n;
+}
+
 static void cab_tail_setup(Cab* c)
 {
     /* 0.26 s left the tail 10-25 dB short of commercial IRs past 100 ms --
        measured against the Origin Effects library, which runs to -44..-58 dB
        at 200 ms where this reached -69. */
-    const double rt60 = 0.45;                   /* seconds */
-    for (int k = 0; k < 4; k++)
-        c->cfb[k] = (float)pow(10.0, -3.0 * (double)CAB_CD[k] / (rt60 * c->fs));
-    c->cdamp  = 0.38f;
+    const double rt60 = 0.45 * c->p.size;       /* seconds, scales with size */
+    double sc = c->fs / CAB_REF_FS * c->p.size;
+    {   /* what the buffers hold */
+        const double scmax = CAB_FS_MAX / CAB_REF_FS * CAB_SIZE_MAX;
+        if (sc > scmax) sc = scmax;
+    }
+    for (int k = 0; k < 4; k++) {
+        /* nearest prime, so the combs' peaks still do not line up; the
+           reference delays are prime, so at 48 kHz and size 1 they are
+           exactly what they were */
+        c->cd[k] = cab_prime_near((int)(CAB_CD[k] * sc + 0.5), CAB_CMAX - 1);
+        c->ad[k] = cab_prime_near((int)(CAB_AD[k] * sc + 0.5), CAB_AMAX - 1);
+        if (c->cpos[k] >= c->cd[k]) c->cpos[k] = 0;
+        if (c->apos[k] >= c->ad[k]) c->apos[k] = 0;
+        c->cfb[k] = (float)pow(10.0, -3.0 * (double)c->cd[k] / (rt60 * c->fs));
+    }
+    /* The absorption one-pole: 0.38 a sample at 48 kHz, the same corner
+       (about 7.4 kHz) at any rate. pow(x, 1) is exact, so 48 kHz is too. */
+    c->cdamp  = (float)pow(0.38, CAB_REF_FS / c->fs);
     /* room 0..1 onto a sane mix. The early reflections already carry the
        first 10 ms of the room, so this only has to supply what is behind
        them; too much and the cab stops sounding close-miked. */
@@ -1011,7 +1071,8 @@ static void cab_tail_setup(Cab* c)
        pre-delay asks for; gains fall as 1/r along that path. */
     {
         const double r0 = sqrt(c->p.dist * c->p.dist + c->p.axis * c->p.axis);
-        const double paths[3] = { 0.85, 2.30, 3.60 };
+        const double paths[3] = { 0.85 * c->p.size, 2.30 * c->p.size,
+                                   3.60 * c->p.size };
         const double gains[3] = { -0.55, 0.40, 0.28 };
         const double lps[3]   = { 6500.0, 3500.0, 2500.0 };
         const int cap = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]) - 2;
@@ -1038,7 +1099,7 @@ static inline void cab_tail(Cab* c, float x, float* outL, float* outR)
     float acc = 0.0f;
     for (int k = 0; k < 4; k++) {
         float* b = c->cbuf[k];
-        const int d = CAB_CD[k];
+        const int d = c->cd[k];
         const float y = b[c->cpos[k]];
         /* one-pole lowpass inside the feedback: the absorption */
         c->clp[k] = y * (1.0f - c->cdamp) + c->clp[k] * c->cdamp;
@@ -1052,7 +1113,7 @@ static inline void cab_tail(Cab* c, float x, float* outL, float* outR)
         for (int j = 0; j < 2; j++) {
             const int k = side * 2 + j;
             float* b = c->abuf[k];
-            const int d = CAB_AD[k];
+            const int d = c->ad[k];
             const float bufout = b[c->apos[k]];
             const float in = o[side] + 0.5f * bufout;
             b[c->apos[k]] = in;

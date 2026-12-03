@@ -361,7 +361,7 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 #define CRV_W     422
 #define CRV_H     196
 #define CRV_PTS   220              /* points across the response curve  */
-#define ROOM_ENV_N 300             /* room picture: 300 ms, 1 ms a bar   */
+#define ROOM_ENV_N 300             /* room picture: bars across its span */
 #define RENV_W    150              /* room picture inset, in the curve   */
 #define RENV_H    50
 #define RENV_X    (CRV_X + CRV_W - 30 - RENV_W)
@@ -585,6 +585,8 @@ static const Ctl CTLS[] = {
    Decay, damping and dispersion stay host parameters, for voicing rather
    than playing. Its own column at the end of the cab block. */
 {115,CBK(3),CBK(3),CBR0,K_KNOB,PANEL_CAB,"REVERB",  "", NULL,NULL, 0.f,0.f,1.f,0.01f},
+/* How big the cab's room is: ROOM is how much of it, this is what kind. */
+{120,CBK(3),CBK(3),CBR1,K_KNOB,PANEL_CAB,"SIZE",    "x", NULL,NULL, 1.f,0.4f,2.5f,0.05f},
 
 /* --- component plate ------------------------------------------------ */
 
@@ -630,7 +632,7 @@ static const Ctl CTLS[] = {
    host's values never arrive. That is exactly what happened when the cab
    gained ports 96..104: the panel drew "-nan" and "1.6e-28" for Wood and
    Width, which looked like a rendering bug and was a buffer overrun. */
-#define N_PORTS 120  /* 0..119: ..., the F-2B studio preamp, the reverb tank, the clipper's clean path */
+#define N_PORTS 121  /* 0..120: ..., the F-2B studio preamp, the reverb tank, the clipper's clean path, room size */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -894,9 +896,10 @@ typedef struct {
     int    crv_mvalid;
     double crv_nref[CRV_PTS + 1 + 32];   /* other speakers, fit position    */
     int    crv_ncab;                     /* which cab that is for, -1 none  */
-    float  renv_sig[4];
+    float  renv_sig[5];
+    double renv_ms;                 /* the picture's time span              */
     int    renv_valid;
-    float  crv_sig[16];
+    float  crv_sig[17];
     /* The room picture: the DSP's own room code run on a click, in a Cab
        of the GUI's own that never processes audio. */
     Cab*   rcab;
@@ -2668,6 +2671,7 @@ static void cb_parts(const UI* u, CabParts* q)
     q->makeup  = powf(10.0f, u->vals[101] / 20.0f);
     q->wood    = u->vals[102];
     q->width   = u->vals[104];
+    q->size    = u->vals[120];
     cab_clamp_parts(q);
 }
 
@@ -2893,8 +2897,10 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.70);
             cairo_move_to(cr, RENV_X + 5, RENV_Y + 10);
             cairo_show_text(cr, "ROOM");
-            cairo_move_to(cr, RENV_X + RENV_W - 38, RENV_Y + 10);
-            cairo_show_text(cr, "300 ms");
+            char ms[16]; snprintf(ms, sizeof ms, "%.0f ms", u->renv_ms);
+            cairo_text_extents_t te; cairo_text_extents(cr, ms, &te);
+            cairo_move_to(cr, RENV_X + RENV_W - 5 - te.x_advance, RENV_Y + 10);
+            cairo_show_text(cr, ms);
             cairo_restore(cr);
         }
 
@@ -2934,9 +2940,13 @@ static void cb_room_env(UI* u, const CabParts* q)
     u->renv_on = q->room > 1e-3;
     if (!u->renv_on) return;
     const double fs = 48000.0;
-    const int n = (int)(ROOM_ENV_N * 1e-3 * fs);
+    /* 300 ms for the reference room and smaller, longer for a bigger one,
+       so the tail fits whatever the size */
+    u->renv_ms = 300.0 * (q->size > 1.0 ? q->size : 1.0);
+    const int n = (int)(u->renv_ms * 1e-3 * fs) / ROOM_ENV_N * ROOM_ENV_N;
+    const int nmax = (int)(300.0 * CAB_SIZE_MAX * 1e-3 * fs);
     if (!u->rcab) u->rcab = (Cab*)calloc(1, sizeof(Cab));
-    if (!u->rir)  u->rir  = (float*)malloc(sizeof(float) * (size_t)n);
+    if (!u->rir)  u->rir  = (float*)malloc(sizeof(float) * (size_t)nmax);
     if (!u->rcab || !u->rir) { u->renv_on = 0; return; }
     u->rcab->fs = fs;
     u->rcab->p = *q;
@@ -2979,12 +2989,12 @@ static void cb_curve_panel(cairo_t* cr, UI* u)
        asking for an expose -- reuses the cached curve. */
     /* Mic B, the blend and Wood were missing from this, so moving mic
        B (or Wood) changed the sound and left the curve where it was. */
-    const float sig[16] = { u->vals[67], u->vals[68], u->vals[69],
+    const float sig[17] = { u->vals[67], u->vals[68], u->vals[69],
                             u->vals[70], u->vals[71], u->vals[72],
                             u->vals[73], u->vals[74], u->vals[63],
                             u->vals[96], u->vals[97], u->vals[98],
                             u->vals[99], u->vals[102], u->vals[104],
-                            u->vals[100] };
+                            u->vals[100], u->vals[120] };
     const int crv_stale = (!u->crv_valid || !u->crv_bg ||
                            memcmp(sig, u->crv_sig, sizeof sig) != 0);
     if (crv_stale) {
@@ -3048,7 +3058,8 @@ static void cb_curve_panel(cairo_t* cr, UI* u)
             u->crv[i] = v[0]; u->crvA[i] = v[1]; u->crvB[i] = v[2];
         }
         /* the room picture: only Room, Pre-dly and mic A's position */
-        const float rsig[4] = { u->vals[72], u->vals[100], u->vals[69], u->vals[70] };
+        const float rsig[5] = { u->vals[72], u->vals[100], u->vals[69], u->vals[70],
+                                u->vals[120] };
         if (!u->renv_valid || memcmp(rsig, u->renv_sig, sizeof rsig) != 0) {
             memcpy(u->renv_sig, rsig, sizeof rsig);
             cb_room_env(u, &q);

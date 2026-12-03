@@ -202,6 +202,7 @@
 #define P_CAB_PREDLY 100    /* room pre-delay, ms                         */
 #define P_CAB_MAKEUP 101    /* cabinet output trim, dB                    */
 #define P_CAB_WOOD   102    /* panel resonance amount                     */
+#define P_CAB_SIZE   120    /* room size, x the reference room            */
 #define P_OUT_R      103    /* right output: the plugin is 1-in 2-out now */
 #define P_MIC_WIDTH  104    /* how far apart the two mics are panned      */
 /* ---- the studio preamp, an Alembic F-2B in front of the amp ---------- */
@@ -244,6 +245,7 @@ typedef struct {
     const float* cab_predelay;
     const float* cab_makeup;
     const float* cab_wood;
+    const float* cab_size;
     const float* mic_width;
     const float* f2b_on;    const float* f2b_mode;  const float* f2b_drive;
     const float* f2b_bass;  const float* f2b_mid;   const float* f2b_treb;
@@ -425,7 +427,7 @@ typedef struct {
     Bass         bboost;   /* the BASS knob owns `bass`; this is the stage */
     Bass         bboost_r; /* the stage is after the cab, so it needs one
                               per channel now that the cab is stereo      */
-    float        last_cab[17];
+    float        last_cab[18];
     int          cab_primed;
     int          cab_dirty;         /* a change is pending a rebuild        */
     double       cab_wait;          /* samples since the last rebuild       */
@@ -711,6 +713,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_CAB_PREDLY: p->cab_predelay = (const float*)data; break;
         case P_CAB_MAKEUP: p->cab_makeup   = (const float*)data; break;
         case P_CAB_WOOD:   p->cab_wood     = (const float*)data; break;
+        case P_CAB_SIZE:   p->cab_size     = (const float*)data; break;
         case P_MIC_WIDTH:  p->mic_width    = (const float*)data; break;
         case P_F2B_ON:     p->f2b_on     = (const float*)data; break;
         case P_F2B_MODE:   p->f2b_mode   = (const float*)data; break;
@@ -1146,7 +1149,7 @@ static void run(LV2_Handle h, uint32_t n)
        48000 times, and the branch is what keeps the stage free when it is
        off -- which is how it ships. */
     const int bass_on = (p->bass_boost && *p->bass_boost > 0.5f);
-    const float cp[17] = {
+    const float cp[18] = {
         p->cab_type   ? *p->cab_type   : 1.0f,
         p->mic_type   ? *p->mic_type   : 0.0f,
         p->mic_dist   ? *p->mic_dist   : 2.5f,
@@ -1165,7 +1168,9 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab_predelay ? *p->cab_predelay : 0.0f,
         p->cab_makeup   ? *p->cab_makeup   : 0.0f,
         p->cab_wood     ? *p->cab_wood     : 0.35f,
-        p->mic_width    ? *p->mic_width    : 0.6f
+        p->mic_width    ? *p->mic_width    : 0.6f,
+        /* unconnected = the reference room, what every session had before */
+        p->cab_size     ? *p->cab_size     : 1.0f
     };
     /* Rate limit.
      *
@@ -1202,6 +1207,7 @@ static void run(LV2_Handle h, uint32_t n)
         p->cab.p.makeup   = pow(10.0, cp[14] / 20.0);
         p->cab.p.wood     = cp[15];
         p->cab.p.width    = cp[16];
+        p->cab.p.size     = cp[17];
         cab_rebuild(&p->cab);
         if (!p->cab_primed) {
             memcpy(p->cab.h, p->cab.target, sizeof p->cab.h);
