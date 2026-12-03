@@ -115,5 +115,10 @@ static const PortDef PORTS[] = {
     {111, "f2b_volume", 'C', 0.500000f },
     {112, "f2b_bright", 'C', 0.000000f },
     {113, "f2b_master", 'C', 0.000000f },
+    {114, "rev_on", 'C', 1.000000f },
+    {115, "rev_mix", 'C', 0.000000f },
+    {116, "rev_tail", 'C', 2.000000f },
+    {117, "rev_damp", 'C', 3400.000000f },
+    {118, "rev_disp", 'C', 0.620000f },
 };
 #define N_PORTDEFS ((int)(sizeof PORTS / sizeof PORTS[0]))

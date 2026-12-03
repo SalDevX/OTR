@@ -11,7 +11,7 @@ is in here and what is deliberately not.
 **It builds `WaveLab.0.2`** (since 2026-12-03; before that, 0.1). 0.2 replaces
 0.1 under the same identity -- CLAP id, AU codes `aumf Wlb1 Sldv`, AAX ids --
 so sessions made with 0.1 open with 0.2: every 0.1 parameter id still exists,
-the 33 new ones start at their defaults (the F-2B preamp off). Its bundles are
+the 38 new ones start at their defaults (the F-2B preamp off, the reverb dry). Its bundles are
 named plain "On The Road Wave Lab" and the installer removes the old "... 0.1"
 ones. `WaveLab.0.1/` stays as it was, as the reference.
 

@@ -770,4 +770,32 @@ lv2:port
     lv2:default 0.0 ; lv2:minimum -40.0 ; lv2:maximum 12.0 ;
     units:unit units:db ;
     rdfs:comment "What leaves the F-2B. With INSTEAD OF selected this is what drives the power stage, so it is the control that decides how hard the output tubes work."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 114 ; lv2:symbol "rev_on" ; lv2:name "Reverb Tank" ;
+    lv2:portProperty lv2:integer ;
+    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    rdfs:comment "Blackface reverb tank in or out. Three springs, dispersion modelled, placed before the power stage exactly as the amp does it -- so the tail is compressed by the output tubes and coloured by the speaker along with the dry signal."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 115 ; lv2:symbol "rev_mix" ; lv2:name "Reverb" ;
+    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    rdfs:comment "The panel Reverb knob: how much recovered tank signal is mixed with the dry preamp signal at the driver stage. 0 is dry."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 116 ; lv2:symbol "rev_tail" ; lv2:name "Reverb Decay (s)" ;
+    lv2:default 2.0 ; lv2:minimum 0.2 ; lv2:maximum 6.0 ;
+    units:unit units:s ;
+    rdfs:comment "T60 of the tank. A real Accutronics medium-decay pan is around 2 seconds."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 117 ; lv2:symbol "rev_damp" ; lv2:name "Reverb Damping (Hz)" ;
+    lv2:default 3400.0 ; lv2:minimum 800.0 ; lv2:maximum 8000.0 ;
+    units:unit units:hz ;
+    rdfs:comment "Corner of the low-pass inside the feedback loop -- how fast the tail darkens. Steel loses the top first."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 118 ; lv2:symbol "rev_disp" ; lv2:name "Reverb Dispersion" ;
+    lv2:default 0.62 ; lv2:minimum 0.0 ; lv2:maximum 0.78 ;
+    rdfs:comment "How much boing. This is the allpass coefficient of the dispersion cascade: it sets how much more the springs delay low frequencies than high, which is what turns each echo into a descending chirp. At 0 the tank becomes an ordinary delay network and stops sounding like a spring at all. Above about 0.78 the cascade rings on its own and stops sounding mechanical, so it is clamped there."
 ] .

@@ -6,7 +6,7 @@
  * added, removed or reordered. If a symbol is ever renamed, freeze its old id
  * in mkclap_params.py's FROZEN table rather than letting a new one be minted.
  *
- * 110 parameters, of which 5 are read-only readouts.
+ * 115 parameters, of which 5 are read-only readouts.
  * Not parameters: in (audio), out (audio), notify (atom), out_r (audio).
  */
 typedef struct {
@@ -360,6 +360,21 @@ static const OtrParam OTR_PARAMS[] = {
     { 0x492EFDA0u, 113, "f2b_master", "Preamp Master (dB)", "",
       -40, 12, 0, CLAP_PARAM_IS_AUTOMATABLE,
       "dB", NULL, 0 },
+    { 0x77DE2BD2u, 114, "rev_on", "Reverb Tank", "",
+      0, 1, 1, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
+      "", NULL, 0 },
+    { 0x3BE220C7u, 115, "rev_mix", "Reverb", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0x56753A8Du, 116, "rev_tail", "Reverb Decay (s)", "",
+      0.2, 6, 2, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
+    { 0x81E9760Du, 117, "rev_damp", "Reverb Damping (Hz)", "",
+      800, 8000, 3400, CLAP_PARAM_IS_AUTOMATABLE,
+      "Hz", NULL, 0 },
+    { 0x0EEAC57Bu, 118, "rev_disp", "Reverb Dispersion", "",
+      0, 0.78, 0.62, CLAP_PARAM_IS_AUTOMATABLE,
+      "", NULL, 0 },
 };
 
 #define OTR_NPARAMS ((int)(sizeof OTR_PARAMS / sizeof OTR_PARAMS[0]))

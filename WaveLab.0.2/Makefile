@@ -99,7 +99,8 @@ CLAP_BUNDLE = WaveLab_v2.clap
 CLAP_INC    = /home/reaper/BYOD/modules/clap-juce-extensions/clap-libs/clap/include
 
 $(CLAP_BUNDLE): wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
-                clap_params.inc ts.h amp_pp.h pre.h fir.h spk.h cab.h knob.h
+                clap_params.inc ts.h amp_pp.h pre.h fir.h spk.h cab.h knob.h \
+                stack.h f2b.h spring.h
 	@python3 mkclap_params.py
 	cc $(CFLAGS) -I$(CLAP_INC) $(GUI_CFLAGS) \
 	    wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \

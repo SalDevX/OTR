@@ -20,6 +20,7 @@
 #include "stack.h"
 #include "ts.h"
 #include "f2b.h"
+#include "spring.h"
 #include "amp_pp.h"
 #include "pre.h"
 #include "fir.h"
@@ -212,6 +213,12 @@
 #define P_F2B_VOL    111
 #define P_F2B_BRIGHT 112
 #define P_F2B_MASTER 113
+/* ---- the reverb tank, from OnTheRoad.4 (2026-12-03) ------------------ */
+#define P_REV_ON     114
+#define P_REV_MIX    115
+#define P_REV_TAIL   116
+#define P_REV_DAMP   117
+#define P_REV_DISP   118
 #define N_PORTS      90     /* was 75, which was wrong and unused: the ports
                                already ran 0..75, i.e. 76 of them */
 
@@ -240,6 +247,8 @@ typedef struct {
     const float* f2b_on;    const float* f2b_mode;  const float* f2b_drive;
     const float* f2b_bass;  const float* f2b_mid;   const float* f2b_treb;
     const float* f2b_vol;   const float* f2b_bright;const float* f2b_master;
+    const float* rev_on;    const float* rev_mix;   const float* rev_tail;
+    const float* rev_damp;  const float* rev_disp;
     float*       out_r;
     const float* amp_sag;
     const float* amp_lleak;
@@ -310,6 +319,8 @@ typedef struct {
     /* The studio preamp and its own 2x region. It sits ahead of everything,
        so it cannot share the clipper's region -- that one is downstream. */
     F2B    f2b;
+    Spring rev;            /* the blackface tank, before the power stage    */
+    float  last_rev[3];    /* tail, damping, dispersion: retune on change   */
     float  last_f2b[8];
     int    f2b_primed;
     double f2b_up[OTR_PH2];
@@ -525,6 +536,8 @@ static LV2_Handle instantiate(const LV2_Descriptor* d, double rate,
     p->fs = rate;
     stack_init(&p->stk, rate);   /* memsets, so it goes FIRST */
     f2b_init(&p->f2b, rate * OTR_OS2);   /* it runs in its own 2x region */
+    spring_init(&p->rev, rate);          /* base rate, like the stack     */
+    p->last_rev[0] = 2.0f; p->last_rev[1] = 3400.0f; p->last_rev[2] = 0.62f;
     p->stk.p = (StackParts){ RT_VAL, RB_VAL, RM_10K, RS_VAL, C1_VAL, C2_VAL, C3_VAL,
                           RV_VAL, CBR_VAL, RLEAK_VAL, RMFIX_VAL, 0, 1 };
         stack_rebuild(&p->stk, 0.5, 0.5, 0.5, 0, 0.7);
@@ -704,6 +717,11 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_F2B_VOL:    p->f2b_vol    = (const float*)data; break;
         case P_F2B_BRIGHT: p->f2b_bright = (const float*)data; break;
         case P_F2B_MASTER: p->f2b_master = (const float*)data; break;
+        case P_REV_ON:     p->rev_on     = (const float*)data; break;
+        case P_REV_MIX:    p->rev_mix    = (const float*)data; break;
+        case P_REV_TAIL:   p->rev_tail   = (const float*)data; break;
+        case P_REV_DAMP:   p->rev_damp   = (const float*)data; break;
+        case P_REV_DISP:   p->rev_disp   = (const float*)data; break;
         case P_OUT_R:      p->out_r        = (float*)data; break;
         case P_AMP_SAG:    p->amp_sag    = (const float*)data; break;
         case P_AMP_LLEAK:  p->amp_lleak  = (const float*)data; break;
@@ -728,6 +746,7 @@ static void activate(LV2_Handle h)
     memset(p->stk.x, 0, sizeof p->stk.x);
     memset(p->stk.w, 0, sizeof p->stk.w);
     f2b_reset(&p->f2b);
+    spring_reset(&p->rev);
     memset(p->f2b_up, 0, sizeof p->f2b_up);
     memset(p->f2b_dn, 0, sizeof p->f2b_dn);
     p->f2b_up_pos = p->f2b_dn_pos = 0;
@@ -947,6 +966,19 @@ static void run(LV2_Handle h, uint32_t n)
     }
 
     const double g = pow(10.0, (p->level ? *p->level : 0.0f) / 20.0);
+
+    /* ---- reverb tank ------------------------------------------------ */
+    const int    rev_on  = (p->rev_on && *p->rev_on > 0.5f);
+    const double rev_mix = rev_on ? (p->rev_mix ? *p->rev_mix : 0.0f) : 0.0;
+    {
+        const float rp[3] = { p->rev_tail ? *p->rev_tail : 2.0f,
+                              p->rev_damp ? *p->rev_damp : 3400.0f,
+                              p->rev_disp ? *p->rev_disp : 0.62f };
+        if (memcmp(rp, p->last_rev, sizeof rp) != 0) {
+            memcpy(p->last_rev, rp, sizeof rp);
+            spring_set(&p->rev, p->fs, rp[0], rp[1], rp[2]);
+        }
+    }
 
     const int   clip = (p->clip_on && *p->clip_on > 0.5f);
     const float dr  = p->drive ? *p->drive : 0.5f;
@@ -1415,6 +1447,18 @@ static void run(LV2_Handle h, uint32_t n)
 
         /* the wiper, not the stack output: the pot is in the network */
         double y = amp_pre ? stack_step(&p->stk, src) * g : src * g;
+
+        /* ---- reverb tank, BEFORE the power stage ----------------------
+           Ported from OnTheRoad.4. In the amp the recovered tank signal is
+           mixed with the dry preamp signal and the sum drives the phase
+           inverter, so the tail gets the same power-amp compression and
+           speaker colouration the dry signal does. After the cab it would be
+           a studio reverb sitting on top of an amp instead. Whatever feeds
+           the power stage feeds the tank -- with the F-2B INSTEAD OF the
+           amp's preamp, that is the F-2B. Mix 0 (the default) skips it
+           entirely, so 0.1 sessions sound as they did. */
+        if (rev_mix > 0.0)
+            y += rev_mix * spring_step(&p->rev, y);
         if (amp_on) {
             if (amp_ov) {
                 /* region C: the power stage at 2x */
