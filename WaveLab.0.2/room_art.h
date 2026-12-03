@@ -1,7 +1,7 @@
 /* room_art.h -- the cab room's cabinet, microphones, stands and cables.
  *
  * Included by wavelab_gui.c just before cb_room_static(); it uses that
- * file's geometry (ROOM_*, BAFFLE_Y, FLOOR_BOT, PIX_PER_M, cb_tn, cb_sc) and
+ * file's geometry (ROOM_*, BAFFLE_Y, FLOOR_BOT, cb_ppm, cb_spk, cb_tn, cb_sc) and
  * helpers (rrect, Skin, THEME_CAB). Nothing here decides where a microphone
  * IS -- cb_mx/cb_my do, from the same parameters the DSP runs -- this only
  * draws what stands there.
@@ -30,7 +30,7 @@ static double rm_floor_y(double d)
     return BAFFLE_Y + (FLOOR_BOT - BAFFLE_Y) * cb_tn(d);
 }
 /* pixels per metre for an object standing at depth d */
-static double rm_ppm(double d) { return PIX_PER_M * cb_sc(d) * RM_OBJ_K; }
+static double rm_ppm(double base, double d) { return base * cb_sc(d) * RM_OBJ_K; }
 
 typedef struct { double x, y, z; } V3;     /* x right, y up, z toward viewer */
 
@@ -369,12 +369,12 @@ static void rm_cable(cairo_t* cr, double kx, double ky, double fx, double fy,
    measures from, and the point that is dragged. d is its depth, side +1
    puts the stand to the right, -1 to the left. yaw is the off-axis angle in
    radians (end-address mics only show it). */
-static void rm_mic_setup(cairo_t* cr, int model, double mx, double my, double d,
+static void rm_mic_setup(cairo_t* cr, double base, int model, double mx, double my, double d,
                          int side, double yaw, const char* tag, int dragging)
 {
-    const double s  = rm_ppm(d);                      /* the mic and its mount */
+    const double s  = rm_ppm(base, d);                      /* the mic and its mount */
     const double db = d + 0.17;                       /* stand base depth      */
-    const double sb = rm_ppm(db);
+    const double sb = rm_ppm(base, db);
     const double bx = mx + side * 0.30 * sb;          /* stand hub, on the floor */
     const double by = rm_floor_y(db);
 
@@ -431,7 +431,7 @@ static void rm_mic_setup(cairo_t* cr, int model, double mx, double my, double d,
         const double ang[3] = { M_PI / 2, M_PI * 7 / 6, M_PI * 11 / 6 };
         for (int i = 0; i < 3; i++) {
             const double dx = cos(ang[i]) * 0.22, dz = sin(ang[i]) * 0.22;
-            const double lx = bx + dx * rm_ppm(db + dz);
+            const double lx = bx + dx * rm_ppm(base, db + dz);
             const double ly = rm_floor_y(db + dz);
             rm_tube(cr, bx, hy, lx, ly, fmax(1.5, 0.011 * sb), &M_BLACK);
             rm_knob(cr, lx, ly, fmax(1.2, 0.008 * sb), &M_BLACK);   /* foot */
@@ -694,16 +694,13 @@ static void rm_cabinet(cairo_t* cr, int cab, double x0, double y0, double cw,
         cairo_set_source(cr, wp); cairo_paint(cr);
         cairo_pattern_destroy(wp); cairo_surface_destroy(t);
     }
-    /* the speakers, darkening the cloth from behind */
+    /* the speakers, darkening the cloth from behind -- at the same centres
+       the microphone is placed against (cb_spk) */
     {
-        const int n = (cab == 2) ? 4 : (cab == 1 ? 2 : 1);
+        const int n = cb_spk(cab, 0, &(double){0}, &(double){0});
         for (int i = 0; i < n; i++) {
-            double cx, cy;
-            if (n == 1)      { cx = x0 + cw / 2; cy = y0 + bh / 2; }
-            else if (n == 2) { cx = x0 + cw / 2 + (i ? 1 : -1) * gw * 0.24; cy = y0 + bh / 2; }
-            else { cx = x0 + cw / 2 + ((i & 1) ? 1 : -1) * gw * 0.22;
-                   cy = y0 + bh * ((i < 2) ? 0.28 : 0.72); }
-            const double R = cone_r * 1.12;
+            double cx, cy; cb_spk(cab, i, &cx, &cy);
+            const double R = cone_r;
             cairo_pattern_t* sp = cairo_pattern_create_radial(cx, cy, 0, cx, cy, R);
             cairo_pattern_add_color_stop_rgba(sp, 0.00, 0, 0, 0, 0.34);
             cairo_pattern_add_color_stop_rgba(sp, 0.20, 0, 0, 0, 0.18);
@@ -747,10 +744,15 @@ static void rm_cabinet(cairo_t* cr, int cab, double x0, double y0, double cw,
         cairo_stroke(cr);
     }
 
-    /* the badge, upper left of the cloth: a brass plate stamped OTR */
+    /* the badge, a brass plate stamped OTR, in the clear cloth between the
+       speakers: upper left of a 1x12, top centre of a 2x12, the middle of
+       a 4x12 */
     {
-        const double w = fmax(22.0, cw * 0.13), h = w * 0.36;
-        const double bx = gx + gw * 0.07, by = gy + gh * 0.07;
+        const double w = fmax(20.0, fmin(26.0, cw * 0.13)), h = w * 0.36;
+        double bx, by;
+        if (cab == 0)      { bx = gx + 6;             by = gy + 5; }
+        else if (cab == 1) { bx = gx + (gw - w) / 2;  by = gy + 5; }
+        else               { bx = gx + (gw - w) / 2;  by = gy + (gh - h) / 2; }
         cairo_set_source_rgba(cr, 0, 0, 0, 0.40);
         rrect(cr, bx + 0.8, by + 1.0, w, h, 1.2); cairo_fill(cr);
         cairo_pattern_t* pb = cairo_pattern_create_linear(bx, by, bx, by + h);

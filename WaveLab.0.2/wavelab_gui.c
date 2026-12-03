@@ -338,8 +338,13 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 #define ROOM_CX   (ROOM_X + ROOM_W / 2)
 #define HORIZON   (ROOM_Y + 34)        /* back wall meets floor            */
 #define FLOOR_BOT (ROOM_Y + ROOM_H - 8)
-#define PIX_PER_M 300.0                /* lateral scale at the baffle      */
-#define BAFFLE_Y  (ROOM_Y + 160)       /* floor plane meets the cab front  */
+/* Lateral scale at the baffle is per CABINET now -- cb_ppm(). One fixed
+   300 px/m drew a 2x12 210 px wide but only 104 tall (0.35 m, against a real
+   0.46), so its 12-inch speakers did not fit and overlapped, and the 4x12
+   stood within 10 px of the top of the room. */
+#define CAB_TOP_AIR 50                 /* px of room above the cabinet      */
+#define PPM_MAX   240.0                /* the camera's closest framing     */
+#define BAFFLE_Y  (ROOM_Y + 168)       /* floor plane meets the cab front  */
 #define DEPTH_K   0.25                 /* perspective compression constant.
                                           0.9 crushed 2.5 cm and 30 cm into
                                           33 px; 0.25 spreads the first
@@ -2530,24 +2535,49 @@ static double cb_sc(double d) { return 1.0 + 1.6 * cb_tn(d); }
  * has them, not because the DSP sums them. The mic is therefore placed
  * against one designated driver, which is also what anybody actually does
  * with a 4x12: you mic one speaker, not the cabinet. */
+/* The cabinets as built: width from cab_geom (the DSP's), height and the
+   speaker layout from the real boxes. 12-inch drivers on 34-35 cm centres,
+   which is what keeps their 31 cm frames apart. */
+#define CAB_FEET 4.0
+static double cab_h_m(int cab) { return cab == 2 ? 0.75 : (cab == 1 ? 0.46 : 0.44); }
+#define SPK_R_M  0.150                 /* a 12-inch frame, radius            */
+
+/* Pixels per metre at the baffle: as close as PPM_MAX, but never so close
+   that the cabinet loses its CAB_TOP_AIR. Mic offsets use the same scale,
+   so the picture and the parameters stay in step for every cabinet. */
+static double cb_ppm(int cab)
+{
+    const double fit = (BAFFLE_Y - ROOM_Y - CAB_TOP_AIR - CAB_FEET) / cab_h_m(cab);
+    return fit < PPM_MAX ? fit : PPM_MAX;
+}
+
 static void cb_cabbox(int cab, double* cw, double* ch, double* x0, double* y0)
 {
     CabGeom g; cab_geom(cab, &g);
-    *cw = g.baffle_w * PIX_PER_M;
-    *ch = (cab == 2) ? 150.0 : (cab == 1 ? 104.0 : 96.0);
+    const double ppm = cb_ppm(cab);
+    *cw = g.baffle_w * ppm;
+    *ch = cab_h_m(cab) * ppm + CAB_FEET;       /* the body, on its feet */
     *x0 = ROOM_CX - *cw / 2.0;
     *y0 = BAFFLE_Y - *ch;
 }
 
-static void cb_cone(int cab, double* cx, double* cy)
+/* Speaker i's centre on screen; n through the return value. */
+static int cb_spk(int cab, int i, double* sx, double* sy)
 {
     double cw, ch, x0, y0;
     cb_cabbox(cab, &cw, &ch, &x0, &y0);
-    const double gw = cw - 22;
-    if (cab == 1)      { *cx = ROOM_CX - gw * 0.22; *cy = y0 + ch / 2; }
-    else if (cab == 2) { *cx = ROOM_CX - gw * 0.21; *cy = y0 + ch * 0.28; }
-    else               { *cx = ROOM_CX;             *cy = y0 + ch / 2; }
+    const double ppm = cb_ppm(cab);
+    const double mx = ROOM_CX, my = y0 + (ch - CAB_FEET) / 2;
+    if (cab == 0) { *sx = mx; *sy = my; return 1; }
+    if (cab == 1) { *sx = mx + (i ? 0.17 : -0.17) * ppm; *sy = my; return 2; }
+    *sx = mx + ((i & 1) ? 0.175 : -0.175) * ppm;
+    *sy = my + ((i < 2) ? -0.175 : 0.175) * ppm;
+    return 4;
 }
+
+/* The driver the microphone is placed against: the only one, the left one,
+   the top left one. */
+static void cb_cone(int cab, double* cx, double* cy) { cb_spk(cab, 0, cx, cy); }
 
 /* The microphone lives at CONE height, not on the floor.
  *
@@ -2564,7 +2594,7 @@ static double cb_my(int cab, double d)
 static double cb_mx(int cab, double a, double d)
 {
     double cx, cy; cb_cone(cab, &cx, &cy);
-    return cx + a * PIX_PER_M * cb_sc(d);
+    return cx + a * cb_ppm(cab) * cb_sc(d);
 }
 
 /* the inverse, for dragging: screen point back to (offset, distance) */
@@ -2578,7 +2608,7 @@ static void cb_unproject(int cab, int mx, int my, double* a, double* d)
     const double qm = MIC_DMAX / (MIC_DMAX + DEPTH_K);
     const double q  = t * qm;
     *d = (q >= 0.999) ? MIC_DMAX : q * DEPTH_K / (1.0 - q);
-    *a = ((double)mx - cx) / (PIX_PER_M * cb_sc(*d));
+    *a = ((double)mx - cx) / (cb_ppm(cab) * cb_sc(*d));
 }
 
 /* Build the parameter set the DSP is currently running, so the curve and
@@ -2706,9 +2736,9 @@ static void cb_room_static(cairo_t* cr, int cab, const Skin* sk, int theme)
     cairo_set_line_width(cr, 1.0);
     cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
     for (int i = -9; i <= 9; i++) {
-        const double xb = ROOM_CX + i * 0.10 * PIX_PER_M;
+        const double xb = ROOM_CX + i * 0.10 * cb_ppm(cab);
         cairo_move_to(cr, xb, BAFFLE_Y);
-        cairo_line_to(cr, ROOM_CX + i * 0.10 * PIX_PER_M * 2.6, FLOOR_BOT);
+        cairo_line_to(cr, ROOM_CX + i * 0.10 * cb_ppm(cab) * 2.6, FLOOR_BOT);
     }
     cairo_stroke(cr);
     /* depth rules at 10, 30, 60 cm and 1, 2 m */
@@ -2724,7 +2754,7 @@ static void cb_room_static(cairo_t* cr, int cab, const Skin* sk, int theme)
     {
         double cw, ch, x0, y0;
         cb_cabbox(cab, &cw, &ch, &x0, &y0);
-        rm_cabinet(cr, cab, x0, y0, cw, ch, g.cone_a * PIX_PER_M, sk, theme);
+        rm_cabinet(cr, cab, x0, y0, cw, ch, SPK_R_M * cb_ppm(cab), sk, theme);
     }
 
 }
@@ -2859,7 +2889,7 @@ static void draw_cabroom(cairo_t* cr, UI* u)
             const int model = isb ? q.bmic : q.mic;
             const double yaw = isb ? 0.0 : q.angle * M_PI / 180.0;
             const double key[8] = { model, mx, my, d, yaw, dragging,
-                                    ui_scale(u), 1.0 };
+                                    ui_scale(u), q.cab };
             const int li = isb ? 1 : 0;
             if (!u->mic_layer[li] || memcmp(key, u->mic_key[li], sizeof key)) {
                 if (!u->mic_layer[li])
@@ -2871,7 +2901,7 @@ static void draw_cabroom(cairo_t* cr, UI* u)
                 cairo_paint(lc);
                 cairo_set_operator(lc, CAIRO_OPERATOR_OVER);
                 cairo_translate(lc, -(double)ROOM_X, -(double)ROOM_Y);
-                rm_mic_setup(lc, model, mx, my, d, isb ? -1 : 1, yaw,
+                rm_mic_setup(lc, cb_ppm(q.cab), model, mx, my, d, isb ? -1 : 1, yaw,
                              isb ? "B" : "A", dragging);
                 cairo_destroy(lc);
                 memcpy(u->mic_key[li], key, sizeof key);
