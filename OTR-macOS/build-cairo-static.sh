@@ -81,11 +81,26 @@ case "$(uname -s)" in
           FONT_FLAGS="--enable-quartz --enable-quartz-font --disable-ft --disable-fc"
           # Match the plugin, or the static archives cannot be linked into it.
           export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.15}"
-          ARCHFLAGS="${ARCHFLAGS:--arch $(uname -m)}"
+          # OTR_ARCH picks the TARGET architecture (x86_64 or arm64); default is
+          # this machine's. build-universal.sh runs this script once per arch.
+          #
+          # --host/--build are passed EXPLICITLY, always, for two reasons:
+          #  * building for the other arch, configure must know it is cross-
+          #    compiling, or it tries to RUN its test programs and dies with
+          #    "cannot run C compiled programs";
+          #  * the 2018 config.guess in these tarballs reports an M-series Mac
+          #    as "arm-apple-darwin" -- 32-bit ARM -- which sends pixman after
+          #    ARMv6/v7 assembly that cannot build for arm64. Naming the triple
+          #    ourselves bypasses the guess on both kinds of Mac.
+          OTR_ARCH="${OTR_ARCH:-$(uname -m)}"
+          triple() { case "$1" in arm64) echo aarch64-apple-darwin ;; *) echo x86_64-apple-darwin ;; esac; }
+          HOSTARGS="--host=$(triple "$OTR_ARCH") --build=$(triple "$(uname -m)")"
+          ARCHFLAGS="${ARCHFLAGS:--arch $OTR_ARCH}"
           export CFLAGS="${CFLAGS:-} -O2 $ARCHFLAGS"
           export LDFLAGS="${LDFLAGS:-} $ARCHFLAGS"
           say "== macOS: quartz font backend, ${ARCHFLAGS}, target $MACOSX_DEPLOYMENT_TARGET" ;;
   *)      FONT_FLAGS="--enable-ft --enable-fc --disable-quartz"
+          HOSTARGS=""
           export CFLAGS="${CFLAGS:-} -O2 -fPIC"
           say "== not macOS: freetype/fontconfig backend (this is the flag check)" ;;
 esac
@@ -126,7 +141,9 @@ unpack() {  # $1 = basename
 # mystery three steps later; on the first Mac run it did exactly that.
 conf() {   # $1 = dir, rest = configure args
     local dir="$1"; shift
-    local sig="$*"
+    # CFLAGS are part of the signature: the arch lives there (-arch arm64),
+    # and without it an x86_64 tree is silently reused for an arm64 build.
+    local sig="$* | $CFLAGS"
     ( cd "$dir"
       # Re-configure when the FLAGS CHANGE, not just when there is no Makefile.
       # Skipping on "Makefile exists" alone means editing this script has no
@@ -137,7 +154,7 @@ conf() {   # $1 = dir, rest = configure args
           : # already configured with exactly these arguments
       else
           [ -f Makefile ] && { make distclean >/dev/null 2>&1 || true; }
-          ./configure "$@" >config-run.log 2>&1 || {
+          ./configure "$@" $HOSTARGS >config-run.log 2>&1 || {
               echo "--- configure failed, last 25 lines ---" >&2
               tail -25 config-run.log >&2
               exit 1

@@ -15,9 +15,18 @@ is in here and what is deliberately not.
 cp -R OTR-macOS ~/Desktop/
 cd ~/Desktop/OTR-macOS
 cp -R <repo>/WaveLab.0.1 src/          # the sources are NOT duplicated in here
-bash build-au.sh                        # plugins + standalone
+bash build-au.sh                        # host-arch test build, installs locally
+bash build-universal.sh                 # RELEASE: x86_64 + arm64, on the M-series Mac
 bash build-installer.sh                 # dist/OTR-nodal-DK-<version>.pkg
 ```
+
+**Ship only what `build-universal.sh` produced.** `build-au.sh` builds for the
+CPU it runs on, and the first `dist/OTR-nodal-DK-0.1.0.pkg` was packaged from
+that on the Intel Mac: every bundle in it is x86_64 only, and on Apple Silicon
+the installer does not open. `build-installer.sh` now refuses non-universal
+bundles. Run `build-universal.sh` on the **Apple Silicon** Mac (with Rosetta):
+clap-wrapper's AU build helper must *execute* for each target arch, and an Intel
+Mac cannot execute the arm64 one.
 
 ## What is here
 
@@ -25,7 +34,8 @@ bash build-installer.sh                 # dist/OTR-nodal-DK-<version>.pkg
 |---|---|
 | `sdks.tar.gz` | clap, clap-wrapper, vst3sdk, AudioUnitSDK, lv2, rtaudio, rtmidi — every version pinned; `VERSIONS.txt` inside says which and why |
 | `cairosrc/*.tar.*` | pixman, libpng, cairo sources. macOS ships none of them and a customer's Mac has no Homebrew, so they are linked statically |
-| `build-au.sh` | plugins and standalone |
+| `build-au.sh` | plugins and standalone, host arch only (testing) |
+| `build-universal.sh` | the release build: both arches, `lipo`-joined, signed |
 | `build-cairo-static.sh` | the static cairo the GUI needs |
 | `build-installer.sh` | the shipping `.pkg` |
 | `installer/` | the icon, and the installer's welcome/conclusion/background |
@@ -43,6 +53,7 @@ this folder 411 MB instead of 89 MB, and a diff unreadable.
 | `cairosrc/build/` (162 MB) | `build-cairo-static.sh` unpacks the tarballs |
 | `cairo-static/` | the same script |
 | `build-cmake/` (46 MB) | `build-au.sh` |
+| `build-cmake-x86_64/`, `build-cmake-arm64/`, `build-universal/`, `cairo-static-*/` | `build-universal.sh` |
 | `build-installer/` (62 MB) | `build-installer.sh` |
 | `src/` | **the repo's own `WaveLab.0.1/`** — copy it in, see above |
 
@@ -54,7 +65,7 @@ else was fixed.
 
 ## The scripts are copies — keep them in step
 
-`build-au.sh`, `build-cairo-static.sh`, `build-installer.sh` and `installer/`
+`build-au.sh`, `build-cairo-static.sh`, `build-installer.sh`, `build-universal.sh` and `installer/`
 exist **both** here and in `WaveLab.0.1/`. The copies in `WaveLab.0.1/` are
 canonical; these are the ones a Mac actually runs.
 

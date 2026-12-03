@@ -404,3 +404,22 @@ exit 0\n")
                 "$<TARGET_FILE_DIR:wavelab_standalone>/../Info.plist"
         COMMENT "WaveLab: pointing CFBundleIconFile at Icon.icns")
 endif()
+
+# clap-wrapper's standalone Info.plist template builds CFBundleIdentifier as
+# "${MACOSX_BUNDLE_BUNDLE_NAME}.standalone" -- here "On The Road Wave Lab.
+# standalone", spaces included. That is not a valid bundle identifier: codesign
+# and notarisation reject it, and Installer receipts key on it. Same pattern as
+# the icon fix above: set it after the plist is generated.
+if(TARGET wavelab_standalone AND APPLE)
+    set(_otr_bundle_id "${CMAKE_BINARY_DIR}/set-bundle-id.sh")
+    file(WRITE "${_otr_bundle_id}"
+"#!/bin/sh\n\
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier org.saldev.wavelab.standalone' \"$1\" >/dev/null 2>&1\n\
+exit 0\n")
+    file(CHMOD "${_otr_bundle_id}" PERMISSIONS
+         OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
+    add_custom_command(TARGET wavelab_standalone POST_BUILD
+        COMMAND "${_otr_bundle_id}"
+                "$<TARGET_FILE_DIR:wavelab_standalone>/../Info.plist"
+        COMMENT "WaveLab: setting a valid standalone CFBundleIdentifier")
+endif()

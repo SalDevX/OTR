@@ -34,7 +34,11 @@
 set -eu
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD="${OTR_BUILD_DIR:-$HERE/build-cmake}"
+# build-universal/ when it exists: that is the release build. build-cmake/ is
+# build-au.sh's host-arch-only test build and must not be shipped.
+if [ -n "${OTR_BUILD_DIR:-}" ]; then BUILD="$OTR_BUILD_DIR"
+elif [ -d "$HERE/build-universal/assets" ]; then BUILD="$HERE/build-universal"
+else BUILD="$HERE/build-cmake"; fi
 ASSETS="$BUILD/assets"
 WORK="$HERE/build-installer"
 DIST="$HERE/dist"
@@ -51,6 +55,31 @@ fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 command -v pkgbuild     >/dev/null || fail "pkgbuild not found (Command Line Tools)"
 command -v productbuild >/dev/null || fail "productbuild not found"
 [ -d "$ASSETS" ] || fail "no $ASSETS -- run build-au.sh first"
+
+# ---- architectures ---------------------------------------------------------
+# The first shipped .pkg was x86_64 only: it was built from build-cmake/ on the
+# Intel Mac, and nothing here looked. Every Mach-O is now checked, and the
+# answer decides hostArchitectures below.
+say "== architectures ($BUILD) =="
+UNIVERSAL=1
+while IFS= read -r -d '' f; do
+    archs="$(lipo -archs "$f" 2>/dev/null)" || continue
+    echo "  ${f#"$ASSETS/"}: $archs"
+    case " $archs " in *" arm64 "*) ;; *) UNIVERSAL=0 ;; esac
+    case " $archs " in *" x86_64 "*) ;; *) UNIVERSAL=0 ;; esac
+done < <(find "$ASSETS" -type f -perm -u+x -print0)
+if [ "$UNIVERSAL" = 1 ]; then
+    # Tells Installer the package runs natively on both. Without it, an
+    # Apple Silicon Mac assumes the INSTALLER needs Rosetta and asks to install
+    # it before showing anything -- or shows nothing if that is declined.
+    HOSTARCH=' hostArchitectures="arm64,x86_64"'
+else
+    [ "${OTR_ALLOW_THIN:-0}" = 1 ] || fail "these bundles are not universal, so they will
+       not run on Apple Silicon. Run build-universal.sh (on the M-series Mac) first.
+       To package them anyway for an Intel-only test: OTR_ALLOW_THIN=1"
+    HOSTARCH=''
+    echo "  WARNING: not universal -- Intel only, by request"
+fi
 
 rm -rf "$WORK"; mkdir -p "$WORK" "$DIST"
 
@@ -129,7 +158,7 @@ cat <<XML
     <!-- customize="always" opens on the component list rather than hiding it
          behind a Customize button, because choosing formats IS the point of
          this installer. -->
-    <options customize="always" require-scripts="false" rootVolumeOnly="true"/>
+    <options customize="always" require-scripts="false" rootVolumeOnly="true"$HOSTARCH/>
     <domains enable_anywhere="false" enable_currentUserHome="false"
              enable_localSystem="true"/>
     <welcome file="welcome.html" mime-type="text/html"/>
@@ -189,9 +218,15 @@ done
 
 say "== building the package =="
 OUT="$DIST/OTR-nodal-DK-$VERSION.pkg"
+# OTR_INSTALLER_SIGN_ID="Developer ID Installer: <name> (<TEAMID>)" signs the
+# package. That is a DIFFERENT certificate from the "Developer ID Application"
+# one build-universal.sh signs the bundles with; both are needed to notarise.
+SIGNARG=()
+[ -n "${OTR_INSTALLER_SIGN_ID:-}" ] && SIGNARG=(--sign "$OTR_INSTALLER_SIGN_ID" --timestamp)
 productbuild --distribution "$DISTXML" \
              --package-path "$WORK" \
              --resources "$RESDIR" \
+             ${SIGNARG[@]+"${SIGNARG[@]}"} \
              "$OUT" >/dev/null || fail "productbuild failed"
 
 say "== result =="
@@ -203,10 +238,16 @@ for c in au vst3 clap app; do
 done
 cat <<EOF
 
-  UNSIGNED, so Gatekeeper will refuse a double-click on another Mac.
-  Right-click -> Open is the documented way in, or sign it:
+  Signed: ${OTR_INSTALLER_SIGN_ID:-NO}
 
-      productbuild --sign "Developer ID Installer: <name>" ...
+  Unsigned, Gatekeeper refuses it on any other Mac. On macOS 15 and later
+  right-click -> Open no longer gets past that: the user opens it once, then
+  System Settings -> Privacy & Security -> "Open Anyway". For a real release:
+
+      OTR_SIGN_ID="Developer ID Application: <name> (<TEAMID>)" bash build-universal.sh
+      OTR_INSTALLER_SIGN_ID="Developer ID Installer: <name> (<TEAMID>)" bash build-installer.sh
+      xcrun notarytool submit "$OUT" --keychain-profile <profile> --wait
+      xcrun stapler staple "$OUT"
 
   Test it here without installing:
       installer -pkg "$OUT" -target / -dumplog   # needs sudo, DOES install
