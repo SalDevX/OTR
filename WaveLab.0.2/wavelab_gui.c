@@ -442,15 +442,15 @@ typedef struct {
    mockup draws it, with the ON/OFF legends ending at 400 to its left. */
 #define MINIX(i) (373 + (i) * 68)
 
-/* NO CLEAN: the clipper's clean path (port 119). Dark = the stock pedal,
-   which passes the guitar at unity under the clipping; lit = the mod that
-   takes it out -- lit means engaged, like every other switch here. It sits IN the TUBE SCREAMER rule, which breaks around it, because
+/* CLEAN: the clipper's clean path (port 119). Lit = the stock pedal, which
+   passes the guitar at unity under the clipping; dark, the default, = the
+   distortion without it -- lit means engaged, like every other switch here. It sits IN the TUBE SCREAMER rule, which breaks around it, because
    the plate has no room left for a bat switch without moving the knobs.
    Right-aligned to end 14 px before the bracket's corner. */
 #define TSCL_X  ((int)(MINIX(0) + MINI_W - 18 - 8 - 14 - SW_W))
 #define TSCL_RY (TSP_Y + TSP_H - 11)                 /* the rule's own y   */
 #define TSCL_Y  ((int)(TSCL_RY - SW_H / 2.0))
-#define TSCL_LBL "NO CLEAN"
+#define TSCL_LBL "CLEAN"
 
 /* The amp group is a MIXED row -- every switch sits beside the knob it
    belongs to, rather than in a separate strip underneath -- so the
@@ -1862,7 +1862,7 @@ static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h,
     cairo_move_to(cr, x + 12, ry); cairo_line_to(cr, x + 22, ry);
     cairo_stroke(cr);
 
-    /* The run breaks for NO CLEAN: legend, then its switch, then on to the
+    /* The run breaks for CLEAN: legend, then its switch, then on to the
        bracket. */
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10);
@@ -2179,7 +2179,7 @@ static void field_box(int i, int* x, int* y, int* w, int* h)
                              /* The artwork switch is SW_H tall with its
                                 caption baseline 12 under it. It used to take
                                 the bat switch's 78 px, and that box reached
-                                down into the voicing row: a click on NO CLEAN
+                                down into the voicing row: a click on CLEAN
                                 laid bare panel over BLUES DRIVE. */
                              *x = c->x - 6;  *y = c->y - 6;
                              *w = MINI2_W + 12;

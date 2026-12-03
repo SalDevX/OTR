@@ -139,7 +139,7 @@
 #define P_PRE_OS     58     /* run the triode at OTR_OS instead of base  */
 #define P_TONE       59     /* TS-808 tone pot, 0..1                     */
 #define P_TONE_ON    60     /* real tone/level section in circuit        */
-#define P_TS_CUT     119    /* clipper's clean path: 0 stock, 1 removed  */
+#define P_TS_CLEAN   119    /* clipper's clean path: 1 blended in (stock), 0 out */
 
 /* ---- speaker as a load, and speaker as a radiator -------------------
  * Two different things that a "cabinet" control usually conflates. The
@@ -346,7 +346,7 @@ typedef struct {
     float        last_tone, last_tone_on;
     const float* tone;              /* TS-808 tone pot                    */
     const float* tone_on;           /* IC1b tone/level section engaged    */
-    const float* ts_cut;            /* 1 = the clipper's clean path out   */
+    const float* ts_clean;          /* 1 = the clipper's clean path in    */
     float        last_ts_clean;
     PreStage     pre;
     float        last_pre[5];       /* rp, rk, ck, vpp, rl                 */
@@ -688,7 +688,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_PRE_OS:     p->pre_os     = (const float*)data; break;
         case P_TONE:       p->tone       = (const float*)data; break;
         case P_TONE_ON:    p->tone_on    = (const float*)data; break;
-        case P_TS_CUT:     p->ts_cut     = (const float*)data; break;
+        case P_TS_CLEAN:   p->ts_clean   = (const float*)data; break;
         case P_AMP_AREA:   p->amp_area   = (const float*)data; break;
         case P_AMP_TURNS:  p->amp_turns  = (const float*)data; break;
         case P_AMP_RK:     p->amp_rk     = (const float*)data; break;
@@ -904,7 +904,9 @@ static void run(LV2_Handle h, uint32_t n)
         p->last_tone = tone_v; p->last_tone_on = tone_e; tw_changed = 1;
     }
     /* 0 or unconnected = stock, so older sessions sound as they did. */
-    const float ts_cl = (p->ts_cut && *p->ts_cut > 0.5f) ? 0.0f : 1.0f;
+    /* CLEAN, off by default (2026-12-04): the clean path is blended in
+       only when the switch is lit. Unconnected = the default, off. */
+    const float ts_cl = (p->ts_clean && *p->ts_clean > 0.5f) ? 1.0f : 0.0f;
     if (ts_cl != p->last_ts_clean) { p->last_ts_clean = ts_cl; tw_changed = 1; }
 
     /* The 0.1 stack parts live on their own ports, not in the tweak block, so
