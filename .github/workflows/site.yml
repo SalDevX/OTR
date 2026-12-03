@@ -1,0 +1,62 @@
+# Deploys site/ to Cloudflare (Workers static assets) on every push to master
+# that changes it: the page at https://saildev.org/. The same `wrangler deploy`
+# a person runs in site/, with site/wrangler.toml as the whole configuration.
+#
+# Needs two repository secrets (Settings -> Secrets and variables -> Actions):
+#   CLOUDFLARE_API_TOKEN   a Cloudflare API token from the "Edit Cloudflare
+#                          Workers" template, limited to this account and the
+#                          saildev.org zone
+#   CLOUDFLARE_ACCOUNT_ID  the account's ID (Cloudflare dashboard, account home)
+# Without them the run warns and deploys nothing, rather than failing red.
+name: Site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - 'site/**'
+      - '.github/workflows/site.yml'
+
+# Deploys land in push order; a newer one replaces one still queued.
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Cloudflare credentials present?
+        id: creds
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set: nothing deployed (see .github/workflows/site.yml)"
+          fi
+
+      - name: Deploy to Cloudflare
+        if: steps.creds.outputs.ok == '1'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          command: deploy
+
+      - name: Check the live page
+        if: steps.creds.outputs.ok == '1'
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://saildev.org/)
+          echo "https://saildev.org/ -> $code"
+          [ "$code" = 200 ] || { echo "::error::saildev.org answered $code after the deploy"; exit 1; }
