@@ -348,7 +348,11 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 
 #define CRV_X     (786 + CDX)
 #define CRV_Y     (CB_Y + 12)
-#define CRV_W     498
+/* 498 until the reverb arrived (2026-12-03): the knob block beside it went
+   from three columns at 106 to four at 96, the amp panel's own pitch (84 px
+   knobs, 12 px apart), and the 76 px that took came off this graph. The
+   right-hand edge of the block did not move. */
+#define CRV_W     422
 #define CRV_H     196
 #define CRV_PTS   220              /* points across the response curve  */
 
@@ -356,12 +360,22 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 /* The right-hand column used to end flush with the cab panel's edge -- 0px
    clear. The reference leaves 2.99% of the panel width, so pull it in. */
 #define CB_RMARGIN 32
-#define CBK(i)    (1318 - CB_RMARGIN + CDX + (i) * 106)
+/* Four columns now: the cab's three, then the reverb's. Column 3 ends where
+   column 2 used to (1318 + 2*106 + KNOB_D, less the margin), and the block
+   grows to the LEFT into what the response graph gave up. */
+#define CB_KP     96
+#define CBK(i)    (1318 + 2 * 106 - 3 * CB_KP - CB_RMARGIN + CDX + (i) * CB_KP)
 #define CBR0      (CB_Y + 18)
 #define CBR1      (CB_Y + 148)
 /* REACTIVE and CABINET belong with the cabinet, not on the amp panel.
    They sit under the mic knobs, where the panel was empty. */
-#define CBSW(i)   (1340 - CB_RMARGIN + CDX + (i) * 124)
+/* In the GAPS between knob columns 0|1 and 2|3, not under a column: each
+   switch's lamp sits at the height of the readouts above it, 14 px right of
+   the group's centre (which is 30 px in from CBSW, measured off a render),
+   and centred under a column at the 96 px pitch it landed on "0.15" and
+   "70 Hz". In the gaps the lamps clear even "500 Hz" and "18000 Hz", and the
+   pair sits symmetric about the block. */
+#define CBSW(i)   (CBK(2 * (i)) + KNOB_D / 2 + CB_KP / 2 - 30)
 /* Lifted 18 px. These two carry their legends BELOW the bat, at about
    CB_Y + 300, which is the same height as the field strip -- so at 256 they
    ate the right-hand third of it and the strip could only hold five fields.
@@ -543,6 +557,10 @@ static const Ctl CTLS[] = {
 {72,CBK(0),CBK(0),CBR1,K_KNOB,PANEL_CAB,"ROOM",     "", NULL,NULL, 0.15f,0.f,1.f,0.01f},
 {73,CBK(1),CBK(1),CBR1,K_KNOB,PANEL_CAB,"LOW CUT", "Hz",NULL,NULL, 70.f,20.f,500.f,5.f},
 {74,CBK(2),CBK(2),CBR1,K_KNOB,PANEL_CAB,"HIGH CUT","Hz",NULL,NULL,12000.f,1000.f,20000.f,250.f},
+/* The spring tank, from OnTheRoad.4: one knob, as the amp it came off has.
+   Decay, damping and dispersion stay host parameters, for voicing rather
+   than playing. Its own column at the end of the cab block. */
+{115,CBK(3),CBK(3),CBR0,K_KNOB,PANEL_CAB,"REVERB",  "", NULL,NULL, 0.f,0.f,1.f,0.01f},
 
 /* --- component plate ------------------------------------------------ */
 
@@ -2548,7 +2566,7 @@ static const char* MIC_NAMES[3] = { "DYNAMIC", "RIBBON", "CONDENSER" };
    so the row pitch comes in from 38 to 24 and the segments lose 4 px of
    height. The strip has to finish clear of the field row at CB_Y + 308:
    the last row now ends at CB_Y + 290, which leaves 18. */
-#define SEL_W 118
+#define SEL_W 110   /* 118 until CRV_W lost 76 px; three of these must fit under it */
 #define SEL_H 20
 #define SEL_CY (CRV_Y + CRV_H + 14)
 #define SEL_MY (CRV_Y + CRV_H + 38)
