@@ -3344,26 +3344,9 @@ static void draw(UI* u)
 
     draw_cabroom(cr, u);
 
-    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, 9.5);
-    cab_ink(cr, u->tolex_i, 0.9);
-    const int fy = win_h(u) - 14;
-    /* This used to derive from the bottom-left corner protector's footprint
-       so the text could not slide under it. The protectors are gone, so it
-       is a plain margin now -- the old value, which reads well.
-       The hint also used to be shortened, or dropped entirely, to stay clear
-       of the diagnostic line on the same baseline. That line is gone too, so
-       the full hint always fits and always shows. */
-    /* Was an absolute 58, which is 16px inside a 42px margin. The margin is
-       wider now, and 58 put the hint out on the cabinet frame itself. */
-    const double hint_x = GP_X + 16.0;
-    {
-        const char* hint =
-            "drag a knob  \xe2\x80\xa2  double-click to type a value  "
-            "\xe2\x80\xa2  Shift drags fine  \xe2\x80\xa2  wheel steps  "
-            "\xe2\x80\xa2  right-click resets";
-        cairo_move_to(cr, hint_x, fy); cairo_show_text(cr, hint);
-    }
+    /* The usage hint that ran along the bottom of the covering ("drag a
+       knob * double-click to type a value * ...") is gone: a development
+       aid, not part of the amp's face (removed 2026-12-04). */
 
     cairo_destroy(cr);
 
