@@ -8,11 +8,13 @@ compatibility_date = "2026-12-01"
 # visitors could not reach the site -- while proxied records in the same zone
 # (cdn.) got both. So the names are ordinary PROXIED DNS records in the
 # dashboard (A @ and A www, 192.0.2.1, a placeholder never contacted) and the
-# Worker takes their traffic by route.
+# Worker takes their traffic by route. zone_id, not zone_name: a name has to
+# be looked up, which needs Zone Read; the id does not (the CI token is
+# Workers Scripts + Workers Routes only).
 # This must sit ABOVE [assets]: anything after a [table] header belongs to it.
 routes = [
-  { pattern = "saildev.org/*", zone_name = "saildev.org" },
-  { pattern = "www.saildev.org/*", zone_name = "saildev.org" },
+  { pattern = "saildev.org/*", zone_id = "9607a4adb25d0ee037791621290799f0" },
+  { pattern = "www.saildev.org/*", zone_id = "9607a4adb25d0ee037791621290799f0" },
 ]
 
 [assets]
