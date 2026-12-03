@@ -58,3 +58,6 @@ OTR-macOS/dist/*.pkg
 
 # Private notes and drafts, kept out of this public repo
 avid-signing-request-draft.md
+
+# wrangler cache
+site/.wrangler/
