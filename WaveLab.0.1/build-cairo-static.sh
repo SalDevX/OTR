@@ -177,6 +177,15 @@ conf "$SRC/build/$PIXMAN" --prefix="$PREFIX" --enable-static --disable-shared \
 
 say "== libpng =="
 unpack "$LIBPNG"
+# libpng < 1.6.44 picks <fp.h> -- a classic Mac OS header gone for decades --
+# whenever TARGET_OS_MAC is defined, a test meant for MPW/CodeWarrior. Newer
+# macOS SDKs define it through zlib.h, so the build dies with
+#   pngpriv.h:524: fatal error: 'fp.h' file not found
+# on a current Mac and not on the macOS 13 machine this was first built on.
+# Upstream's fix (1.6.44) is to drop that one condition; same here, idempotent,
+# perl rather than sed -i because BSD and GNU sed disagree on -i.
+perl -pi -e 's/ \|\| defined\(TARGET_OS_MAC\)//' "$SRC/build/$LIBPNG/pngpriv.h" \
+    || fail "could not patch libpng's pngpriv.h"
 conf "$SRC/build/$LIBPNG" --prefix="$PREFIX" --enable-static --disable-shared \
     || fail "libpng configure failed"
 ( cd "$SRC/build/$LIBPNG" && make -j"$JOBS" >/dev/null && make install >/dev/null ) \
