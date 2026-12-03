@@ -1002,6 +1002,8 @@ static void setv(UI* u, const Ctl* c, float v)
     /* The tone-stack switch changes whether MID is connected, so
        it has to repaint more than itself. */
     if (c->port == P_STACK_TYPE_UI) { u->redraw = 1; return; }
+    /* AMP also lights the pilot lamp, which is not inside its box. */
+    if (c->port == 32) { u->redraw = 1; return; }
     if (c >= CTLS && i < NCTLS && ctl_visible(u, i)) {
         u->part_id = i; u->part_dirty = 1;
     } else {
@@ -2136,6 +2138,15 @@ static void field_box(int i, int* x, int* y, int* w, int* h)
                              *x = c->x - 6;  *y = c->y - 6;
                              *w = (int)KDIA(c->kind) + 12;
                              *h = (int)KDIA(c->kind) + 34; }
+    else if (c->kind == K_MINI2) {
+                             /* The artwork switch is SW_H tall with its
+                                caption baseline 12 under it. It used to take
+                                the bat switch's 78 px, and that box reached
+                                down into the voicing row: a click on NO CLEAN
+                                laid bare panel over BLUES DRIVE. */
+                             *x = c->x - 6;  *y = c->y - 6;
+                             *w = MINI2_W + 12;
+                             *h = (int)SW_H + (c->label[0] ? 18 : 0) + 12; }
     else if (IS_BAT(c->kind)) { *x = c->x - 6;  *y = c->y - 6;
                              *w = MW(CTLS[i].kind) + 12; *h = MINI_H + 26; }
     else                   { *x = c->lx - 6; *y = c->y - 16;
@@ -3137,6 +3148,23 @@ static void draw_partial(UI* u, const int* ids, int count)
      * highlight wash, and drawing identical text over itself is invisible.
      * It is the VALUE changing that made it visible. */
     partial_ground(cr, u);
+    /* The ground covers EVERYTHING in the clip, including the edge of any
+       neighbour the box overlaps -- the CLIPPER switch's box takes in the
+       rim of the LEVEL knob beside it, and a click left a flat slice cut out
+       of the knob. So redraw every other control that reaches into the clip
+       (the clip keeps it to the overlap), then the ones asked for on top. */
+    for (int j = 0; j < NCTLS; j++) {
+        int skip = !ctl_visible(u, j);
+        for (int k = 0; k < count && !skip; k++) if (ids[k] == j) skip = 1;
+        if (skip) continue;
+        int jx, jy, jw, jh; field_box(j, &jx, &jy, &jw, &jh);
+        for (int k = 0; k < n; k++)
+            if (jx < bx[k] + bw[k] && bx[k] < jx + jw &&
+                jy < by[k] + bh[k] && by[k] < jy + jh) {
+                draw_field(cr, u, j);
+                break;
+            }
+    }
     for (int k = 0; k < count; k++)
         if (ctl_visible(u, ids[k]))
             draw_field(cr, u, ids[k]);
@@ -3691,6 +3719,7 @@ static void port_event(LV2UI_Handle h, uint32_t port, uint32_t size,
             only = k;
         }
     if (port == (uint32_t)P_STACK_TYPE_UI) u->redraw = 1;   /* dims MID/BOOST */
+    else if (port == 32)                   u->redraw = 1;   /* + pilot lamp   */
     else if (only >= 0) { u->part_id = only; u->part_dirty = 1; }
     else                { u->redraw = 1; }
 }

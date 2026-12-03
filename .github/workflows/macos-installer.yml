@@ -40,7 +40,7 @@ concurrency:
 # kit copies WaveLab.0.2 in and build-installer.sh names the package from its
 # VERSION, so the three must move together.
 env:
-  PKG: OTR-macOS/dist/OTR-nodal-DK-0.2.2.pkg
+  PKG: OTR-macOS/dist/OTR-nodal-DK-0.2.3.pkg
 
 jobs:
   pkg:
