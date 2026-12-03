@@ -21,7 +21,10 @@ on:
 
 jobs:
   pkg:
-    runs-on: macos-14          # Apple Silicon (M1)
+    # macos-latest rather than a pinned image: macos-14 was retired and the run
+    # was refused before it started. Every current macOS image is Apple Silicon;
+    # the Toolchain step prints which one was used.
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +44,7 @@ jobs:
           if [ -d /Library/Developer/CommandLineTools ]; then
             sudo xcode-select -s /Library/Developer/CommandLineTools
           fi
-          xcode-select -p; cmake --version | head -1
+          sw_vers; uname -m; xcode-select -p; cmake --version | head -1
 
       - name: Assemble the kit as README.md describes
         run: |
