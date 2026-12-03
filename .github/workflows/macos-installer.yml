@@ -1,0 +1,80 @@
+# Builds the universal (Intel + Apple Silicon) macOS installer on a GitHub-hosted
+# Apple Silicon Mac, then installs it there and runs auval on BOTH slices.
+#
+# Why a cloud Mac: the arm64 Audio Unit can only be built on Apple Silicon
+# (clap-wrapper's AU build helper is executed during the build), and there is
+# no Apple Silicon Mac at hand. This runs OTR-macOS/build-universal.sh and
+# build-installer.sh unchanged, exactly as README.md tells a person to.
+#
+# Result: the "OTR-nodal-DK-pkg" artifact on the run's page, a zip holding the
+# single .pkg.
+name: macOS installer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos-universal]
+    paths:
+      - 'OTR-macOS/**'
+      - 'WaveLab.0.1/**'
+      - '.github/workflows/macos-installer.yml'
+
+jobs:
+  pkg:
+    runs-on: macos-14          # Apple Silicon (M1)
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          # pkg-config is needed only to BUILD static cairo (see
+          # build-cairo-static.sh); nothing that ships depends on it.
+          brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
+          # Rosetta runs the x86_64 AU build helper.
+          arch -x86_64 /usr/bin/true 2>/dev/null \
+            || sudo softwareupdate --install-rosetta --agree-to-license
+          # The runner has full Xcode, which makes CMakeLists.txt use
+          # clap-wrapper's own MainMenu nib. The standalone that has been tested
+          # is the Command Line Tools one, whose menu and window come from
+          # otr_standalone_nib.m -- build that one.
+          if [ -d /Library/Developer/CommandLineTools ]; then
+            sudo xcode-select -s /Library/Developer/CommandLineTools
+          fi
+          xcode-select -p; cmake --version | head -1
+
+      - name: Assemble the kit as README.md describes
+        run: |
+          mkdir -p OTR-macOS/src
+          cp -R WaveLab.0.1 OTR-macOS/src/
+
+      - name: Build universal bundles
+        run: bash OTR-macOS/build-universal.sh
+
+      - name: Build the installer
+        run: bash OTR-macOS/build-installer.sh
+
+      - name: Check the package
+        run: |
+          PKG=OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg
+          pkgutil --expand "$PKG" "$RUNNER_TEMP/x"
+          grep -q 'hostArchitectures="arm64,x86_64"' "$RUNNER_TEMP/x/Distribution" \
+            || { echo "::error::package is not marked universal"; exit 1; }
+          shasum -a 256 "$PKG"
+
+      - name: Install it and validate the Audio Unit, both architectures
+        run: |
+          sudo installer -pkg OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg -target /
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aufx Wlb1 Sldv
+          arch -x86_64 auval -v aufx Wlb1 Sldv
+
+      # Only on success. The checkout already holds the OLD x86_64-only .pkg at
+      # this path, so uploading after a failure would publish that one under
+      # the same name.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OTR-nodal-DK-pkg
+          path: OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg
+          if-no-files-found: error
