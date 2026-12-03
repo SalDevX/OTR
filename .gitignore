@@ -61,3 +61,4 @@ avid-signing-request-draft.md
 
 # wrangler cache
 site/.wrangler/
+site/node_modules/

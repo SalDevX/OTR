@@ -2,3 +2,6 @@ wrangler.toml
 .assetsignore
 audio/README.md
 .wrangler
+node_modules
+package.json
+package-lock.json
