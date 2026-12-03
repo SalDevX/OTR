@@ -588,17 +588,6 @@ static void rm_cabinet(cairo_t* cr, int cab, double x0, double y0, double cw,
     const double foot = 4.0;
     const double bh = ch - foot;                 /* body height, on its feet */
 
-    /* soft contact shadow */
-    cairo_save(cr);
-    cairo_translate(cr, x0 + cw / 2, y0 + ch + 1);
-    cairo_scale(cr, 1.0, 0.13);
-    cairo_pattern_t* sh = cairo_pattern_create_radial(0, 0, cw * 0.30, 0, 0, cw * 0.68);
-    cairo_pattern_add_color_stop_rgba(sh, 0, 0, 0, 0, 0.60);
-    cairo_pattern_add_color_stop_rgba(sh, 1, 0, 0, 0, 0.0);
-    cairo_arc(cr, 0, 0, cw * 0.68, 0, 2 * M_PI);
-    cairo_set_source(cr, sh); cairo_fill(cr); cairo_pattern_destroy(sh);
-    cairo_restore(cr);
-
     /* rubber feet */
     for (int i = 0; i < 2; i++) {
         const double fx = i ? x0 + cw * 0.88 : x0 + cw * 0.06;

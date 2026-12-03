@@ -2544,6 +2544,9 @@ static double cb_sc(double d) { return 1.0 + 1.6 * cb_tn(d); }
 static double cab_h_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.48 : 0.44); }
 static double cab_w_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.78 : 0.50); }
 #define SPK_DX_M 0.18                  /* speaker centre from the middle    */
+/* The cabinet stands out on the floor, not against the wall: its feet are
+   this far below the line where the back wall meets the floor. */
+#define CAB_DROP 14.0
 #define SPK_R_M  0.150                 /* a 12-inch frame, radius            */
 
 /* Pixels per metre at the baffle: as close as PPM_MAX, but never so close
@@ -2561,7 +2564,7 @@ static void cb_cabbox(int cab, double* cw, double* ch, double* x0, double* y0)
     *cw = cab_w_m(cab) * ppm;
     *ch = cab_h_m(cab) * ppm + CAB_FEET;       /* the body, on its feet */
     *x0 = ROOM_CX - *cw / 2.0;
-    *y0 = BAFFLE_Y - *ch;
+    *y0 = BAFFLE_Y + CAB_DROP - *ch;
 }
 
 /* Speaker i's centre on screen; n through the return value. */
