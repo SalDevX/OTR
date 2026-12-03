@@ -76,6 +76,16 @@ if [ ! -d "$SDKS" ]; then
     say "== unpacking SDKs =="
     tar -xzf "$HERE/sdks.tar.gz" -C "$HERE" || fail "could not unpack sdks.tar.gz"
 fi
+# clap-wrapper's AU build helper maps aufx/aumu/aumi to its wrapper types and
+# sends anything else -- aumf, which CMakeLists.txt uses -- to the INSTRUMENT
+# wrapper, with only a warning in the build log. Treat aumf as the effect it is.
+# Idempotent; perl rather than sed -i because BSD and GNU sed disagree on -i.
+HELPER="$SDKS/clap-wrapper/src/detail/auv2/build-helper/build-helper.cpp"
+grep -q 'u.type == "aumf"' "$HELPER" \
+    || perl -pi -e 's/else if \(u\.type == "aufx"\)/else if (u.type == "aufx" || u.type == "aumf")/' "$HELPER" \
+    || fail "could not patch clap-wrapper's AU build helper"
+grep -q 'u.type == "aumf"' "$HELPER" || fail "clap-wrapper's AU build helper was not patched for aumf"
+
 
 # ---- one complete build per architecture ---------------------------------
 JOBS="$(sysctl -n hw.ncpu)"

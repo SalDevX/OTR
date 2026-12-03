@@ -39,7 +39,7 @@ unpacks `sdks.tar.gz` and passes `-DWAVELAB_SDK_DIR` so CMake downloads
 nothing. They are an archive rather than a folder because 30 MB of small files
 takes minutes to write to FAT32 and one archive takes half a second.
 
-The gate is `auval -v aufx Wlb1 Sldv`. If auval fails, Logic and GarageBand
+The gate is `auval -v aumf Wlb1 Sldv`. If auval fails, Logic and GarageBand
 will not load it whatever REAPER does. `Wlb1`/`Sldv` are the subtype and
 manufacturer codes; they are permanent once shipped, because macOS matches
 saved sessions to a plugin by that pair, and `Sldv` must be registered with

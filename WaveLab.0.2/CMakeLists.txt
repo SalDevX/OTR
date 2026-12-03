@@ -348,10 +348,17 @@ make_clapfirst_plugins(
     # session to a plugin, so changing them orphans every project that used
     # the old pair. Four characters each, and the manufacturer code must be
     # registered with Apple for a public release.
+    #
+    # aumf (music effect), not aufx: the plugin takes MIDI, and auval warned
+    # that MusicDeviceMIDIEvent on an aufx "should be" aumf -- a unit Logic may
+    # refuse. Changed 2026-12-03, before any public release; the one test copy
+    # of 0.1.0 shipped as aufx, so a session saved with that copy will not find
+    # this one. clap-wrapper's AU build helper does not know aumf and would
+    # wrap it as an instrument; build-au.sh / build-universal.sh patch it.
     AUV2_MANUFACTURER_NAME "saldev"
     AUV2_MANUFACTURER_CODE "Sldv"
     AUV2_SUBTYPE_CODE      "Wlb1"
-    AUV2_INSTRUMENT_TYPE   "aufx"
+    AUV2_INSTRUMENT_TYPE   "aumf"
 )
 
 # ---- standalone: the nib replacement -------------------------------------

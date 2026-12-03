@@ -83,8 +83,8 @@ jobs:
           sudo installer -pkg OTR-macOS/dist/OTR-nodal-DK-0.1.0.pkg -target /
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 2
-          auval -v aufx Wlb1 Sldv
-          arch -x86_64 auval -v aufx Wlb1 Sldv
+          auval -v aumf Wlb1 Sldv
+          arch -x86_64 auval -v aumf Wlb1 Sldv
 
       # Only on success. The checkout already holds the OLD x86_64-only .pkg at
       # this path, so uploading after a failure would publish that one under

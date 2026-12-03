@@ -64,6 +64,16 @@ for s in clap clap-wrapper vst3sdk AudioUnitSDK; do
 done
 echo "  SDKs       $SDKS (offline)"
 
+# clap-wrapper's AU build helper maps aufx/aumu/aumi to its wrapper types and
+# sends anything else -- aumf, which CMakeLists.txt uses -- to the INSTRUMENT
+# wrapper, with only a warning in the build log. Treat aumf as the effect it is.
+# Idempotent; perl rather than sed -i because BSD and GNU sed disagree on -i.
+HELPER="$SDKS/clap-wrapper/src/detail/auv2/build-helper/build-helper.cpp"
+grep -q 'u.type == "aumf"' "$HELPER" \
+    || perl -pi -e 's/else if \(u\.type == "aufx"\)/else if (u.type == "aufx" || u.type == "aumf")/' "$HELPER" \
+    || fail "could not patch clap-wrapper's AU build helper"
+grep -q 'u.type == "aumf"' "$HELPER" || fail "clap-wrapper's AU build helper was not patched for aumf"
+
 ARCH="$(uname -m)"
 say "== environment =="
 echo "  macOS      $(sw_vers -productVersion)  ($ARCH)"
