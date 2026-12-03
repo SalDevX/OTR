@@ -57,9 +57,11 @@ carries build timestamps.
 
 auval's three warnings are not failures and were present before: no
 recommended property, preset name not retained, and `MusicDeviceMIDIEvent` on an
-`aufx` (it "should be" `aumf`). The last is fixed after this run: the AU is now
-`aumf`, and clap-wrapper's build helper is patched to wrap `aumf` as an effect
-rather than an instrument. Sessions saved with the `aufx` test copy will not
+`aufx` (it "should be" `aumf`). The last is gone after this run: the AU is now
+`aumf`, because MIDI input is planned (the plugin reads none yet; the warning
+itself came from clap-wrapper building every AU on the instrument factory),
+and clap-wrapper's build helper is patched to wrap `aumf` as an effect rather
+than an instrument. Sessions saved with the `aufx` test copy will not
 find the new one.
 
 ## Open

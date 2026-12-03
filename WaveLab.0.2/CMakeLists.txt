@@ -349,9 +349,13 @@ make_clapfirst_plugins(
     # the old pair. Four characters each, and the manufacturer code must be
     # registered with Apple for a public release.
     #
-    # aumf (music effect), not aufx: the plugin takes MIDI, and auval warned
-    # that MusicDeviceMIDIEvent on an aufx "should be" aumf -- a unit Logic may
-    # refuse. Changed 2026-12-03, before any public release; the one test copy
+    # aumf (music effect), not aufx: MIDI input is planned, and the type is
+    # part of the AU's identity, so it changes now rather than after release.
+    # The plugin reads no MIDI yet; until it does, Logic shows a MIDI input
+    # menu on it that does nothing. (auval's "MusicDeviceMIDIEvent on an aufx"
+    # warning was clap-wrapper's doing -- it builds every AU on the instrument
+    # factory -- not a reason by itself.) Changed 2026-12-03, before any public
+    # release; the one test copy
     # of 0.1.0 shipped as aufx, so a session saved with that copy will not find
     # this one. clap-wrapper's AU build helper does not know aumf and would
     # wrap it as an instrument; build-au.sh / build-universal.sh patch it.
