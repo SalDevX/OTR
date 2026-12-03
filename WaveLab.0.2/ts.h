@@ -160,6 +160,7 @@ typedef struct {
     double tcin, tr5, trt, tc6, tr8, tr7, tc5, trin, tr109;
     double tone;                           /* pot position, 0..1  */
     int    tone_stage;                     /* 0 = old RC stand-in */
+    int    clean;                          /* 1 = stock clean path, 0 = mod */
 } TSParts;
 
 static void ts_parts_default(TSParts* q)
@@ -175,6 +176,7 @@ static void ts_parts_default(TSParts* q)
     q->tc6  = TS_TC6;  q->tr8 = TS_TR8; q->tr7 = TS_TR7; q->tc5 = TS_TC5;
     q->trin = TS_TRIN; q->tr109 = TS_TR109;
     q->tone = 0.5; q->tone_stage = 0;   /* OFF until the topology is verified */
+    q->clean = 1;                       /* the stock pedal                  */
 }
 
 /* ---- nullor lookup table ---------------------------------------------
@@ -497,7 +499,23 @@ static void ts_rebuild(TSStage* s, double drive)
        of 47nF put it at 3386 Hz, nearly five times too high, and that is what
        made the stage sound harsh and naked. TS_OUT2 is the node after it, and
        it is also IC1b's non-inverting input. */
-    ts_stamp(G,  TS_OUT, TS_OUT2, 1.0 / s->p.r8);
+    if (s->p.clean) {
+        ts_stamp(G,  TS_OUT, TS_OUT2, 1.0 / s->p.r8);
+    } else {
+        /* THE CLEAN-PATH MOD. The stage is non-inverting, so
+               V(out) = V(in) + V(out) - V(n),   V(n) = V(in)
+           i.e. the guitar at unity plus whatever the diodes and the drive
+           network put across the feedback leg. R8 is driven here from that
+           feedback voltage alone, V(out) - V(n), through an ideal unity
+           differential buffer: it loads neither node, so the clipping loop
+           is exactly the stock one and only what LEAVES it changes. R8/C5,
+           IC1b's tone and the LEVEL pot follow unchanged.
+           KCL at OUT2: g * (V(out2) - V(out) + V(n)) leaves through R8. */
+        const double g8 = 1.0 / s->p.r8;
+        G[TS_OUT2][TS_OUT2] += g8;
+        G[TS_OUT2][TS_OUT]  -= g8;
+        G[TS_OUT2][TS_NINV] += g8;
+    }
     ts_stamp(Cm, TS_OUT2, -1,     s->p.c5);
 
     /* Compensation network on IC1a's internal node. The nullor has no such

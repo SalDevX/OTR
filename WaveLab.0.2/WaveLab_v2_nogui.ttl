@@ -798,4 +798,10 @@ lv2:port
     lv2:index 118 ; lv2:symbol "rev_disp" ; lv2:name "Reverb Dispersion" ;
     lv2:default 0.62 ; lv2:minimum 0.0 ; lv2:maximum 0.78 ;
     rdfs:comment "How much boing. This is the allpass coefficient of the dispersion cascade: it sets how much more the springs delay low frequencies than high, which is what turns each echo into a descending chirp. At 0 the tank becomes an ordinary delay network and stops sounding like a spring at all. Above about 0.78 the cascade rings on its own and stops sounding mechanical, so it is clamped there."
+] , [
+    a lv2:InputPort , lv2:ControlPort ;
+    lv2:index 119 ; lv2:symbol "ts_clean" ; lv2:name "Clipper Clean Path" ;
+    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+    lv2:portProperty lv2:toggled ;
+    rdfs:comment "On is the stock TS-808: its clipping stage is a non-inverting op-amp, so the output is the clean guitar at unity PLUS the clipped part, and below about 720 Hz almost all of it is clean. Off is a mod: the pedal's roll-off, tone and level section are fed only the voltage across the feedback network -- the distortion without the clean guitar under it. Thinner in the low end, because the clean path was carrying it."
 ] .

@@ -139,6 +139,7 @@
 #define P_PRE_OS     58     /* run the triode at OTR_OS instead of base  */
 #define P_TONE       59     /* TS-808 tone pot, 0..1                     */
 #define P_TONE_ON    60     /* real tone/level section in circuit        */
+#define P_TS_CLEAN   119    /* clipper's clean path: 1 stock, 0 the mod  */
 
 /* ---- speaker as a load, and speaker as a radiator -------------------
  * Two different things that a "cabinet" control usually conflates. The
@@ -343,6 +344,8 @@ typedef struct {
     float        last_tone, last_tone_on;
     const float* tone;              /* TS-808 tone pot                    */
     const float* tone_on;           /* IC1b tone/level section engaged    */
+    const float* ts_clean;          /* the clipper's clean path (1 stock) */
+    float        last_ts_clean;
     PreStage     pre;
     float        last_pre[5];       /* rp, rk, ck, vpp, rl                 */
     int          pre_primed;
@@ -683,6 +686,7 @@ static void connect_port(LV2_Handle h, uint32_t port, void* data)
         case P_PRE_OS:     p->pre_os     = (const float*)data; break;
         case P_TONE:       p->tone       = (const float*)data; break;
         case P_TONE_ON:    p->tone_on    = (const float*)data; break;
+        case P_TS_CLEAN:   p->ts_clean   = (const float*)data; break;
         case P_AMP_AREA:   p->amp_area   = (const float*)data; break;
         case P_AMP_TURNS:  p->amp_turns  = (const float*)data; break;
         case P_AMP_RK:     p->amp_rk     = (const float*)data; break;
@@ -896,6 +900,9 @@ static void run(LV2_Handle h, uint32_t n)
     if (tone_v != p->last_tone || tone_e != p->last_tone_on) {
         p->last_tone = tone_v; p->last_tone_on = tone_e; tw_changed = 1;
     }
+    /* Unconnected = stock, so hosts with 0.1/0.2 sessions hear what they did. */
+    const float ts_cl = (!p->ts_clean || *p->ts_clean > 0.5f) ? 1.0f : 0.0f;
+    if (ts_cl != p->last_ts_clean) { p->last_ts_clean = ts_cl; tw_changed = 1; }
 
     /* The 0.1 stack parts live on their own ports, not in the tweak block, so
        they have to force the refactor themselves -- otherwise turning the
@@ -951,6 +958,7 @@ static void run(LV2_Handle h, uint32_t n)
         q.dasym  = p->ts_asym ? *p->ts_asym : 0.0f;
         q.tone       = p->tone ? *p->tone : 0.5f;
         q.tone_stage = (p->tone_on && *p->tone_on > 0.5f) ? 1 : 0;
+        q.clean      = ts_cl > 0.5f;
         ts_set_parts(&p->ts, &q);
     }
 

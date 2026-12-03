@@ -432,6 +432,16 @@ typedef struct {
    mockup draws it, with the ON/OFF legends ending at 400 to its left. */
 #define MINIX(i) (373 + (i) * 68)
 
+/* CLEAN: the clipper's clean path (port 119). Lit = the stock pedal, which
+   passes the guitar at unity under the clipping; dark = the mod that takes
+   it out. It sits IN the TUBE SCREAMER rule, which breaks around it, because
+   the plate has no room left for a bat switch without moving the knobs.
+   Right-aligned to end 14 px before the bracket's corner. */
+#define TSCL_X  ((int)(MINIX(0) + MINI_W - 18 - 8 - 14 - SW_W))
+#define TSCL_RY (TSP_Y + TSP_H - 11)                 /* the rule's own y   */
+#define TSCL_Y  ((int)(TSCL_RY - SW_H / 2.0))
+#define TSCL_LBL "CLEAN"
+
 /* The amp group is a MIXED row -- every switch sits beside the knob it
    belongs to, rather than in a separate strip underneath -- so the
    positions are spelled out instead of stepped on a grid. Knobs are
@@ -520,6 +530,9 @@ static const Ctl CTLS[] = {
 /* No legend: the TUBE SCREAMER rule brackets this switch, which says what it
    belongs to more clearly than the word CLIPPER did. Same as BOOST below. */
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
+/* No caption under it -- its legend is drawn inline on the rule, to the left
+   (ts_subpanel). The caption slot would fall off the plate. */
+{119,TSCL_X,TSCL_X,TSCL_Y,K_MINI2,PANEL_GREEN,"",        "",NULL,NULL,     1.f,0.f,1.f,1.f},
 /* BASS lives above the MID switch now and is drawn with the artwork rather
    than as a bat toggle -- there are only 44 px between the panel top and the
    switch row, and a bat assembly is 52. See BASS_SW_X. */
@@ -607,7 +620,7 @@ static const Ctl CTLS[] = {
    host's values never arrive. That is exactly what happened when the cab
    gained ports 96..104: the panel drew "-nan" and "1.6e-28" for Wood and
    Width, which looked like a rendering bug and was a buffer overrun. */
-#define N_PORTS 119  /* 0..118: ..., the F-2B studio preamp, the reverb tank */
+#define N_PORTS 120  /* 0..119: ..., the F-2B studio preamp, the reverb tank, the clipper's clean path */
 #define N_UIV   2
 
 #define NCOLS 7
@@ -1810,7 +1823,21 @@ static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h,
     cairo_move_to(cr, x + 12, ry); cairo_line_to(cr, x + 22, ry);
     cairo_stroke(cr);
 
+    /* The run breaks for CLEAN: legend, then its switch, then on to the
+       bracket. */
+    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 10);
+    cairo_text_extents_t cte; cairo_text_extents(cr, TSCL_LBL, &cte);
+    const double clx = TSCL_X - 7 - cte.x_advance;
+    cairo_set_source_rgba(cr, 0.87, 0.89, 0.84, 0.95);
+    cairo_move_to(cr, clx, ry + cte.height / 2.0);
+    cairo_show_text(cr, TSCL_LBL);
+    cairo_set_source_rgba(cr, 0.90, 0.93, 0.88, 0.35);
+
     cairo_move_to(cr, x + 30 + adv, ry);
+    cairo_line_to(cr, clx - 7, ry);
+    cairo_stroke(cr);
+    cairo_move_to(cr, TSCL_X + SW_W + 5, ry);
     cairo_line_to(cr, bx - rad, ry);
     /* right-then-up: centre is inset up-left of the corner, so the arc runs
        backwards from pi/2 to 0 */
