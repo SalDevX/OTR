@@ -879,7 +879,8 @@ typedef struct {
        log/exp/Bessel calls in the way of every mouse move. Cached against
        the parameters that produced it. */
     double crv[CRV_PTS + 1];
-    float  crv_sig[9];
+    double crvA[CRV_PTS + 1], crvB[CRV_PTS + 1];   /* each mic alone    */
+    float  crv_sig[14];
     int    crv_valid;
     cairo_surface_t* room_bg;   /* static room, keyed on cab type */
     /* Each microphone setup (mic, mount, stand, cable) cached as its own
@@ -2799,12 +2800,32 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             cairo_show_text(cr, db_s);
         }
 
+        /* each mic alone, faint, labelled at the right end -- only when
+           mic B is actually in the blend */
+        const double* tr = THEME_TRACE[theme_of(u ? u->tolex_i : 0)];
+        if (u->vals[99] > 1e-3f) {
+            for (int k = 0; k < 2; k++) {
+                const double* c = k ? u->crvB : u->crvA;
+                cairo_set_line_width(cr, 1.0);
+                cairo_set_source_rgba(cr, tr[0], tr[1], tr[2], 0.38);
+                if (k) { const double dsh[] = { 3.0, 2.5 }; cairo_set_dash(cr, dsh, 2, 0); }
+                for (int i = 0; i <= CRV_PTS; i++) {
+                    const double x = CRV_X + CRV_W * i / (double)CRV_PTS;
+                    const double y = CRV_Y + CRV_H / 2.0 - c[i] * (CRV_H - 20) / 60.0;
+                    if (i == 0) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
+                }
+                cairo_stroke(cr);
+                cairo_set_dash(cr, NULL, 0, 0);
+            }
+            cairo_set_font_size(cr, 9.0);
+            cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.60);
+            cairo_move_to(cr, CRV_X + 6, CRV_Y + 25);
+            cairo_show_text(cr, "bold A+B   thin A   dashed B");
+        }
+
         /* the curve */
         cairo_set_line_width(cr, 1.8);
-        {
-            const double* tr = THEME_TRACE[theme_of(u ? u->tolex_i : 0)];
-            cairo_set_source_rgb(cr, tr[0], tr[1], tr[2]);
-        }
+        cairo_set_source_rgb(cr, tr[0], tr[1], tr[2]);
         for (int i = 0; i <= CRV_PTS; i++) {
             const double x = CRV_X + CRV_W * i / (double)CRV_PTS;
             const double y = CRV_Y + CRV_H / 2.0 - u->crv[i] * (CRV_H - 20) / 60.0;
@@ -2957,9 +2978,13 @@ static void draw_cabroom(cairo_t* cr, UI* u)
         /* Recompute only when the cabinet parameters have actually moved.
            Everything else -- hover, a knob elsewhere on the panel, the host
            asking for an expose -- reuses the cached curve. */
-        const float sig[9] = { u->vals[67], u->vals[68], u->vals[69],
-                               u->vals[70], u->vals[71], u->vals[72],
-                               u->vals[73], u->vals[74], u->vals[63] };
+        /* Mic B, the blend and Wood were missing from this, so moving mic
+           B (or Wood) changed the sound and left the curve where it was. */
+        const float sig[14] = { u->vals[67], u->vals[68], u->vals[69],
+                                u->vals[70], u->vals[71], u->vals[72],
+                                u->vals[73], u->vals[74], u->vals[63],
+                                u->vals[96], u->vals[97], u->vals[98],
+                                u->vals[99], u->vals[102] };
         const int crv_stale = (!u->crv_valid || !u->crv_bg ||
                                memcmp(sig, u->crv_sig, sizeof sig) != 0);
         if (crv_stale) {
@@ -2968,13 +2993,24 @@ static void draw_cabroom(cairo_t* cr, UI* u)
             for (double f = 150.0; f <= 2000.0; f *= 1.15) {
                 lref += log(cab_mag(&q, &g, f)); nref++;
             }
+            /* Levelled the way the DSP levels its IR: by mic A's midband.
+               The bold curve is the two mics blended as they reach a mono
+               mix (Mic Width 0) -- the comb mic B puts in is the point of
+               it. The faint ones are each mic alone. */
             const double ref = exp(lref / nref);
+            CabParts qb = q;
+            qb.dist = q.bdist; qb.axis = q.baxis; qb.mic = q.bmic;
             for (int i = 0; i <= CRV_PTS; i++) {
                 const double f = exp(lo + (hi - lo) * i / (double)CRV_PTS);
-                double db = 20.0 * log10(cab_mag(&q, &g, f) / ref);
-                if (db >  22.0) db =  22.0;
-                if (db < -34.0) db = -34.0;
-                u->crv[i] = db;
+                const double ma = cab_mag(&q, &g, f), mb = cab_mag(&qb, &g, f);
+                double v[3] = { cab_mix2(&q, &g, f, ma, mb, q.bblend), ma, mb };
+                for (int k = 0; k < 3; k++) {
+                    double db = 20.0 * log10(v[k] / ref);
+                    if (db >  22.0) db =  22.0;
+                    if (db < -34.0) db = -34.0;
+                    v[k] = db;
+                }
+                u->crv[i] = v[0]; u->crvA[i] = v[1]; u->crvB[i] = v[2];
             }
             u->crv_valid = 1;
         }
