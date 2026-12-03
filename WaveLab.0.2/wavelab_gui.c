@@ -2545,8 +2545,10 @@ static double cab_h_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.48 : 0.4
 static double cab_w_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.78 : 0.50); }
 #define SPK_DX_M 0.18                  /* speaker centre from the middle    */
 /* The cabinet stands out on the floor, not against the wall: its feet are
-   this far below the line where the back wall meets the floor. */
-#define CAB_DROP 14.0
+   this far below the line where the back wall meets the floor. The 4x12
+   stands further forward, which is what lets it be drawn big and still
+   keep some room above it. */
+static double cab_drop(int cab) { return cab == 2 ? 32.0 : 14.0; }
 #define SPK_R_M  0.150                 /* a 12-inch frame, radius            */
 
 /* Pixels per metre at the baffle: as close as PPM_MAX, but never so close
@@ -2554,6 +2556,9 @@ static double cab_w_m(int cab) { return cab == 2 ? 0.80 : (cab == 1 ? 0.78 : 0.5
    so the picture and the parameters stay in step for every cabinet. */
 static double cb_ppm(int cab)
 {
+    /* The 4x12 by the fit below came out 114 px tall, smaller on screen
+       than the 2x12: it is drawn big instead, 164 px, standing forward. */
+    if (cab == 2) return 205.0;
     const double fit = (BAFFLE_Y - ROOM_Y - CAB_TOP_AIR - CAB_FEET) / cab_h_m(cab);
     return fit < PPM_MAX ? fit : PPM_MAX;
 }
@@ -2564,7 +2569,7 @@ static void cb_cabbox(int cab, double* cw, double* ch, double* x0, double* y0)
     *cw = cab_w_m(cab) * ppm;
     *ch = cab_h_m(cab) * ppm + CAB_FEET;       /* the body, on its feet */
     *x0 = ROOM_CX - *cw / 2.0;
-    *y0 = BAFFLE_Y + CAB_DROP - *ch;
+    *y0 = BAFFLE_Y + cab_drop(cab) - *ch;
 }
 
 /* Speaker i's centre on screen; n through the return value. */
