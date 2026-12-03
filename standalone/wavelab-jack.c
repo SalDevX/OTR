@@ -43,6 +43,8 @@
 #include <X11/Xutil.h>
 
 #include "ports.inc"
+#include "audio_settings.h"
+#include "otr_standalone.h"
 
 #define RING     32768                 /* power of two */
 #define ATOM_CAP 8192
@@ -55,6 +57,10 @@ static jack_port_t          *g_in, *g_out, *g_out_r;
 /* PORTS row of the plug-in's right output, or -1 for a mono plug-in (0.1).
    0.2 is stereo at the microphones: `out` is left, `out_r` right. */
 static int                   g_ix_out_r = -1;
+/* PORTS row of mic_width: in a mono output mode it is pointed at zero for
+   every block, so both channels are the fitted mic blend (audio_settings.h). */
+static int                   g_ix_width = -1;
+static const float           g_zero = 0.0f;
 static const LV2_Descriptor* g_desc;
 static LV2_Handle            g_h;
 static float                 g_ctrl[N_PORTDEFS];
@@ -169,8 +175,13 @@ static void render_block(float* in, float* out, float* out_r, uint32_t n)
 
     g_desc->connect_port(g_h, 0, in);
     g_desc->connect_port(g_h, 1, out);
+    const int mono = as_out_mode() != AS_OUT_STEREO;
     if (g_ix_out_r >= 0)
-        g_desc->connect_port(g_h, (uint32_t)PORTS[g_ix_out_r].idx, out_r);
+        g_desc->connect_port(g_h, (uint32_t)PORTS[g_ix_out_r].idx, mono ? NULL : out_r);
+    if (g_ix_width >= 0)
+        g_desc->connect_port(g_h, (uint32_t)PORTS[g_ix_width].idx,
+                             mono ? (void*)&g_zero : (void*)&g_ctrl[g_ix_width]);
+    if (mono && out_r) memset(out_r, 0, sizeof(float) * n);
 
     memset(g_atom, 0, 8);
     ((uint32_t*)g_atom)[0] = ATOM_CAP - 8;
@@ -224,10 +235,14 @@ static void* pulse_thread(void* a)
             fprintf(stderr, "pulse read: %s\n", pa_strerror(err)); break;
         }
         render_block(in, out, st ? out_r : NULL, g_pa_frames);
-        if (st)
+        if (st) {
+            const int m = as_out_mode();
             for (uint32_t i = 0; i < g_pa_frames; i++) {
-                il[2 * i] = out[i]; il[2 * i + 1] = out_r[i];
+                const float l = out[i];
+                il[2 * i]     = m == AS_OUT_STEREO ? l : m == AS_OUT_MONO_2 ? 0.f : l;
+                il[2 * i + 1] = m == AS_OUT_STEREO ? out_r[i] : m == AS_OUT_MONO_1 ? 0.f : l;
             }
+        }
         if (pa_simple_write(g_pa_out, st ? il : out, st ? 2 * bytes : bytes, &err) < 0) {
             fprintf(stderr, "pulse write: %s\n", pa_strerror(err)); break;
         }
@@ -235,7 +250,7 @@ static void* pulse_thread(void* a)
     return NULL;
 }
 
-static int on_xrun(void* a) { (void)a; fprintf(stderr, "XRUN\n"); return 0; }
+static int on_xrun(void* a) { (void)a; as_count_xrun(); fprintf(stderr, "XRUN\n"); return 0; }
 
 /* ---- config file ------------------------------------------------------- */
 static void load_conf(int announce)
@@ -361,7 +376,12 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
     f_map.URI = LV2_URID__map; f_map.data = &map;
     /* No parent feature: the UI then parents to the root window, i.e. it
        becomes a normal top-level application window and maps itself. */
-    const LV2_Feature* feats[] = { &f_map, NULL };
+    /* The standalone's own extra: its presence draws the AUDIO gear in the
+       amp window, which opens the settings (audio_settings.c). */
+    static OtrStandaloneSettings settings = { NULL, as_open };
+    static LV2_Feature f_settings;
+    f_settings.URI = OTR_STANDALONE_SETTINGS_URI; f_settings.data = &settings;
+    const LV2_Feature* feats[] = { &f_map, &f_settings, NULL };
 
     LV2UI_Widget widget = NULL;
     g_uih = g_ui->instantiate(g_ui, plugin_uri, bundle_of(uiso),
@@ -375,6 +395,7 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
        frame. Standing alone it needs a title, or it shows up as "N/A" in the
        task list. Its own display connection is private to it, so use a
        separate one purely to set the property. */
+    if (widget) as_set_parent((unsigned long)(uintptr_t)widget);
     if (widget) {
         Display* d = XOpenDisplay(NULL);
         if (d) {
@@ -472,8 +493,10 @@ int main(int argc, char** argv)
                "%s/.lv2/OnTheRoadWaveLab_v2.lv2/WaveLab_v2.so",
                home && *home ? home : "."); }
 
-    for (int i = 0; i < N_PORTDEFS; i++)
-        if (!strcmp(PORTS[i].sym, "out_r")) g_ix_out_r = i;
+    for (int i = 0; i < N_PORTDEFS; i++) {
+        if (!strcmp(PORTS[i].sym, "out_r"))     g_ix_out_r = i;
+        if (!strcmp(PORTS[i].sym, "mic_width")) g_ix_width = i;
+    }
 
     const char* so   = sobuf_def;
     const char* uri  = "urn:saldev:otrwavelab_v2";
@@ -650,17 +673,14 @@ int main(int argc, char** argv)
                               "(not fatal)\n"); }
     }
 
-    if (autoconnect && g_client) {
-        const char** cap = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
-                                          JackPortIsPhysical | JackPortIsOutput);
-        if (cap && cap[0]) jack_connect(g_client, cap[0], jack_port_name(g_in));
-        if (cap) jack_free(cap);
-        const char** pb = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
-                                         JackPortIsPhysical | JackPortIsInput);
-        if (pb && pb[0]) jack_connect(g_client, jack_port_name(g_out), pb[0]);
-        if (pb && pb[1]) jack_connect(g_client, jack_port_name(g_out_r ? g_out_r : g_out), pb[1]);
-        if (pb) jack_free(pb);
-    }
+    /* Routing, buffer and output mode come from the Audio settings (the gear
+       in the amp window), remembered in ~/.config/wavelab/audio.conf. With
+       nothing saved yet an interface is chosen -- an external one before the
+       built-in card -- so a first launch plays without a patchbay. --connect
+       is kept for scripts and now means the same thing. */
+    (void)autoconnect;
+    as_init(g_client, g_in, g_out, g_out_r, sr);
+    const int wired = as_start(1);
 
     const unsigned blk = g_client ? jack_get_buffer_size(g_client) : g_pa_frames;
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig); signal(SIGUSR1, on_sig);
@@ -673,7 +693,8 @@ int main(int argc, char** argv)
         "SIGUSR1 for status, Ctrl-C to stop.\n",
         so, uri, backend, sr, blk, 1000.0 * blk / sr,
         g_conf[0] ? g_conf : "(none)", g_log ? g_log : "(none)",
-        g_client ? "wire them in your patchbay"
+        g_client ? (wired ? "from Audio settings (the gear in the window)"
+                          : "not wired: open Audio settings (the gear)")
                  : "default Pulse source and sink");
 
     char uibuf[1100];   /* must hold `so` (up to 1024) plus "_gui" */
@@ -698,9 +719,11 @@ int main(int argc, char** argv)
             ui_pump();                              /* meters, solver health */
             if (g_uiidle->idle(g_uih) != 0) break;   /* window closed */
         }
+        as_pump();                                  /* the settings window */
         usleep(g_uih ? 16000 : 200000);
     }
     gui_close();
+    as_shutdown();                     /* release the buffer size we forced */
 
     __atomic_store_n(&g_go, 0, __ATOMIC_RELEASE);
     pthread_join(th, NULL);

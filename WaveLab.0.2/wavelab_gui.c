@@ -46,6 +46,7 @@
    from. A picture of the filter that could drift out of step with the
    filter would be worse than no picture. */
 #include "cab.h"
+#include "otr_standalone.h"
 #include "knob.h"
 #include <stdlib.h>
 #include <string.h>
@@ -816,6 +817,9 @@ typedef struct {
     LV2UI_Write_Function write;
     LV2UI_Controller     controller;
     LV2_URID_Map*        map;
+    /* Only the standalone app passes this (otr_standalone.h). NULL in every
+       DAW, and then the gear is neither drawn nor clickable. */
+    const OtrStandaloneSettings* settings;
     struct { LV2_URID frame, data, peak, rms, fs, dec, Float, Int, Vector,
                       Object, eventTransfer; } uris;
 
@@ -3165,6 +3169,8 @@ static void draw_meter(UI* u)
     cairo_surface_flush(u->surf);
 }
 
+static void draw_gear(cairo_t* cr, int hover);   /* below, with the lamp */
+
 static void draw(UI* u)
 {
     cairo_t* cr = ui_ctx(ui_scale(u), u->pixs ? u->pixs : u->surf);
@@ -3187,6 +3193,7 @@ static void draw(UI* u)
        Driven by amp_on (32), NOT clip_on (8) as before -- a power lamp that
        lit with the CLIPPER was simply wired to the wrong port. */
     jewel(cr, LAMP_X, LAMP_Y, u->vals[32] > 0.5f);
+    if (u->settings) draw_gear(cr, 0);
     level_meter(cr, MET_X,  MET_Y, MET_W, MET_H, "IN",  u->vals[P_IN_PEAK_UI]);
     level_meter(cr, MET2_X, MET_Y, MET_W, MET_H, "OUT", u->vals[P_OUT_PEAK_UI]);
 
@@ -3445,6 +3452,8 @@ static LV2UI_Handle instantiate(
             u->map = (LV2_URID_Map*)features[i]->data;
         else if (!strcmp(features[i]->URI, LV2_UI__resize))
             rz = (LV2UI_Resize*)features[i]->data;
+        else if (!strcmp(features[i]->URI, OTR_STANDALONE_SETTINGS_URI))
+            u->settings = (const OtrStandaloneSettings*)features[i]->data;
     }
     if (!u->map) { free(u); return NULL; }
     LV2_URID_Map* m = u->map;
@@ -3663,6 +3672,55 @@ static void port_event(LV2UI_Handle h, uint32_t port, uint32_t size,
    Deliberately unadvertised and with no hover affordance -- it is a jewel on
    an amp panel, not a control, and it reads wrong the moment it looks
    clickable. It writes no port and changes no sound. */
+/* ---- the standalone's audio-settings gear ----------------------------
+   In the covering above the green panel, its centre over the panel's right
+   edge less its own radius, so it lines up with the chassis below it. Only
+   drawn when the standalone passed OtrStandaloneSettings. */
+#define GEAR_R  13.0
+#define GEAR_X  (GP_X + GP_W - GEAR_R - 2.0)
+#define GEAR_Y  (FRY / 2.0)
+
+static void draw_gear(cairo_t* cr, int hover)
+{
+    const double cx = GEAR_X, cy = GEAR_Y;
+    /* a dark disc, so it reads on every covering */
+    cairo_arc(cr, cx, cy, GEAR_R, 0, 2 * M_PI);
+    cairo_set_source_rgba(cr, 0.10, 0.12, 0.11, hover ? 0.95 : 0.82);
+    cairo_fill(cr);
+    /* eight teeth and a hub */
+    const double ro = GEAR_R * 0.70, ri = GEAR_R * 0.50, rh = GEAR_R * 0.22;
+    cairo_new_path(cr);
+    for (int k = 0; k < 16; k++) {
+        const double a0 = (k - 0.5) * M_PI / 8.0, a1 = (k + 0.5) * M_PI / 8.0;
+        const double r = (k % 2) ? ri : ro;
+        cairo_arc(cr, cx, cy, r, a0, a1);
+    }
+    cairo_close_path(cr);
+    cairo_new_sub_path(cr);
+    cairo_arc_negative(cr, cx, cy, rh, 2 * M_PI, 0);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+    cairo_set_source_rgb(cr, 0.91, 0.89, 0.84);
+    cairo_fill(cr);
+    cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+    /* its name, to the left, in the covering's own ink */
+    cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL,
+                           CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 10.5);
+    cairo_text_extents_t te;
+    cairo_text_extents(cr, "AUDIO", &te);
+    cairo_set_source_rgba(cr, 0.10, 0.12, 0.11, hover ? 0.95 : 0.70);
+    cairo_move_to(cr, cx - GEAR_R - 8.0 - te.x_advance, cy + te.height / 2.0);
+    cairo_show_text(cr, "AUDIO");
+}
+
+static int gear_hit(const UI* u, int mx, int my)
+{
+    if (!u->settings || !u->settings->open) return 0;
+    /* the disc and its label are one target */
+    return my >= GEAR_Y - GEAR_R - 2 && my <= GEAR_Y + GEAR_R + 2 &&
+           mx >= GEAR_X - GEAR_R - 56 && mx <= GEAR_X + GEAR_R + 2;
+}
+
 static int lamp_hit(int mx, int my)
 {
     const double dx = mx - LAMP_X, dy = my - LAMP_Y;
@@ -3675,6 +3733,10 @@ static int lamp_hit(int mx, int my)
 static void on_press(UI* u, int x, int y, unsigned button, int shift,
                      unsigned long when)
 {
+    if (button == 1 && gear_hit(u, x, y)) {
+        u->settings->open(u->settings->handle);
+        return;
+    }
     {   /* preset strap: recall / Shift-store / right-clear */
         const int ps = preset_hit(x, y);
         if (ps >= 0) {

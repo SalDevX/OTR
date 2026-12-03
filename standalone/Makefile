@@ -1,5 +1,7 @@
-CFLAGS  = -O2 -Wall -Wextra $(shell pkg-config --cflags jack libpulse-simple)
-LIBS    = $(shell pkg-config --libs jack libpulse-simple x11) -ldl -lpthread -lm
+# -I../WaveLab.0.2 for otr_standalone.h, the one interface the amp window and
+# this program share (the gear that opens Audio settings).
+CFLAGS  = -O2 -Wall -Wextra -I../WaveLab.0.2 $(shell pkg-config --cflags jack libpulse-simple cairo)
+LIBS    = $(shell pkg-config --libs jack libpulse-simple x11 cairo) -ldl -lpthread -lm
 
 # ports.inc here is a SYMLINK to ../WaveLab.0.2/ports.inc (0.1's until
 # 2026-12-03, when 0.2 became the shipping plug-in), not a copy. It was a
@@ -12,8 +14,8 @@ ICONDIR = $(HOME)/.local/share/icons/hicolor/256x256/apps
 
 all: wavelab-jack
 
-wavelab-jack: wavelab-jack.c ports.inc
-	cc $(CFLAGS) $< -o $@ $(LIBS)
+wavelab-jack: wavelab-jack.c audio_settings.c audio_settings.h ports.inc ../WaveLab.0.2/otr_standalone.h
+	cc $(CFLAGS) wavelab-jack.c audio_settings.c -o $@ $(LIBS)
 
 install: wavelab-jack
 	install -Dm755 wavelab-jack $(BINDIR)/wavelab-jack
