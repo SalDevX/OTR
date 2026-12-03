@@ -432,15 +432,15 @@ typedef struct {
    mockup draws it, with the ON/OFF legends ending at 400 to its left. */
 #define MINIX(i) (373 + (i) * 68)
 
-/* CLEAN: the clipper's clean path (port 119). Lit = the stock pedal, which
-   passes the guitar at unity under the clipping; dark = the mod that takes
-   it out. It sits IN the TUBE SCREAMER rule, which breaks around it, because
+/* NO CLEAN: the clipper's clean path (port 119). Dark = the stock pedal,
+   which passes the guitar at unity under the clipping; lit = the mod that
+   takes it out -- lit means engaged, like every other switch here. It sits IN the TUBE SCREAMER rule, which breaks around it, because
    the plate has no room left for a bat switch without moving the knobs.
    Right-aligned to end 14 px before the bracket's corner. */
 #define TSCL_X  ((int)(MINIX(0) + MINI_W - 18 - 8 - 14 - SW_W))
 #define TSCL_RY (TSP_Y + TSP_H - 11)                 /* the rule's own y   */
 #define TSCL_Y  ((int)(TSCL_RY - SW_H / 2.0))
-#define TSCL_LBL "CLEAN"
+#define TSCL_LBL "NO CLEAN"
 
 /* The amp group is a MIXED row -- every switch sits beside the knob it
    belongs to, rather than in a separate strip underneath -- so the
@@ -532,7 +532,7 @@ static const Ctl CTLS[] = {
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
 /* No caption under it -- its legend is drawn inline on the rule, to the left
    (ts_subpanel). The caption slot would fall off the plate. */
-{119,TSCL_X,TSCL_X,TSCL_Y,K_MINI2,PANEL_GREEN,"",        "",NULL,NULL,     1.f,0.f,1.f,1.f},
+{119,TSCL_X,TSCL_X,TSCL_Y,K_MINI2,PANEL_GREEN,"",        "",NULL,NULL,     0.f,0.f,1.f,1.f},
 /* BASS lives above the MID switch now and is drawn with the artwork rather
    than as a bat toggle -- there are only 44 px between the panel top and the
    switch row, and a bat assembly is 52. See BASS_SW_X. */
@@ -1823,7 +1823,7 @@ static void ts_subpanel(cairo_t* cr, double x, double y, double w, double h,
     cairo_move_to(cr, x + 12, ry); cairo_line_to(cr, x + 22, ry);
     cairo_stroke(cr);
 
-    /* The run breaks for CLEAN: legend, then its switch, then on to the
+    /* The run breaks for NO CLEAN: legend, then its switch, then on to the
        bracket. */
     cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 10);

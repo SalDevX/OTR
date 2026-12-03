@@ -45,7 +45,7 @@ WORK="$HERE/build-installer"
 DIST="$HERE/dist"
 RES="$HERE/installer"
 
-VERSION="0.2.1"
+VERSION="0.2.2"
 PKGID="org.saldev.wavelab"
 TITLE="On The Road — Wave Lab"
 

@@ -375,8 +375,8 @@ static const OtrParam OTR_PARAMS[] = {
     { 0x0EEAC57Bu, 118, "rev_disp", "Reverb Dispersion", "",
       0, 0.78, 0.62, CLAP_PARAM_IS_AUTOMATABLE,
       "", NULL, 0 },
-    { 0x531FB3A6u, 119, "ts_clean", "Clipper Clean Path", "",
-      0, 1, 1, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
+    { 0x87DF4C09u, 119, "ts_clean_cut", "Clipper No Clean", "",
+      0, 1, 0, CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
       "", NULL, 0 },
 };
 
