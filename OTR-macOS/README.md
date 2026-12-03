@@ -81,6 +81,23 @@ this folder 411 MB instead of 89 MB, and a diff unreadable.
 | `build-installer/` | `build-installer.sh` |
 | `src/` | **the repo's own `WaveLab.0.1/`** — copy it in, see above |
 
+**Avid's AAX SDK and validator are not here either, and must never be.** They
+are under Avid's commercial license and this repository is public. They live as
+release files in the private repo `SalDevX/otr-avid-sdk` (release
+`aax-2.10.0`): the workflow fetches them with the `AAX_SDK_TOKEN` secret, a
+read-only token for that repo. Without the secret it builds every other format
+and warns. To build the AAX on a Mac by hand, unpack the SDK outside the repo
+and:
+
+```sh
+OTR_AAX_SDK=~/dev/sdks/aax-sdk-2.10.0 bash build-universal.sh
+```
+
+The `.aaxplugin` is not PACE-signed, so only **Pro Tools Developer** loads it,
+and the installer offers it unticked. Retail Pro Tools needs PACE's `wraptool`
+signing, which needs an agreement with PACE (write to audiosdk@avid.com) and is
+a release step like notarisation.
+
 `src/` is the important one. The sources live in `WaveLab.0.1/` and are not
 duplicated here, because two copies of a source tree is precisely how the
 macOS port lost most of two days: a `wavelab_clap.c` on the Mac that predated

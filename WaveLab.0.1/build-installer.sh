@@ -17,6 +17,7 @@
 #   VST3         /Library/Audio/Plug-Ins/VST3
 #   CLAP         /Library/Audio/Plug-Ins/CLAP
 #   Standalone   /Applications
+#   AAX          /Library/Application Support/Avid/Audio/Plug-Ins
 #
 # ~/Library would avoid the admin prompt, but a plugin installed for one user
 # is invisible to a DAW running as another, and every other audio installer on
@@ -135,12 +136,13 @@ component() {   # $1 = short name, $2 = bundle path, $3 = install location
 
 say "== components =="
 shopt -s nullglob
-HAVE_AU=0 HAVE_VST3=0 HAVE_CLAP=0 HAVE_APP=0
+HAVE_AU=0 HAVE_VST3=0 HAVE_CLAP=0 HAVE_APP=0 HAVE_AAX=0
 for f in "$ASSETS"/*.component; do component au   "$f" "/Library/Audio/Plug-Ins/Components" && HAVE_AU=1;   done
 for f in "$ASSETS"/*.vst3;      do component vst3 "$f" "/Library/Audio/Plug-Ins/VST3";       HAVE_VST3=1; done
 for f in "$ASSETS"/*.clap;      do component clap "$f" "/Library/Audio/Plug-Ins/CLAP";       HAVE_CLAP=1; done
 for f in "$ASSETS"/*.app;       do component app  "$f" "/Applications";                      HAVE_APP=1;  done
-[ "$HAVE_AU$HAVE_VST3$HAVE_CLAP$HAVE_APP" != "0000" ] || fail "no bundles found in $ASSETS"
+for f in "$ASSETS"/*.aaxplugin; do component aax  "$f" "/Library/Application Support/Avid/Audio/Plug-Ins"; HAVE_AAX=1; done
+[ "$HAVE_AU$HAVE_VST3$HAVE_CLAP$HAVE_APP$HAVE_AAX" != "00000" ] || fail "no bundles found in $ASSETS"
 
 # ---- the distribution: what the installer's GUI offers ---------------
 #
@@ -171,6 +173,7 @@ XML
 [ "$HAVE_VST3" = 1 ] && echo '        <line choice="vst3"/>'
 [ "$HAVE_CLAP" = 1 ] && echo '        <line choice="clap"/>'
 [ "$HAVE_APP"  = 1 ] && echo '        <line choice="app"/>'
+[ "$HAVE_AAX"  = 1 ] && echo '        <line choice="aax"/>'
 cat <<XML
     </choices-outline>
 XML
@@ -206,6 +209,18 @@ if [ "$HAVE_APP" = 1 ]; then cat <<XML
     <pkg-ref id="$PKGID.app" version="$VERSION" onConclusion="none">app.pkg</pkg-ref>
 XML
 fi
+# AAX starts UNticked. It is not PACE-signed yet, and only Pro Tools Developer
+# loads an unsigned AAX: ticked by default, every retail Pro Tools user would
+# install a plug-in their Pro Tools silently ignores. Sign it (wraptool), then
+# change start_selected to true.
+if [ "$HAVE_AAX" = 1 ]; then cat <<XML
+    <choice id="aax" visible="true" start_selected="false" title="AAX (Pro Tools Developer)"
+            description="For Pro Tools. NOT YET SIGNED: only the Pro Tools Developer build loads it; retail Pro Tools will not show it. Installs to /Library/Application Support/Avid/Audio/Plug-Ins.">
+        <pkg-ref id="$PKGID.aax"/>
+    </choice>
+    <pkg-ref id="$PKGID.aax" version="$VERSION" onConclusion="none">aax.pkg</pkg-ref>
+XML
+fi
 echo '</installer-gui-script>'
 } > "$DISTXML"
 
@@ -233,7 +248,7 @@ say "== result =="
 ls -lh "$OUT" | awk '{print "  "$5"  "$9}'
 echo
 echo "  Components:"
-for c in au vst3 clap app; do
+for c in au vst3 clap app aax; do
     [ -f "$WORK/$c.pkg" ] && echo "    $c.pkg"
 done
 cat <<EOF

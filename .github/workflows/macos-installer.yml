@@ -59,6 +59,31 @@ jobs:
           fi
           sw_vers; uname -m; xcode-select -p; cmake --version | head -1
 
+      # Avid's AAX SDK and validator live in the PRIVATE repo otr-avid-sdk: they
+      # are under Avid's commercial license and must not enter this public one.
+      # AAX_SDK_TOKEN is a read-only token for that repo. Without it the run
+      # still builds and tests every other format, and says so.
+      - name: Avid AAX SDK and validator (private)
+        env:
+          GH_TOKEN: ${{ secrets.AAX_SDK_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::AAX_SDK_TOKEN is not set -- building without AAX"
+            exit 0
+          fi
+          D="$RUNNER_TEMP/avid"
+          gh release download aax-2.10.0 -R SalDevX/otr-avid-sdk -D "$D" \
+             -p 'aax-sdk-2-10-0.zip' -p 'aax-validator-*-mac-arm64.tar.gz'
+          unzip -q "$D/aax-sdk-2-10-0.zip" -d "$D"
+          tar -xzf "$D"/aax-validator-*-mac-arm64.tar.gz -C "$D"
+          rm -f "$D"/*.zip "$D"/*.tar.gz
+          SDK="$(dirname "$(find "$D" -maxdepth 3 -name AAX_SDKFunctions.cmake -path '*/cmake/*')")/.."
+          DSH="$(find "$D" -maxdepth 3 -path '*/CommandLineTools/dsh' -type f)"
+          [ -f "$SDK/cmake/AAX_SDKFunctions.cmake" ] && [ -x "$DSH" ] \
+            || { echo "::error::unexpected layout in otr-avid-sdk release"; exit 1; }
+          echo "OTR_AAX_SDK=$(cd "$SDK" && pwd)" >> "$GITHUB_ENV"
+          echo "AAX_DSH=$DSH" >> "$GITHUB_ENV"
+
       - name: Assemble the kit as README.md describes
         run: |
           mkdir -p OTR-macOS/src
@@ -76,6 +101,10 @@ jobs:
           pkgutil --expand "$PKG" "$RUNNER_TEMP/x"
           grep -q 'hostArchitectures="arm64,x86_64"' "$RUNNER_TEMP/x/Distribution" \
             || { echo "::error::package is not marked universal"; exit 1; }
+          if [ -n "${OTR_AAX_SDK:-}" ]; then
+            [ -d "$RUNNER_TEMP/x/aax.pkg" ] \
+              || { echo "::error::AAX was built but is not in the package"; exit 1; }
+          fi
           shasum -a 256 "$PKG"
 
       - name: Install it and validate the Audio Unit, both architectures
@@ -85,6 +114,32 @@ jobs:
           sleep 2
           auval -v aumf Wlb1 Sldv
           arch -x86_64 auval -v aumf Wlb1 Sldv
+
+      # Avid's validator, on the built bundle rather than an installed one: the
+      # AAX choice is unticked by default, so `installer` above leaves it out.
+      # DigiShell reads its commands on stdin. A run with no passing test at
+      # all counts as a failure too -- that is what a validator that could not
+      # load the plug-in looks like.
+      - name: Validate the AAX (Avid AAX Validator)
+        if: env.AAX_DSH != ''
+        timeout-minutes: 20
+        run: |
+          AAX="$(ls -d "$PWD"/OTR-macOS/build-universal/assets/*.aaxplugin)"
+          LOG="$RUNNER_TEMP/aaxval.log"
+          printf 'load_dish aaxval\nruntests "%s"\nexit\n' "$AAX" \
+            | (cd "$(dirname "$AAX_DSH")" && ./dsh) 2>&1 | tee "$LOG" || true
+          pass=$(grep -c 'E_COMPLETED_PASS' "$LOG" || true)
+          fail=$(grep -cE 'E_COMPLETED_FAIL|E_FAILED|E_ERROR' "$LOG" || true)
+          echo "AAX validator: $pass passed, $fail failed"
+          [ "$fail" = 0 ] && [ "$pass" -gt 0 ] \
+            || { echo "::error::AAX validator: $pass passed, $fail failed (log: aaxval-log artifact)"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && env.AAX_DSH != ''
+        with:
+          name: aaxval-log
+          path: ${{ runner.temp }}/aaxval.log
+          if-no-files-found: ignore
 
       # Only on success. The checkout already holds the OLD x86_64-only .pkg at
       # this path, so uploading after a failure would publish that one under

@@ -365,6 +365,46 @@ make_clapfirst_plugins(
     AUV2_INSTRUMENT_TYPE   "aumf"
 )
 
+# ---- AAX, for Pro Tools ---------------------------------------------------
+#
+#   cmake ... -DWAVELAB_AAX_SDK=/path/to/aax-sdk-2.10.0
+#
+# clap-wrapper has no AAX target, so wavelab_aax.cpp is that projection: it
+# hosts the same wavelab-impl library the other formats wrap. Off unless the
+# SDK is given, like the standalone and the GUI: the AAX SDK is Avid's, under
+# their commercial license, it is NOT in this repository, and its absence must
+# never stop the other formats from building.
+#
+# The SDK is added as a subdirectory, examples off, and its own aax_plugin()
+# makes the .aaxplugin bundle (Info.plist type TDMw, creator PTul). It is
+# unsigned: Pro Tools Developer loads that, retail Pro Tools needs PACE's
+# signing (wraptool), which is a release step like notarisation.
+set(WAVELAB_AAX_SDK "" CACHE PATH "Avid AAX SDK root (builds the AAX when set)")
+if(WAVELAB_AAX_SDK)
+    if(NOT EXISTS "${WAVELAB_AAX_SDK}/cmake/AAX_SDKFunctions.cmake")
+        message(FATAL_ERROR "WAVELAB_AAX_SDK=${WAVELAB_AAX_SDK} is not an AAX SDK "
+                            "(no cmake/AAX_SDKFunctions.cmake)")
+    endif()
+    set(AAX_BUILD_EXAMPLES      OFF CACHE BOOL "" FORCE)
+    set(AAX_BUILD_PTSL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(AAX_BUILD_TI_INTERFACE  OFF CACHE BOOL "" FORCE)
+    add_subdirectory("${WAVELAB_AAX_SDK}" aax-sdk EXCLUDE_FROM_ALL)
+    include("${WAVELAB_AAX_SDK}/cmake/AAX_SDKFunctions.cmake")
+
+    aax_plugin(TARGET_NAME       wavelab_aax
+               OUTPUT_NAME       "On The Road Wave Lab 0.1"
+               VERSION           ${PROJECT_VERSION}
+               COPYRIGHT_STRING  "saldev"
+               BUNDLE_IDENTIFIER "org.saldev.wavelab.aax")
+    target_sources(wavelab_aax PRIVATE wavelab_aax.cpp)
+    target_link_libraries(wavelab_aax PRIVATE wavelab-impl)
+    # Beside the other bundles, so build-universal.sh and build-installer.sh
+    # find it with the same glob.
+    set_target_properties(wavelab_aax PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/assets")
+    message(STATUS "WaveLab: AAX enabled (SDK at ${WAVELAB_AAX_SDK})")
+endif()
+
 # ---- standalone: the nib replacement -------------------------------------
 if(TARGET wavelab_standalone AND WAVELAB_STANDALONE_NO_NIB)
     target_sources(wavelab_standalone PRIVATE otr_standalone_nib.m)

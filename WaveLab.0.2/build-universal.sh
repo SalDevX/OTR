@@ -38,6 +38,10 @@ SDKS="$HERE/sdkbundle"
 OUT="$HERE/build-universal"
 ARCHS=(x86_64 arm64)
 SIGN_ID="${OTR_SIGN_ID:--}"
+# OTR_AAX_SDK=/path/to/aax-sdk also builds the AAX (.aaxplugin) for Pro Tools.
+# Avid's SDK is not in the repository -- see CMakeLists.txt -- so without it
+# the other formats build exactly as before.
+AAX_SDK="${OTR_AAX_SDK:-}"
 
 say()  { printf '\033[1m%s\033[0m\n' "$*"; }
 fail() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -65,6 +69,14 @@ fi
 echo "  macOS      $(sw_vers -productVersion)"
 echo "  cmake      $(cmake --version | head -1 | awk '{print $3}')"
 echo "  signing    $([ "$SIGN_ID" = - ] && echo 'ad-hoc (local testing only)' || echo "$SIGN_ID")"
+if [ -n "$AAX_SDK" ]; then
+    [ -f "$AAX_SDK/cmake/AAX_SDKFunctions.cmake" ] || fail "OTR_AAX_SDK=$AAX_SDK is not an AAX SDK"
+    echo "  AAX        $AAX_SDK"
+else
+    echo "  AAX        no (set OTR_AAX_SDK to build it)"
+fi
+AAXARG=()
+[ -n "$AAX_SDK" ] && AAXARG=(-DWAVELAB_AAX_SDK="$AAX_SDK")
 
 # ---- SDKs ------------------------------------------------------------------
 # Same rule as build-au.sh: re-unpack if the tarball is newer than the bundle.
@@ -120,7 +132,7 @@ for a in "${ARCHS[@]}"; do
           -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 \
           -DWAVELAB_SDK_DIR="$SDKS" \
           -DLV2_INCLUDE_DIR="$HERE/include" \
-          "${GUIARG[@]}" >"$B.configure.log" 2>&1 \
+          "${GUIARG[@]}" ${AAXARG[@]+"${AAXARG[@]}"} >"$B.configure.log" 2>&1 \
         || { tail -30 "$B.configure.log"; fail "configure failed for $a (full log: $B.configure.log)"; }
     grep -E "WaveLab:" "$B.configure.log" | sed 's/^-- /  /'
     cmake --build "$B" -j"$JOBS" || fail "build failed for $a"
@@ -135,7 +147,7 @@ cp -R "$ARM" "$OUT/assets"
 
 shopt -s nullglob
 for b in "$OUT/assets/"*.component "$OUT/assets/"*.vst3 \
-         "$OUT/assets/"*.clap "$OUT/assets/"*.app; do
+         "$OUT/assets/"*.clap "$OUT/assets/"*.app "$OUT/assets/"*.aaxplugin; do
     name="$(basename "$b")"
     [ -d "$X86/$name" ] || fail "$name was built for arm64 but not for x86_64"
     # Every Mach-O in the bundle, not just Contents/MacOS: if a format ever
@@ -167,7 +179,7 @@ if [ -d "$SRC/skin" ]; then
         [ -f "$SRC/$f" ] || fail "wavelab_gui.c loads $f but it is not in $SRC"
     done
     for b in "$OUT/assets/"*.component "$OUT/assets/"*.vst3 \
-             "$OUT/assets/"*.clap "$OUT/assets/"*.app; do
+             "$OUT/assets/"*.clap "$OUT/assets/"*.app "$OUT/assets/"*.aaxplugin; do
         mkdir -p "$b/Contents/Resources/skin"
         for f in "${SKINS[@]}"; do cp "$SRC/$f" "$b/Contents/Resources/skin/"; done
     done
@@ -183,7 +195,7 @@ say "== codesign =="
 SIGNARGS=(--force --sign "$SIGN_ID")
 [ "$SIGN_ID" != - ] && SIGNARGS+=(--options runtime --timestamp)
 for b in "$OUT/assets/"*.component "$OUT/assets/"*.vst3 \
-         "$OUT/assets/"*.clap "$OUT/assets/"*.app; do
+         "$OUT/assets/"*.clap "$OUT/assets/"*.app "$OUT/assets/"*.aaxplugin; do
     codesign "${SIGNARGS[@]}" "$b" || fail "codesign failed for $(basename "$b")"
     codesign --verify --strict "$b" || fail "signature does not verify: $(basename "$b")"
     echo "  $(basename "$b")"
@@ -210,7 +222,7 @@ cat <<EOF
   NEXT
     1. Package them:
            OTR_BUILD_DIR="$OUT" bash build-installer.sh
-    2. On this Mac:  auval -v aufx Wlb1 Sldv   (after installing)
+    2. On this Mac:  auval -v aumf Wlb1 Sldv   (after installing)
     3. On the Intel Mac, install the same .pkg and run auval there too.
-       To test the Intel slice HERE:  arch -x86_64 auval -v aufx Wlb1 Sldv
+       To test the Intel slice HERE:  arch -x86_64 auval -v aumf Wlb1 Sldv
 EOF
