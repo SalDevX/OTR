@@ -3,11 +3,16 @@
 name = "wavelab"
 compatibility_date = "2026-12-01"
 
-# Cloudflare creates the DNS record for a custom domain itself. This must sit
-# ABOVE [assets]: anything after a [table] header belongs to that table.
+# ROUTES, not custom domains. As custom domains (2026-12-03) saildev.org and
+# www were answered with IPv6 addresses only -- no A record at all, so IPv4
+# visitors could not reach the site -- while proxied records in the same zone
+# (cdn.) got both. So the names are ordinary PROXIED DNS records in the
+# dashboard (A @ and A www, 192.0.2.1, a placeholder never contacted) and the
+# Worker takes their traffic by route.
+# This must sit ABOVE [assets]: anything after a [table] header belongs to it.
 routes = [
-  { pattern = "saildev.org", custom_domain = true },
-  { pattern = "www.saildev.org", custom_domain = true },
+  { pattern = "saildev.org/*", zone_name = "saildev.org" },
+  { pattern = "www.saildev.org/*", zone_name = "saildev.org" },
 ]
 
 [assets]
