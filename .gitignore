@@ -52,3 +52,6 @@ build/
 # Python bytecode from the build/test scripts
 __pycache__/
 *.pyc
+
+# Built installers go to GitHub Releases, not git (see OTR-macOS/dist/README.md)
+OTR-macOS/dist/*.pkg

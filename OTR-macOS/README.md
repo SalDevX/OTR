@@ -31,8 +31,14 @@ gh run download <run-id> -n OTR-nodal-DK-pkg -D ~/Desktop/OTR-pkg
 gh workflow run "macOS installer" --ref master     # start one by hand
 ```
 
-Free, because the repository is public. `dist/` is not updated by it: commit a
-downloaded package there by hand when it is the one being shipped.
+Free, because the repository is public.
+
+**Shipped installers are on GitHub Releases**, not in the repository:
+<https://github.com/SalDevX/OTR/releases>. To ship a version, set `VERSION` in
+`build-installer.sh` and push a tag `v<VERSION>`: the same workflow builds and
+tests it and, only if every check passes, attaches the `.pkg` to that release
+(a pre-release until someone has heard it in a DAW). `dist/` is where a build
+writes the package and is ignored by git -- see `dist/README.md`.
 
 ## Use it
 
@@ -71,7 +77,7 @@ until 2026-12-03 and a fresh checkout could not build. Replacing one needs
 | `build-installer.sh` | the shipping `.pkg` |
 | `installer/` | the icon, and the installer's welcome/conclusion/background |
 | `include/` | LV2 headers (header-only; nothing links an LV2 runtime) |
-| `dist/` | the shipped installer: universal, from the workflow run named in its commit |
+| `dist/` | where `build-installer.sh` writes the `.pkg`; not committed, releases hold them |
 
 ## What is NOT here, and why
 
@@ -131,9 +137,9 @@ diff -rq WaveLab.0.2/installer OTR-macOS/installer   # should print nothing
 
 ## Size
 
-About 105 MB: 44 MB of cairo/pixman/libpng sources, 17 MB of SDKs, and the
-42 MB `.pkg` in `dist/`. The sources are what make an offline Mac build
-possible, and the package is the artefact being shipped.
+About 63 MB: 44 MB of cairo/pixman/libpng sources and 17 MB of SDKs, which
+are what make an offline Mac build possible. The `.pkg` (53 MB for 0.2) is no
+longer in here; it is on the release.
 
 The `.pkg` was 370 MB in its first universal build: `skin/` is also the
 artwork's working folder (114 MB of SVG masters, `@2x` renders, references),

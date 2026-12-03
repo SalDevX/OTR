@@ -16,6 +16,10 @@ on:
     # master: every push that touches the plugin or the kit gets a tested
     # installer. macos-*: branches for macOS build work, like macos-universal.
     branches: [master, 'macos-*']
+    # A version tag (v0.2.0, ...) builds the same way and, if every check
+    # passes, attaches the .pkg to that tag's GitHub Release. Path filters do
+    # not apply to tag pushes, so a tag always builds.
+    tags: ['v*']
     paths:
       - 'OTR-macOS/**'
       - 'WaveLab.0.2/**'
@@ -40,6 +44,9 @@ env:
 
 jobs:
   pkg:
+    # contents: write is for the release step only (tag builds).
+    permissions:
+      contents: write
     # macos-latest rather than a pinned image: macos-14 was retired and the run
     # was refused before it started. Every current macOS image is Apple Silicon;
     # the Toolchain step prints which one was used.
@@ -152,11 +159,32 @@ jobs:
           path: ${{ runner.temp }}/aaxval.log
           if-no-files-found: ignore
 
-      # Only on success. The checkout already holds the OLD x86_64-only .pkg at
-      # this path, so uploading after a failure would publish that one under
-      # the same name.
+      # Only on success: a failed build never reaches here.
       - uses: actions/upload-artifact@v4
         with:
           name: OTR-nodal-DK-pkg
           path: ${{ env.PKG }}
           if-no-files-found: error
+
+      # Installers live on GitHub Releases, not in the repository (from
+      # 2026-12-03: the 0.2 .pkg passed GitHub's 50 MB file warning). On a tag
+      # push, and only after every check above passed, attach the tested .pkg
+      # to that tag's release -- created as a pre-release if it does not exist,
+      # since nobody has heard a fresh build in a DAW yet.
+      - name: Attach the installer to the release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          case "$(basename "$PKG")" in
+            "OTR-nodal-DK-${TAG#v}.pkg") ;;
+            *) echo "::error::tag $TAG does not match the package $(basename "$PKG") (build-installer.sh VERSION)"; exit 1 ;;
+          esac
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --prerelease \
+                 --title "Wave Lab ${TAG#v} (macOS)" \
+                 --notes "Built and tested by macOS installer run $GITHUB_RUN_ID from $GITHUB_SHA."
+          gh release upload "$TAG" "$PKG" --clobber
+          shasum -a 256 "$PKG"
