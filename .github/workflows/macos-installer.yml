@@ -11,24 +11,15 @@
 name: macOS installer
 
 on:
+  # By hand: Actions -> macOS installer -> Run workflow, on any branch.
   workflow_dispatch:
   push:
-    # master: every push that touches the plugin or the kit gets a tested
-    # installer. macos-*: branches for macOS build work, like macos-universal.
-    branches: [master, 'macos-*']
-    # A version tag (v0.2.0, ...) builds the same way and, if every check
-    # passes, attaches the .pkg to that tag's GitHub Release. Path filters do
-    # not apply to tag pushes, so a tag always builds.
+    # ONLY a version tag (v0.2.3, ...) builds. It used to build on every push
+    # to master that touched the plugin; that is turned off (2026-12-04) --
+    # a macOS runner per commit is slow and costly, and only releases need
+    # an installer. A tag builds and, if every check passes, attaches the
+    # .pkg to that tag's GitHub Release.
     tags: ['v*']
-    paths:
-      - 'OTR-macOS/**'
-      - 'WaveLab.0.2/**'
-      - '.github/workflows/macos-installer.yml'
-      # Committing a built .pkg into dist/ is the RESULT of a run; it must not
-      # start another one.
-      - '!OTR-macOS/dist/**'
-      # Docs change nothing that is built.
-      - '!**/*.md'
 
 # A newer push to the same branch makes an in-flight build obsolete: cancel it
 # rather than queue behind it for a scarce arm64 runner.

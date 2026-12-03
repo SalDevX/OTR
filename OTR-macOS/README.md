@@ -18,9 +18,9 @@ ones. `WaveLab.0.1/` stays as it was, as the reference.
 ## No Apple Silicon Mac? The usual way now
 
 `.github/workflows/macos-installer.yml` does all of the below on a
-GitHub-hosted Apple Silicon Mac, on every push to `master` (or a `macos-*`
-branch) that touches `WaveLab.0.2/` or `OTR-macOS/` — Markdown and `dist/`
-excepted. It builds universal, installs the `.pkg` on the runner and runs
+GitHub-hosted Apple Silicon Mac when a version tag (`v0.2.3`, …) is pushed,
+or when you start it by hand under **Actions → macOS installer → Run
+workflow**. Ordinary pushes to `master` do not build it. It builds universal, installs the `.pkg` on the runner and runs
 `auval` natively **and under Rosetta**; only if all of that passes is the
 package uploaded. Get it from the run's page under **Actions →
 macOS installer → OTR-nodal-DK-pkg**, or:
