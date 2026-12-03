@@ -305,7 +305,9 @@ static Display*         x_dpy;
 static Window           x_win;
 static unsigned long    x_parent;
 static Atom             x_del;
-static cairo_surface_t* x_surf;
+static cairo_surface_t* x_surf;     /* the window                          */
+static cairo_surface_t* x_back;     /* off-screen frame, copied in one go  */
+static unsigned         shown_blk, shown_dr = ~0u;   /* what the status shows */
 static int              x_dirty;
 static struct timespec  x_last;
 
@@ -404,10 +406,15 @@ static void text_fit(cairo_t* cr, const char* s, double cx, double y, double max
     cairo_show_text(cr, buf);
 }
 
+/* Everything is drawn into x_back and then copied to the window in one
+   operation. Drawing straight onto the window showed each frame being built
+   -- background first, then the rows -- and with the status refreshing that
+   was a visible flicker (2026-12-04). */
 static void draw(void)
 {
     if (!x_surf) return;
-    cairo_t* cr = cairo_create(x_surf);
+    if (!x_back) x_back = cairo_image_surface_create(CAIRO_FORMAT_RGB24, W, H);
+    cairo_t* cr = cairo_create(x_back);
     cairo_set_source_rgb(cr, 0.086, 0.114, 0.106);          /* #161d1b */
     cairo_paint(cr);
 
@@ -480,8 +487,16 @@ static void draw(void)
                                       : "Changes apply at once and are remembered. Dropouts: raise the buffer.");
 
     cairo_destroy(cr);
+    cairo_surface_flush(x_back);
+
+    cairo_t* wc = cairo_create(x_surf);
+    cairo_set_operator(wc, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(wc, x_back, 0, 0);
+    cairo_paint(wc);
+    cairo_destroy(wc);
     cairo_surface_flush(x_surf);
     XFlush(x_dpy);
+    shown_blk = blk; shown_dr = dr;
 }
 
 void as_open(void* handle)
@@ -500,6 +515,9 @@ void as_open(void* handle)
     const int scr = DefaultScreen(x_dpy);
     x_win = XCreateSimpleWindow(x_dpy, RootWindow(x_dpy, scr), 0, 0, W, H, 0,
                                 BlackPixel(x_dpy, scr), BlackPixel(x_dpy, scr));
+    /* No background: otherwise the server clears the window to black before
+       every Expose, and that clear is itself a flash. */
+    XSetWindowBackgroundPixmap(x_dpy, x_win, None);
     XSelectInput(x_dpy, x_win, ExposureMask | ButtonPressMask | PointerMotionMask |
                                LeaveWindowMask | StructureNotifyMask | KeyPressMask);
     XStoreName(x_dpy, x_win, "Wave Lab \xe2\x80\x94 Audio settings");
@@ -522,6 +540,8 @@ static void close_win(void)
 {
     if (x_surf) cairo_surface_destroy(x_surf);
     x_surf = NULL;
+    if (x_back) cairo_surface_destroy(x_back);
+    x_back = NULL;
     if (x_win) XDestroyWindow(x_dpy, x_win);
     x_win = 0;
     XFlush(x_dpy);
@@ -569,10 +589,14 @@ void as_pump(void)
             break; }
         }
     }
-    /* the status line (buffer actually running, dropouts) every ~0.4 s */
+    /* The status line (buffer actually running, dropouts) is checked every
+       ~0.4 s but REDRAWN only when one of them changed: a window that
+       repaints itself for nothing is the other half of a flicker. */
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     if ((t.tv_sec - x_last.tv_sec) * 1000 + (t.tv_nsec - x_last.tv_nsec) / 1000000 > 400) {
-        x_last = t; x_dirty = 1;
+        x_last = t;
+        const unsigned blk = c_cl ? jack_get_buffer_size(c_cl) : 0;
+        if (blk != shown_blk || xruns - xruns_at_open != shown_dr) x_dirty = 1;
     }
     if (x_dirty) { x_dirty = 0; draw(); }
 }
