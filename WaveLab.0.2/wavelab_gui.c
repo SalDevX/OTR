@@ -877,6 +877,11 @@ typedef struct {
     float  crv_sig[9];
     int    crv_valid;
     cairo_surface_t* room_bg;   /* static room, keyed on cab type */
+    /* Each microphone setup (mic, mount, stand, cable) cached as its own
+       transparent layer, keyed on everything that draws it: dragging one
+       mic re-renders that one and only blits the other. */
+    cairo_surface_t* mic_layer[2];
+    double           mic_key[2][8];
     int              room_cab;
     cairo_surface_t* crv_bg;    /* curve panel, keyed on crv_sig  */
     double cone_x, cone_y;          /* cone the mic is aimed at, cached by
@@ -2663,6 +2668,8 @@ static void cb_seg(cairo_t* cr, double x, double y, const char* s,
     cairo_show_text(cr, s);
 }
 
+#include "room_art.h"
+
 /* The static half of the room: everything that depends only on which
  * cabinet is fitted. Rendered once into an offscreen surface and blitted
  * thereafter.
@@ -2673,7 +2680,7 @@ static void cb_seg(cairo_t* cr, double x, double y, const char* s,
  * knob with this tab open therefore cost several milliseconds of CPU per
  * motion event against a 5.33 ms audio deadline.
  */
-static void cb_room_static(cairo_t* cr, int cab, const Skin* sk)
+static void cb_room_static(cairo_t* cr, int cab, const Skin* sk, int theme)
 {
     CabGeom g; cab_geom(cab, &g);
     cairo_save(cr);
@@ -2713,112 +2720,11 @@ static void cb_room_static(cairo_t* cr, int cab, const Skin* sk)
         cairo_stroke(cr);
     }
 
-    /* ---- the cabinet ---------------------------------------------- */
+    /* ---- the cabinet: room_art.h ---------------------------------- */
     {
         double cw, ch, x0, y0;
         cb_cabbox(cab, &cw, &ch, &x0, &y0);
-
-        /* a little floor shadow so it is standing on something */
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
-        cairo_save(cr);
-        cairo_translate(cr, ROOM_CX, BAFFLE_Y + 5);
-        cairo_scale(cr, 1.0, 0.16);
-        cairo_arc(cr, 0, 0, cw * 0.62, 0, 2 * M_PI);
-        cairo_restore(cr);
-        cairo_fill(cr);
-
-        /* tolex body */
-        cairo_pattern_t* pb = cairo_pattern_create_linear(x0, 0, x0 + cw, 0);
-        cairo_pattern_add_color_stop_rgb(pb, 0.00, 0.055, 0.052, 0.050);
-        cairo_pattern_add_color_stop_rgb(pb, 0.35, 0.112, 0.106, 0.100);
-        cairo_pattern_add_color_stop_rgb(pb, 1.00, 0.042, 0.040, 0.038);
-        rrect(cr, x0, y0, cw, ch, 7);
-        cairo_set_source(cr, pb); cairo_fill(cr); cairo_pattern_destroy(pb);
-
-        /* grille cloth, inset */
-        const double gx = x0 + 11, gy = y0 + 11, gw = cw - 22, gh = ch - 22;
-        cairo_set_source_rgb(cr, 0.128, 0.116, 0.098);
-        rrect(cr, gx, gy, gw, gh, 3); cairo_fill(cr);
-        /* Grille cloth as an 8x8 repeating tile.
-           Drawn as 166 antialiased diagonal hairlines inside a clip this
-           measured 9.4-23.4 ms -- on its own, most of the panel repaint,
-           against a 5.33 ms audio deadline. Cairo's software rasteriser is
-           very slow at many thin antialiased diagonals; one tiled fill is
-           the same picture for 0.05-0.21 ms. Built here rather than cached,
-           because the room this belongs to is itself only redrawn when the
-           cabinet changes. */
-        cairo_surface_t* weave;
-        /* A photographed cloth replaces the generated tile outright: it is
-           opaque, so it covers the dark fill above rather than overlaying it.
-           Borrowed, not owned -- the UI frees it at cleanup. */
-        const int weave_owned = !(sk && sk->s[SKIN_GRILLE]);
-        if (!weave_owned) {
-            weave = sk->s[SKIN_GRILLE];
-        } else {
-            weave = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 8, 8);
-            cairo_t* w = cairo_create(weave);
-            cairo_set_operator(w, CAIRO_OPERATOR_SOURCE);
-            cairo_set_source_rgba(w, 0, 0, 0, 0);
-            cairo_paint(w);
-            cairo_set_operator(w, CAIRO_OPERATOR_OVER);
-            cairo_set_line_width(w, 0.9);
-            cairo_set_source_rgba(w, 0.74, 0.68, 0.52, 0.13);
-            /* both diagonals, drawn past the edges so the tile is seamless */
-            cairo_move_to(w, -8, 0); cairo_line_to(w, 8, 16);
-            cairo_move_to(w,  0, 0); cairo_line_to(w, 16, 16);
-            cairo_move_to(w,  8, 0); cairo_line_to(w, -8, 16);
-            cairo_move_to(w, 16, 0); cairo_line_to(w,  0, 16);
-            cairo_stroke(w);
-            cairo_destroy(w);
-        }
-        cairo_save(cr);
-        rrect(cr, gx, gy, gw, gh, 3); cairo_clip(cr);
-        cairo_pattern_t* wp = cairo_pattern_create_for_surface(weave);
-        cairo_pattern_set_extend(wp, CAIRO_EXTEND_REPEAT);
-        cairo_set_source(cr, wp);
-        cairo_rectangle(cr, gx, gy, gw, gh);
-        cairo_fill(cr);
-        cairo_pattern_destroy(wp);
-        if (weave_owned) cairo_surface_destroy(weave);
-
-        /* the drivers, showing through the cloth */
-        const int ncone = (cab == 2) ? 4 : (cab == 1 ? 2 : 1);
-        double conex[4], coney[4];
-        if (ncone == 1) { conex[0] = ROOM_CX; coney[0] = y0 + ch / 2; }
-        else if (ncone == 2) {
-            conex[0] = ROOM_CX - gw * 0.22; conex[1] = ROOM_CX + gw * 0.22;
-            coney[0] = coney[1] = y0 + ch / 2;
-        } else {
-            for (int i = 0; i < 4; i++) {
-                conex[i] = ROOM_CX + ((i & 1) ? gw * 0.21 : -gw * 0.21);
-                coney[i] = y0 + ch * ((i < 2) ? 0.28 : 0.72);
-            }
-        }
-        (void)ncone;
-        const double cr_px = g.cone_a * PIX_PER_M;
-        for (int i = 0; i < ncone; i++) {
-            cairo_set_source_rgba(cr, 0, 0, 0, 0.30);
-            cairo_arc(cr, conex[i], coney[i], cr_px, 0, 2 * M_PI); cairo_fill(cr);
-            cairo_set_source_rgba(cr, 1, 1, 1, 0.045);
-            cairo_arc(cr, conex[i], coney[i], cr_px * 0.62, 0, 2 * M_PI);
-            cairo_set_line_width(cr, 1.2); cairo_stroke(cr);
-            cairo_set_source_rgba(cr, 1, 1, 1, 0.06);
-            cairo_arc(cr, conex[i], coney[i], cr_px * 0.22, 0, 2 * M_PI);
-            cairo_fill(cr);
-        }
-        cairo_restore(cr);
-
-        /* corners */
-        cairo_set_source_rgba(cr, 0.62, 0.60, 0.55, 0.30);
-        for (int i = 0; i < 4; i++) {
-            const double px = (i & 1) ? x0 + cw - 15 : x0 + 1;
-            const double py = (i < 2) ? y0 + 1 : y0 + ch - 15;
-            rrect(cr, px, py, 14, 14, 4); cairo_fill(cr);
-        }
-
-        /* the driver the offset is measured from, so the readout and the
-           picture always agree; cb_cone() must pick the same one */
-        /* cone position is pure; cb_cone() gives it to whoever needs it */
+        rm_cabinet(cr, cab, x0, y0, cw, ch, g.cone_a * PIX_PER_M, sk, theme);
     }
 
 }
@@ -2898,16 +2804,18 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     cab_panel_ground(cr, u);
 
     /* ---- the room ------------------------------------------------- */
-    if (!u->room_bg || u->room_cab != q.cab) {
+    /* keyed on the finish too: the cabinet wears the amp's covering */
+    const int room_key = q.cab + 16 * theme_of(u->tolex_i);
+    if (!u->room_bg || u->room_cab != room_key) {
         if (u->room_bg) cairo_surface_destroy(u->room_bg);
         u->room_bg = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                                 ui_px(ui_scale(u), ROOM_W),
                                                 ui_px(ui_scale(u), ROOM_H));
         cairo_t* rc = ui_ctx(ui_scale(u), u->room_bg);
         cairo_translate(rc, -(double)ROOM_X, -(double)ROOM_Y);
-        cb_room_static(rc, q.cab, &u->skin);
+        cb_room_static(rc, q.cab, &u->skin, theme_of(u->tolex_i));
         cairo_destroy(rc);
-        u->room_cab = q.cab;
+        u->room_cab = room_key;
     }
     /* fill the rectangle, do NOT cairo_paint. paint() composites across the
        whole current clip -- the entire 1640x640 window -- for a source that
@@ -2928,76 +2836,50 @@ static void draw_cabroom(cairo_t* cr, UI* u)
      * painted through a group at reduced alpha so it reads as the second
      * mic without needing a different shape -- it IS the same kind of
      * object, just the one you are not holding. */
-    for (int mic_i = 1; mic_i >= 0; mic_i--) {
-        const int isb = (mic_i == 1);
-        const int dragging = (u->mic_drag == (isb ? 2 : 1));
-        cairo_push_group(cr);
-        const double d = isb ? q.bdist : q.dist;
-        const double a = isb ? q.baxis : q.axis;
-        const double mx = cb_mx(q.cab, a, d), my = cb_my(q.cab, d);
-        const double sc = cb_sc(d) * 0.62;
-
-        /* sight line from the cone it is pointed at */
-        cairo_set_line_width(cr, 1.0);
-        cairo_set_source_rgba(cr, 0.45, 0.78, 0.52, 0.30);
-        cairo_move_to(cr, u->cone_x, u->cone_y);
-        cairo_line_to(cr, mx, my);
-        cairo_stroke(cr);
-
-        /* A dark halo first. The mic sits in FRONT of the cabinet but a
-           front-on projection draws it on top of one, and without some
-           separation a grey capsule on a grey grille reads as part of the
-           speaker rather than as the thing in front of it. */
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.55);
-        cairo_save(cr);
-        cairo_translate(cr, mx, my);
-        cairo_scale(cr, 1.0, 0.85);
-        cairo_arc(cr, 0, -6 * sc, 30 * sc, 0, 2 * M_PI);
-        cairo_restore(cr);
-        cairo_fill(cr);
-
-        /* stand: a leg down to the floor and a boom back to the capsule */
-        cairo_set_line_width(cr, 2.2 * sc);
-        cairo_set_source_rgb(cr, 0.42, 0.43, 0.45);
-        cairo_move_to(cr, mx + 26 * sc, my + 34 * sc);
-        cairo_line_to(cr, mx + 26 * sc, my - 12 * sc);
-        cairo_line_to(cr, mx + 7 * sc,  my - 16 * sc);
-        cairo_stroke(cr);
-
-        /* capsule, tilted by the angle control and pointed at the cab */
-        cairo_save(cr);
-        cairo_translate(cr, mx, my - 16 * sc);
-        cairo_rotate(cr, -q.angle * M_PI / 180.0);
-        cairo_scale(cr, sc, sc);
-        cairo_pattern_t* pm = cairo_pattern_create_linear(0, -7, 0, 7);
-        cairo_pattern_add_color_stop_rgb(pm, 0.0, 0.58, 0.59, 0.62);
-        cairo_pattern_add_color_stop_rgb(pm, 0.5, 0.34, 0.35, 0.38);
-        cairo_pattern_add_color_stop_rgb(pm, 1.0, 0.16, 0.16, 0.18);
-        rrect(cr, -22, -7, 31, 14, 6);
-        cairo_set_source(cr, pm); cairo_fill(cr); cairo_pattern_destroy(pm);
-        /* the grille end, which is the end that is pointing at the cone */
-        cairo_set_source_rgb(cr, 0.72, 0.73, 0.75);
-        cairo_arc(cr, -22, 0, 7.0, 0, 2 * M_PI); cairo_fill(cr);
-        cairo_set_source_rgba(cr, 0.08, 0.08, 0.09, 0.85);
-        cairo_arc(cr, -22, 0, 4.2, 0, 2 * M_PI); cairo_fill(cr);
-        cairo_restore(cr);
-
-        /* grab ring, brighter while it is being dragged */
-        cairo_set_line_width(cr, dragging ? 2.0 : 1.2);
-        cairo_set_source_rgba(cr, 0.55, 0.90, 0.62, dragging ? 0.85 : 0.40);
-        cairo_arc(cr, mx, my, 13, 0, 2 * M_PI); cairo_stroke(cr);
-        /* B is labelled, because two identical microphones with no marking
-           is a puzzle rather than an interface */
-        if (isb) {
-            cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL,
-                                   CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, 10.0);
-            cairo_set_source_rgba(cr, 0.62, 0.86, 0.68, 0.95);
-            cairo_move_to(cr, mx + 16, my + 4);
-            cairo_show_text(cr, "B");
+    /* Each mic on its own boom stand with its own cable (room_art.h). The
+       farther one is drawn first so the nearer one stands in front of it;
+       on a tie A goes on top, matching cb_mic_hit testing A first. A's
+       stand is to the right and B's to the left, so the two never share a
+       pole even when the mics are stacked. Only A has an angle control. */
+    {
+        const int a_first = q.dist > q.bdist;     /* A farther: draw it first */
+        for (int k = 0; k < 2; k++) {
+            const int isb = a_first ? (k == 1) : (k == 0);
+            const int dragging = (u->mic_drag == (isb ? 2 : 1));
+            const double d = isb ? q.bdist : q.dist;
+            const double a = isb ? q.baxis : q.axis;
+            const double mx = cb_mx(q.cab, a, d), my = cb_my(q.cab, d);
+            if (dragging) {                       /* the aim, while you move it */
+                cairo_set_line_width(cr, 1.0);
+                cairo_set_source_rgba(cr, 0.45, 0.78, 0.52, 0.45);
+                cairo_move_to(cr, u->cone_x, u->cone_y);
+                cairo_line_to(cr, mx, my);
+                cairo_stroke(cr);
+            }
+            const int model = isb ? q.bmic : q.mic;
+            const double yaw = isb ? 0.0 : q.angle * M_PI / 180.0;
+            const double key[8] = { model, mx, my, d, yaw, dragging,
+                                    ui_scale(u), 1.0 };
+            const int li = isb ? 1 : 0;
+            if (!u->mic_layer[li] || memcmp(key, u->mic_key[li], sizeof key)) {
+                if (!u->mic_layer[li])
+                    u->mic_layer[li] = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                           ui_px(ui_scale(u), ROOM_W),
+                                           ui_px(ui_scale(u), ROOM_H));
+                cairo_t* lc = ui_ctx(ui_scale(u), u->mic_layer[li]);
+                cairo_set_operator(lc, CAIRO_OPERATOR_CLEAR);
+                cairo_paint(lc);
+                cairo_set_operator(lc, CAIRO_OPERATOR_OVER);
+                cairo_translate(lc, -(double)ROOM_X, -(double)ROOM_Y);
+                rm_mic_setup(lc, model, mx, my, d, isb ? -1 : 1, yaw,
+                             isb ? "B" : "A", dragging);
+                cairo_destroy(lc);
+                memcpy(u->mic_key[li], key, sizeof key);
+            }
+            ui_src(ui_scale(u), cr, u->mic_layer[li], ROOM_X, ROOM_Y);
+            cairo_rectangle(cr, ROOM_X, ROOM_Y, ROOM_W, ROOM_H);
+            cairo_fill(cr);
         }
-        cairo_pop_group_to_source(cr);
-        cairo_paint_with_alpha(cr, isb ? 0.68 : 1.0);
     }
     cairo_restore(cr);   /* room clip */
 
@@ -3594,6 +3476,8 @@ static void ui_free_common(UI* u)
     if (u->bg) { cairo_surface_destroy(u->bg); u->bg = NULL; }
     skin_free(&u->skin);
     if (u->room_bg) cairo_surface_destroy(u->room_bg);
+    for (int k = 0; k < 2; k++)
+        if (u->mic_layer[k]) cairo_surface_destroy(u->mic_layer[k]);
     if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
         if (u->kbody[k]) cairo_surface_destroy(u->kbody[k]);
@@ -4231,6 +4115,8 @@ void otr_core_set_scale(OtrCore* c, double s)
     u->bg_h = -1; u->bg_tolex = -1;
     if (u->room_bg) { cairo_surface_destroy(u->room_bg); u->room_bg = NULL; }
     u->room_cab = -1;
+    for (int k = 0; k < 2; k++)
+        if (u->mic_layer[k]) { cairo_surface_destroy(u->mic_layer[k]); u->mic_layer[k] = NULL; }
     if (u->crv_bg)  { cairo_surface_destroy(u->crv_bg);  u->crv_bg = NULL; }
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
         if (u->kbody[k]) { cairo_surface_destroy(u->kbody[k]); u->kbody[k] = NULL; }

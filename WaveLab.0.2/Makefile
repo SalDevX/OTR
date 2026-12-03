@@ -15,7 +15,7 @@ all: $(PLUG) $(GUI)
 $(PLUG): wavelab.c ts.h amp_pp.h pre.h fir.h spk.h cab.h
 	cc $(CFLAGS) $< -o $@ $(LDFLAGS)
 
-$(GUI): wavelab_gui.c knob.h
+$(GUI): wavelab_gui.c knob.h room_art.h
 	cc $(CFLAGS) $(GUI_CFLAGS) $< -o $@ -shared $(GUI_LIBS) -lm
 
 # Install by rename, never by cp over the target.
@@ -100,7 +100,7 @@ CLAP_INC    = /home/reaper/BYOD/modules/clap-juce-extensions/clap-libs/clap/incl
 
 $(CLAP_BUNDLE): wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
                 clap_params.inc ts.h amp_pp.h pre.h fir.h spk.h cab.h knob.h \
-                stack.h f2b.h spring.h
+                stack.h f2b.h spring.h room_art.h
 	@python3 mkclap_params.py
 	cc $(CFLAGS) -I$(CLAP_INC) $(GUI_CFLAGS) \
 	    wavelab_clap.c wavelab.c otr_view_x11.c wavelab_gui.c \
