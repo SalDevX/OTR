@@ -9,6 +9,7 @@
  *
  *   driver LF alignment  x  baffle step  x  cone breakup  x  HF cliff
  *     x  piston directivity off the cone axis
+ *     x  the cabinet's other drivers (2x12, 4x12), summed by path length
  *     x  proximity boost and 1/r level
  *     x  microphone response and its own polar rolloff
  *     +  discrete early reflections for the room
@@ -476,13 +477,15 @@ static double cab_driver(const CabParts* q, const CabGeom* g, double f)
    are computed here, before the cepstrum ever sees the curve. */
 static double cab_mag(const CabParts* q, const CabGeom* g, double f);
 
-static double cab_mag2(const CabParts* q, const CabGeom* g, double f, double blend)
+/* The blend of two already-computed mic magnitudes ma (A) and mb (B) at f.
+   Split out so the rebuild can compute each mic's curve ONCE
+   and mix it for both output channels -- they differ only in the blend. */
+static double cab_mix2(const CabParts* q, const CabGeom* g, double f,
+                       double ma, double mb, double blend)
 {
-    const double ma = cab_mag(q, g, f);
     if (blend <= 1e-4) return ma;                  /* one mic, exactly */
     CabParts qb = *q;
     qb.dist = q->bdist; qb.axis = q->baxis; qb.mic = q->bmic;
-    const double mb = cab_mag(&qb, g, f);
     const double ra = sqrt(q->dist * q->dist + q->axis * q->axis);
     const double rb = sqrt(qb.dist * qb.dist + qb.axis * qb.axis);
     const double dr = rb - ra;
@@ -513,13 +516,114 @@ static double cab_mag2(const CabParts* q, const CabGeom* g, double f, double ble
     return sqrt(pw > 0.0 ? pw : 0.0);
 }
 
-/* The complete on-axis-plus-geometry magnitude at f, direct sound only. */
-static double cab_mag(const CabParts* q, const CabGeom* g, double f)
+
+
+/* ---- every speaker in the box ------------------------------------------
+ *
+ * The mic is placed against ONE driver -- the only one, the left one, the
+ * top left one -- and until 2026-12-04 that one driver was the whole
+ * cabinet at every distance. Close in that is nearly true: the others are
+ * 36 cm away and well off the mic's axis. Pulled back it is not: at a metre
+ * from a 4x12 the mic is about as far from all four, and they arrive
+ * together, each with its own path length, its own off-axis loss and its
+ * own angle into the mic.
+ *
+ * So each driver contributes its own directivity, proximity, mic polar and
+ * level, and they are summed with their path differences -- coherently at
+ * low frequency, where that combs and lobes, and by power at high, where a
+ * cone the size of a wavelength and four drivers that are never quite
+ * matched wash the comb out. Same crossover cab_mix2 uses for two mics.
+ *
+ * POSITIONS are the picture's (SPK_DX_M in the GUI): 12-inch drivers on
+ * 36 cm centres, relative to the miked one, y up.
+ *
+ * ANCHORED TO THE MEASUREMENT. The breakup tables for the 2x12 and 4x12
+ * were fitted to close-miked recordings of real multi-speaker cabinets, so
+ * at that position the neighbours' bleed is already in them. The factor is
+ * therefore divided by its own value at the fit position (a dynamic at the
+ * dust cap, 2.5 cm out, on axis), which leaves the fitted curve exactly
+ * where it was and adds only what CHANGES as the mic moves away from it.
+ * The 1x12 has no neighbours and is untouched, bit for bit. */
+#define CAB_SPK_PITCH 0.36
+static int cab_drv_pos(int cab, double* dx, double* dy)
+{
+    dx[0] = 0.0; dy[0] = 0.0;
+    if (cab == 1) { dx[1] = CAB_SPK_PITCH; dy[1] = 0.0; return 2; }
+    if (cab == 2) {
+        dx[1] = CAB_SPK_PITCH; dy[1] = 0.0;
+        dx[2] = 0.0;           dy[2] = -CAB_SPK_PITCH;
+        dx[3] = CAB_SPK_PITCH; dy[3] = -CAB_SPK_PITCH;
+        return 4;
+    }
+    return 1;
+}
+
+/* |all drivers| / |the miked driver alone|, at f, for a mic at (axis, dist)
+   with tilt angle. Everything common to all drivers (the driver's own
+   response, the mic's on-axis response, the post filters) cancels in the
+   ratio and is left to cab_mag. */
+static double cab_neigh(int cab, const CabGeom* g, double f, double dist,
+                        double axis, double angle, int mic)
+{
+    double dx[4], dy[4];
+    const int n = cab_drv_pos(cab, dx, dy);
+    if (n < 2) return 1.0;
+    const double ae = 0.5 * g->cone_a;          /* level: an extended source */
+    double t[4], ph[4], st[4], r0 = 0.0;
+    for (int i = 0; i < n; i++) {
+        const double lx = axis - dx[i], ly = -dy[i];
+        const double lat = sqrt(lx * lx + ly * ly);
+        const double r = sqrt(lat * lat + dist * dist);
+        const double th = atan2(lat, dist);
+        if (i == 0) r0 = r;
+        /* the miked driver keeps the polar the single-driver model gives it;
+           the others are also off the mic's own axis by their bearing */
+        const double bear = th * 180.0 / M_PI;
+        const double ang = (i == 0) ? angle : sqrt(angle * angle + bear * bear);
+        double v = cab_directivity(f, g->cone_a, r, th, lat)
+                 * cab_micpolar(mic, f, ang > 180.0 ? 180.0 : ang)
+                 * cab_prox(f, cab_micprox_fc(mic, r), 8.0);
+        v *= sqrt(r0 * r0 + ae * ae) / sqrt(r * r + ae * ae);
+        t[i]  = v;
+        ph[i] = -2.0 * M_PI * f * (r - r0) / 343.0;
+        st[i] = sin(th);
+    }
+    double p = 0.0;
+    for (int i = 0; i < n; i++) {
+        p += t[i] * t[i];
+        for (int j = i + 1; j < n; j++) {
+            /* path spread across the two cones as seen from the mic, plus
+               ~1 cm for two drivers that are never quite the same */
+            const double sp = 0.5 * g->cone_a * fabs(st[i] - st[j]);
+            const double sg = sqrt(sp * sp + 0.012 * 0.012);
+            const double w = 2.0 * M_PI * f * sg / 343.0;
+            const double coh = exp(-0.5 * w * w);
+            p += 2.0 * coh * t[i] * t[j] * cos(ph[i] - ph[j]);
+        }
+    }
+    if (p < 1e-12) p = 1e-12;
+    return sqrt(p) / (t[0] > 1e-9 ? t[0] : 1e-9);
+}
+
+/* The neighbours' factor at the fit position. Depends on the cabinet and
+   the frequency only, so the rebuild tabulates it once per cabinet. */
+static double cab_neigh_ref(int cab, const CabGeom* g, double f)
+{
+    return cab_neigh(cab, g, f, 0.025, 0.0, 0.0, 0);
+}
+
+/* The complete on-axis-plus-geometry magnitude at f, direct sound only.
+   ref is cab_neigh_ref at f if the caller has it, or < 0 to compute it. */
+static double cab_mag_r(const CabParts* q, const CabGeom* g, double f, double ref)
 {
     const double r     = sqrt(q->dist * q->dist + q->axis * q->axis);
     const double theta = atan2(fabs(q->axis), q->dist);
 
     double m = cab_driver(q, g, f);
+    if (q->cab == 1 || q->cab == 2) {        /* the other drivers, anchored */
+        if (ref < 0.0) ref = cab_neigh_ref(q->cab, g, f);
+        m *= cab_neigh(q->cab, g, f, q->dist, q->axis, q->angle, q->mic) / ref;
+    }
     m *= cab_directivity(f, g->cone_a, r, theta, q->axis);
     m *= cab_micresp(q->mic, f);
     m *= cab_micpolar(q->mic, f, q->angle);
@@ -528,6 +632,11 @@ static double cab_mag(const CabParts* q, const CabGeom* g, double f)
     m *= cab_hp2(f, q->lowcut, 0.71);
     m *= cab_lp(f, q->highcut, 2.0);
     return m;
+}
+
+static double cab_mag(const CabParts* q, const CabGeom* g, double f)
+{
+    return cab_mag_r(q, g, f, -1.0);
 }
 
 /* ---- FFT ------------------------------------------------------------
@@ -633,6 +742,13 @@ typedef struct {
        and too large to sit on the audio thread's stack. */
     double re[CAB_NFFT], im[CAB_NFFT];
     double ir[CAB_NTAP], dry[CAB_NTAP];
+    /* The rebuild's log-frequency grid: each mic's curve is evaluated on it
+       once and mixed per channel, and the neighbours' fit-position factor
+       is kept per cabinet and sample rate, since no control moves it. */
+    double lgA[192], lgB[192];
+    double nref[192];
+    int    nref_cab;            /* -1 = not built                           */
+    double nref_fs;
 } Cab;
 
 /* Build target[] from p. Allocates nothing and touches no live state, so it
@@ -656,7 +772,32 @@ static void cab_rebuild(Cab* c)
            right = blend + width * (1 - blend)  -> width 1 gives mic B alone
 
        so width 0 leaves both at the fitted blend and the two channels come
-       out identical. */
+       out identical.
+
+       Each mic's curve is evaluated on the log grid ONCE, here, and only
+       the blend is redone per channel: the 2x12 and 4x12 now sum every
+       driver at every point, and evaluating that per channel doubled the
+       cost for nothing. */
+    static const int NLG = 192;
+    const double fmin = 10.0, fmax = c->fs * 0.5;
+    const double lstep = log(fmax / fmin) / (NLG - 1);
+    const int multi = (c->p.cab == 1 || c->p.cab == 2);
+    if (multi && (c->nref_cab != c->p.cab || c->nref_fs != c->fs)) {
+        for (int i = 0; i < NLG; i++)
+            c->nref[i] = cab_neigh_ref(c->p.cab, &g, fmin * exp(lstep * i));
+        c->nref_cab = c->p.cab; c->nref_fs = c->fs;
+    }
+    {
+        CabParts qb = c->p;
+        qb.dist = c->p.bdist; qb.axis = c->p.baxis; qb.mic = c->p.bmic;
+        const int needb = c->p.bblend > 1e-4 || c->p.width > 1e-4;
+        for (int i = 0; i < NLG; i++) {
+            const double f = fmin * exp(lstep * i);
+            const double rf = multi ? c->nref[i] : -1.0;
+            c->lgA[i] = cab_mag_r(&c->p, &g, f, rf);
+            c->lgB[i] = needb ? cab_mag_r(&qb, &g, f, rf) : c->lgA[i];
+        }
+    }
     for (int ch = 0; ch < 2; ch++) {
     const double bl = (ch == 0)
         ? c->p.bblend * (1.0 - c->p.width)
@@ -679,13 +820,10 @@ static void cab_rebuild(Cab* c)
        resolve the bottom two octaves. Checked against the direct version
        below. */
     {
-        static const int NLG = 192;
         double lf[192], lm[192];
-        const double fmin = 10.0, fmax = c->fs * 0.5;
-        const double lstep = log(fmax / fmin) / (NLG - 1);
         for (int i = 0; i < NLG; i++) {
             const double f = fmin * exp(lstep * i);
-            double m = cab_mag2(&c->p, &g, f, bl);
+            double m = cab_mix2(&c->p, &g, f, c->lgA[i], c->lgB[i], bl);
             if (m < 1e-7) m = 1e-7;
             lf[i] = log(f);
             lm[i] = log(m);
@@ -805,6 +943,7 @@ static void cab_init(Cab* c, double fs)
 {
     memset(c, 0, sizeof *c);
     c->fs = fs;
+    c->nref_cab = -1;
     cab_defaults(&c->p);
     cab_rebuild(c);
     memcpy(c->h, c->target, sizeof c->h);
