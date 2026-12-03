@@ -51,7 +51,10 @@
 typedef struct { double t, ms; uint32_t n; } Rec;
 
 static jack_client_t*        g_client;
-static jack_port_t          *g_in, *g_out;
+static jack_port_t          *g_in, *g_out, *g_out_r;
+/* PORTS row of the plug-in's right output, or -1 for a mono plug-in (0.1).
+   0.2 is stereo at the microphones: `out` is left, `out_r` right. */
+static int                   g_ix_out_r = -1;
 static const LV2_Descriptor* g_desc;
 static LV2_Handle            g_h;
 static float                 g_ctrl[N_PORTDEFS];
@@ -132,7 +135,7 @@ static void ui_pump(void)
 {
     if (!g_ui || !g_ui->port_event || !g_uih) return;
     for (int i = 0; i < N_PORTDEFS; i++) {
-        if (i == 0 || i == 1 || i == 31) continue;   /* audio, audio, atom */
+        if (PORTS[i].type == 'A' || i == 31) continue;   /* audio, atom */
         const float v = g_ctrl[i];
         if (v == g_ui_seen[i]) continue;
         g_ui_seen[i] = v;
@@ -155,7 +158,7 @@ static int port_by_name(const char* s)
  * the whole point of this program is that a block time is the plugin's block
  * time, and that stops being true the moment the two backends measure
  * different things. */
-static void render_block(float* in, float* out, uint32_t n)
+static void render_block(float* in, float* out, float* out_r, uint32_t n)
 {
     const double t0 = now();
 
@@ -166,6 +169,8 @@ static void render_block(float* in, float* out, uint32_t n)
 
     g_desc->connect_port(g_h, 0, in);
     g_desc->connect_port(g_h, 1, out);
+    if (g_ix_out_r >= 0)
+        g_desc->connect_port(g_h, (uint32_t)PORTS[g_ix_out_r].idx, out_r);
 
     memset(g_atom, 0, 8);
     ((uint32_t*)g_atom)[0] = ATOM_CAP - 8;
@@ -187,7 +192,8 @@ static int process(jack_nframes_t n, void* arg)
 {
     (void)arg;
     render_block((float*)jack_port_get_buffer(g_in,  n),
-                 (float*)jack_port_get_buffer(g_out, n), n);
+                 (float*)jack_port_get_buffer(g_out, n),
+                 g_out_r ? (float*)jack_port_get_buffer(g_out_r, n) : NULL, n);
     return 0;
 }
 
@@ -208,15 +214,21 @@ static uint32_t   g_pa_frames = 256;
 static void* pulse_thread(void* a)
 {
     (void)a;
-    static float in[PA_MAX_FRAMES], out[PA_MAX_FRAMES];
+    static float in[PA_MAX_FRAMES], out[PA_MAX_FRAMES], out_r[PA_MAX_FRAMES];
+    static float il[2 * PA_MAX_FRAMES];          /* interleaved L R for Pulse */
     const size_t bytes = (size_t)g_pa_frames * sizeof(float);
+    const int    st    = g_ix_out_r >= 0;
     while (__atomic_load_n(&g_go, __ATOMIC_ACQUIRE)) {
         int err = 0;
         if (pa_simple_read(g_pa_in, in, bytes, &err) < 0) {
             fprintf(stderr, "pulse read: %s\n", pa_strerror(err)); break;
         }
-        render_block(in, out, g_pa_frames);
-        if (pa_simple_write(g_pa_out, out, bytes, &err) < 0) {
+        render_block(in, out, st ? out_r : NULL, g_pa_frames);
+        if (st)
+            for (uint32_t i = 0; i < g_pa_frames; i++) {
+                il[2 * i] = out[i]; il[2 * i + 1] = out_r[i];
+            }
+        if (pa_simple_write(g_pa_out, st ? il : out, st ? 2 * bytes : bytes, &err) < 0) {
             fprintf(stderr, "pulse write: %s\n", pa_strerror(err)); break;
         }
     }
@@ -380,7 +392,7 @@ static int gui_open(const char* uiso, const char* uiuri, const char* plugin_uri)
     /* Push the current values in so the knobs show where the DSP actually is. */
     if (g_ui->port_event)
         for (int i = 0; i < N_PORTDEFS; i++) {
-            if (i == 0 || i == 1 || i == 31) continue;
+            if (PORTS[i].type == 'A' || i == 31) continue;
             g_ui_seen[i] = g_ctrl[i];
             g_ui->port_event(g_uih, (uint32_t)i, sizeof(float), 0, &g_ctrl[i]);
         }
@@ -434,8 +446,8 @@ static void usage(const char* a0)
       "                  PipeWire's JACK shim; PulseAudio otherwise)\n"
       "  --rate HZ       sample rate for the Pulse backend (default 48000)\n"
       "  --frames N      block size for the Pulse backend (default 256)\n"
-      "  --so PATH       plugin binary   (default: installed WaveLab_v1.so)\n"
-      "  --uri URI       plugin URI      (default: urn:saldev:otrwavelab_v1)\n"
+      "  --so PATH       plugin binary   (default: installed WaveLab_v2.so)\n"
+      "  --uri URI       plugin URI      (default: urn:saldev:otrwavelab_v2)\n"
       "  --conf PATH     control file, hot-reloaded (key=value per line)\n"
       "  --log PATH      per-block timing log\n"
       "  --connect       auto-connect to system capture/playback\n"
@@ -457,11 +469,14 @@ int main(int argc, char** argv)
     char sobuf_def[1024];
     { const char* home = getenv("HOME");
       snprintf(sobuf_def, sizeof sobuf_def,
-               "%s/.lv2/OnTheRoadWaveLab_v1.lv2/WaveLab_v1.so",
+               "%s/.lv2/OnTheRoadWaveLab_v2.lv2/WaveLab_v2.so",
                home && *home ? home : "."); }
 
+    for (int i = 0; i < N_PORTDEFS; i++)
+        if (!strcmp(PORTS[i].sym, "out_r")) g_ix_out_r = i;
+
     const char* so   = sobuf_def;
-    const char* uri  = "urn:saldev:otrwavelab_v1";
+    const char* uri  = "urn:saldev:otrwavelab_v2";
     const char* name = "wavelab";
     const char* uiso = NULL;
     const char* cpus = NULL;
@@ -566,8 +581,12 @@ int main(int argc, char** argv)
             fprintf(stderr, "start jackd or pipewire, or check your Pulse setup.\n");
             return 1;
         }
+        /* the output is stereo when the plug-in is: interleaved L R */
+        pa_sample_spec so_ss = ss;
+        pa_buffer_attr so_ba = ba;
+        if (g_ix_out_r >= 0) { so_ss.channels = 2; so_ba.tlength *= 2; }
         g_pa_out = pa_simple_new(NULL, "Wave Lab", PA_STREAM_PLAYBACK, NULL,
-                                 "output", &ss, NULL, &ba, &err);
+                                 "output", &so_ss, NULL, &so_ba, &err);
         if (!g_pa_out) {
             fprintf(stderr, "PulseAudio output failed: %s\n", pa_strerror(err));
             return 1;
@@ -587,7 +606,10 @@ int main(int argc, char** argv)
         memcpy(g_ctrl, g_stage, sizeof g_ctrl);
     }
     for (int i = 0; i < N_PORTDEFS; i++) {
-        if (i == 0 || i == 1) continue;              /* audio, bound per block */
+        /* Audio is bound per block. ANY audio port, not just 0 and 1: out_r
+           (103) handed &g_ctrl[103] would have the DSP write a whole block
+           of right-channel samples over the controls after it. */
+        if (PORTS[i].type == 'A') continue;
         if (i == 31) { g_desc->connect_port(g_h, 31, g_atom); continue; }
         g_desc->connect_port(g_h, i, &g_ctrl[i]);
     }
@@ -597,6 +619,9 @@ int main(int argc, char** argv)
                                    JackPortIsInput, 0);
         g_out = jack_port_register(g_client, "out", JACK_DEFAULT_AUDIO_TYPE,
                                    JackPortIsOutput, 0);
+        if (g_ix_out_r >= 0)
+            g_out_r = jack_port_register(g_client, "out_r", JACK_DEFAULT_AUDIO_TYPE,
+                                         JackPortIsOutput, 0);
         jack_set_process_callback(g_client, process, NULL);
         jack_set_xrun_callback(g_client, on_xrun, NULL);
     }
@@ -633,7 +658,7 @@ int main(int argc, char** argv)
         const char** pb = jack_get_ports(g_client, NULL, JACK_DEFAULT_AUDIO_TYPE,
                                          JackPortIsPhysical | JackPortIsInput);
         if (pb && pb[0]) jack_connect(g_client, jack_port_name(g_out), pb[0]);
-        if (pb && pb[1]) jack_connect(g_client, jack_port_name(g_out), pb[1]);
+        if (pb && pb[1]) jack_connect(g_client, jack_port_name(g_out_r ? g_out_r : g_out), pb[1]);
         if (pb) jack_free(pb);
     }
 

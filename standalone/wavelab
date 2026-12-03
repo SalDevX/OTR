@@ -23,17 +23,17 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 for cand in \
     "${WAVELAB_SO:-}" \
-    "$HOME/.lv2/OnTheRoadWaveLab_v1.lv2/WaveLab_v1.so" \
-    "$here/../WaveLab.0.1/WaveLab_v1.so" \
-    "$here/WaveLab_v1.so"
+    "$HOME/.lv2/OnTheRoadWaveLab_v2.lv2/WaveLab_v2.so" \
+    "$here/../WaveLab.0.2/WaveLab_v2.so" \
+    "$here/WaveLab_v2.so"
 do
     [ -n "$cand" ] && [ -f "$cand" ] && { SO=$cand; break; }
 done
 
 if [ -z "${SO:-}" ]; then
-    echo "wavelab: cannot find WaveLab_v1.so." >&2
-    echo "  looked in ~/.lv2/OnTheRoadWaveLab_v1.lv2/ and beside this script." >&2
-    echo "  run 'make install' in WaveLab.0.1, or set WAVELAB_SO=/path/to.so" >&2
+    echo "wavelab: cannot find WaveLab_v2.so." >&2
+    echo "  looked in ~/.lv2/OnTheRoadWaveLab_v2.lv2/ and beside this script." >&2
+    echo "  run 'make install' in WaveLab.0.2, or set WAVELAB_SO=/path/to.so" >&2
     exit 1
 fi
 

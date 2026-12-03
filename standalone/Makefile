@@ -1,7 +1,8 @@
 CFLAGS  = -O2 -Wall -Wextra $(shell pkg-config --cflags jack libpulse-simple)
 LIBS    = $(shell pkg-config --libs jack libpulse-simple x11) -ldl -lpthread -lm
 
-# ports.inc here is a SYMLINK to ../WaveLab.0.1/ports.inc, not a copy. It was a
+# ports.inc here is a SYMLINK to ../WaveLab.0.2/ports.inc (0.1's until
+# 2026-12-03, when 0.2 became the shipping plug-in), not a copy. It was a
 # copy, and it silently fell 16 ports behind the plugin it exists to host --
 # a debugging tool that disagrees with the thing it loads is worse than none.
 
@@ -23,7 +24,7 @@ install: wavelab-jack
 # arguments and lets the binary probe for a backend. The .desktop entry puts
 # it in the application menu.
 #
-# The PLUGIN bundle is installed separately, by the Makefile in WaveLab.0.1 --
+# The PLUGIN bundle is installed separately, by the Makefile in WaveLab.0.2 --
 # this target deliberately does not reach into that one. Installing the app
 # without the plugin gives a clear error from the launcher rather than a
 # half-installed pair.
@@ -44,7 +45,7 @@ install-app: wavelab-jack
 	    update-desktop-database $(APPDIR) 2>/dev/null || true
 	@echo "installed: $(BINDIR)/wavelab  and  $(APPDIR)/wavelab.desktop"
 	@echo "run 'wavelab' from anywhere, or find 'Wave Lab' in the menu."
-	@echo "NOTE: the PLUGIN is installed by WaveLab.0.1/Makefile -- 'make install' there."
+	@echo "NOTE: the PLUGIN is installed by WaveLab.0.2/Makefile -- 'make install' there."
 
 uninstall-app:
 	rm -f $(BINDIR)/wavelab $(BINDIR)/wavelab-jack
