@@ -361,6 +361,11 @@ enum { PANEL_GREEN, PANEL_TOLEX, PANEL_OFF, PANEL_CAB };
 #define CRV_W     422
 #define CRV_H     196
 #define CRV_PTS   220              /* points across the response curve  */
+#define ROOM_ENV_N 300             /* room picture: 300 ms, 1 ms a bar   */
+#define RENV_W    150              /* room picture inset, in the curve   */
+#define RENV_H    50
+#define RENV_X    (CRV_X + CRV_W - 30 - RENV_W)
+#define RENV_Y    (CRV_Y + 8)
 
 /* knob block, two rows of three, to the right of the curve */
 /* The right-hand column used to end flush with the cab panel's edge -- 0px
@@ -879,8 +884,25 @@ typedef struct {
        log/exp/Bessel calls in the way of every mouse move. Cached against
        the parameters that produced it. */
     double crv[CRV_PTS + 1];
-    double crvA[CRV_PTS + 1], crvB[CRV_PTS + 1];   /* each mic alone    */
-    float  crv_sig[14];
+    double crvA[CRV_PTS + 1], crvB[CRV_PTS + 1];   /* faint pair: L and R
+                                       with Width up, else each mic alone   */
+    int    crv_mode;                /* 0 none, 1 A/B, 2 L/R                 */
+    /* Each mic's own curve, kept apart from the blend: Width and Blend only
+       re-mix these, so dragging them costs a few multiplies a point. */
+    double crv_ma[CRV_PTS + 1], crv_mb[CRV_PTS + 1], crv_ref;
+    float  crv_msig[12];
+    int    crv_mvalid;
+    double crv_nref[CRV_PTS + 1 + 32];   /* other speakers, fit position    */
+    int    crv_ncab;                     /* which cab that is for, -1 none  */
+    float  renv_sig[4];
+    int    renv_valid;
+    float  crv_sig[16];
+    /* The room picture: the DSP's own room code run on a click, in a Cab
+       of the GUI's own that never processes audio. */
+    Cab*   rcab;
+    float* rir;
+    float  renv[ROOM_ENV_N];        /* peak dB per millisecond              */
+    int    renv_on;
     int    crv_valid;
     cairo_surface_t* room_bg;   /* static room, keyed on cab type */
     /* Each microphone setup (mic, mount, stand, cable) cached as its own
@@ -890,6 +912,7 @@ typedef struct {
     double           mic_key[2][8];
     int              room_cab;
     cairo_surface_t* crv_bg;    /* curve panel, keyed on crv_sig  */
+    cairo_surface_t* crv_grid;  /* its grid, labels and title     */
     double cone_x, cone_y;          /* cone the mic is aimed at, cached by
                                        draw_cabroom for the sight line     */
     LV2UI_Resize* resize;
@@ -2773,8 +2796,15 @@ static void cb_room_static(cairo_t* cr, int cab, const Skin* sk, int theme)
 
 /* Grid, labels and the trace. Split out so it can render either onto the
    panel or into the cached surface, which is the same code either way. */
-static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
+/* The curve panel's fixed part: ground, grid, scale labels and title.
+   Rendered once (per scale) and kept -- it is most of the text, and text is
+   the slow part, so a drag only redraws the lines over it. */
+static void cb_render_grid(cairo_t* cr, double lo, double hi)
 {
+        cairo_save(cr);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
+        rrect(cr, CRV_X, CRV_Y, CRV_W, CRV_H, 5); cairo_fill(cr);
+        cairo_restore(cr);
         /* grid */
         cairo_set_line_width(cr, 1.0);
         cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
@@ -2799,11 +2829,21 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             cairo_move_to(cr, CRV_X + CRV_W - 22, y + 3);
             cairo_show_text(cr, db_s);
         }
+        cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.60);
+        cairo_set_font_size(cr, 9.0);
+        cairo_move_to(cr, CRV_X + 6, CRV_Y + 13);
+        cairo_show_text(cr, "CABINET + MIC RESPONSE");
+}
 
-        /* each mic alone, faint, labelled at the right end -- only when
-           mic B is actually in the blend */
+static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
+{
+        (void)lo; (void)hi;
+        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+        /* the faint pair: with Width up, the left and right channels (each
+           its own blend, pulled toward mic A and mic B); with Width at 0
+           and mic B in the blend, each mic alone */
         const double* tr = THEME_TRACE[theme_of(u ? u->tolex_i : 0)];
-        if (u->vals[99] > 1e-3f) {
+        if (u->crv_mode) {
             for (int k = 0; k < 2; k++) {
                 const double* c = k ? u->crvB : u->crvA;
                 cairo_set_line_width(cr, 1.0);
@@ -2820,7 +2860,42 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             cairo_set_font_size(cr, 9.0);
             cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.60);
             cairo_move_to(cr, CRV_X + 6, CRV_Y + 25);
-            cairo_show_text(cr, "bold A+B   thin A   dashed B");
+            cairo_show_text(cr, u->crv_mode == 2
+                ? "bold mono   thin L   dashed R"
+                : "bold A+B   thin A   dashed B");
+        }
+
+        /* The room, over time: what Room (and Pre-dly) add behind the
+           direct sound. Not an EQ -- echo spread over time -- so it gets a
+           picture of its own: the direct hit at 0, the three reflections,
+           the tail dying away. */
+        if (u->renv_on) {
+            cairo_save(cr);
+            cairo_set_source_rgba(cr, 0, 0, 0, 0.55);
+            rrect(cr, RENV_X, RENV_Y, RENV_W, RENV_H, 3); cairo_fill(cr);
+            const double px0 = RENV_X + 4, pw = RENV_W - 8;
+            const double py0 = RENV_Y + RENV_H - 4, ph = RENV_H - 16;
+            /* -60 dB at the floor, 0 dB at the top */
+            cairo_set_line_width(cr, 1.0);
+            cairo_set_source_rgba(cr, tr[0], tr[1], tr[2], 0.95);
+            cairo_move_to(cr, px0 + 0.5, py0); cairo_line_to(cr, px0 + 0.5, py0 - ph);
+            cairo_stroke(cr);
+            cairo_set_source_rgba(cr, tr[0], tr[1], tr[2], 0.55);
+            for (int k = 1; k < ROOM_ENV_N; k++) {
+                double h = (u->renv[k] + 60.0) / 60.0;
+                if (h <= 0.0) continue;
+                if (h > 1.0) h = 1.0;
+                const double x = px0 + pw * k / (double)ROOM_ENV_N;
+                cairo_rectangle(cr, x, py0 - ph * h, pw / ROOM_ENV_N + 0.15, ph * h);
+            }
+            cairo_fill(cr);
+            cairo_set_font_size(cr, 8.0);
+            cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.70);
+            cairo_move_to(cr, RENV_X + 5, RENV_Y + 10);
+            cairo_show_text(cr, "ROOM");
+            cairo_move_to(cr, RENV_X + RENV_W - 38, RENV_Y + 10);
+            cairo_show_text(cr, "300 ms");
+            cairo_restore(cr);
         }
 
         /* the curve */
@@ -2832,11 +2907,6 @@ static void cb_render_curve(cairo_t* cr, UI* u, double lo, double hi)
             if (i == 0) cairo_move_to(cr, x, y); else cairo_line_to(cr, x, y);
         }
         cairo_stroke(cr);
-
-        cairo_set_source_rgba(cr, 0.55, 0.55, 0.52, 0.60);
-        cairo_set_font_size(cr, 9.0);
-        cairo_move_to(cr, CRV_X + 6, CRV_Y + 13);
-        cairo_show_text(cr, "CABINET + MIC RESPONSE");
 }
 
 /* The cab panel's own ground, factored out so draw_partial can lay it back
@@ -2855,6 +2925,191 @@ static void cab_panel_ground(cairo_t* cr, const UI* u)
     cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
     cairo_set_line_width(cr, 1.0);
     rrect(cr, CP_X + 0.5, CB_Y + 0.5, CP_W - 1, CB_H - 1, 6); cairo_stroke(cr);
+}
+
+/* The room picture's data: the DSP's room run on a click, peak level per
+   millisecond in dB against the direct sound. */
+static void cb_room_env(UI* u, const CabParts* q)
+{
+    u->renv_on = q->room > 1e-3;
+    if (!u->renv_on) return;
+    const double fs = 48000.0;
+    const int n = (int)(ROOM_ENV_N * 1e-3 * fs);
+    if (!u->rcab) u->rcab = (Cab*)calloc(1, sizeof(Cab));
+    if (!u->rir)  u->rir  = (float*)malloc(sizeof(float) * (size_t)n);
+    if (!u->rcab || !u->rir) { u->renv_on = 0; return; }
+    u->rcab->fs = fs;
+    u->rcab->p = *q;
+    cab_tail_setup(u->rcab);
+    /* The tail decays into denormals, which cost 8x here (3.4 ms against
+       0.4). run() flushes them for the DSP; do the same around this one
+       call and put the thread's mode back. */
+#if defined(__SSE2__) || defined(__x86_64__)
+    const unsigned csr = __builtin_ia32_stmxcsr();
+    __builtin_ia32_ldmxcsr(csr | 0x8040u);
+#endif
+    cab_room_ir(u->rcab, u->rir, n);
+#if defined(__SSE2__) || defined(__x86_64__)
+    __builtin_ia32_ldmxcsr(csr);
+#endif
+    const int per = n / ROOM_ENV_N;
+    for (int k = 0; k < ROOM_ENV_N; k++) {
+        float m = 0.0f;
+        for (int i = k * per; i < (k + 1) * per; i++)
+            if (fabsf(u->rir[i]) > m) m = fabsf(u->rir[i]);
+        u->renv[k] = m > 1e-6f ? (float)(20.0 * log10(m)) : -120.0f;
+    }
+}
+
+/* The response curve and its panel, at its fixed place. Its own function
+   so draw_partial can repaint it with the knob being dragged, not only on
+   release. */
+static void cb_curve_panel(cairo_t* cr, UI* u)
+{
+    CabParts q; cb_parts(u, &q);
+    CabGeom g; cab_geom(q.cab, &g);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
+    rrect(cr, CRV_X, CRV_Y, CRV_W, CRV_H, 5); cairo_fill(cr);
+
+    const double f0 = 40.0, f1 = 16000.0;
+    const double lo = log(f0), hi = log(f1);
+
+    /* Recompute only when the cabinet parameters have actually moved.
+       Everything else -- hover, a knob elsewhere on the panel, the host
+       asking for an expose -- reuses the cached curve. */
+    /* Mic B, the blend and Wood were missing from this, so moving mic
+       B (or Wood) changed the sound and left the curve where it was. */
+    const float sig[16] = { u->vals[67], u->vals[68], u->vals[69],
+                            u->vals[70], u->vals[71], u->vals[72],
+                            u->vals[73], u->vals[74], u->vals[63],
+                            u->vals[96], u->vals[97], u->vals[98],
+                            u->vals[99], u->vals[102], u->vals[104],
+                            u->vals[100] };
+    const int crv_stale = (!u->crv_valid || !u->crv_bg ||
+                           memcmp(sig, u->crv_sig, sizeof sig) != 0);
+    if (crv_stale) {
+        memcpy(u->crv_sig, sig, sizeof sig);
+        /* the other speakers' factor at the fit position: per cab only */
+        const int multi = (q.cab == 1 || q.cab == 2);
+        if (multi && u->crv_ncab != q.cab + 1) {
+            int k = 0;
+            for (double f = 150.0; f <= 2000.0; f *= 1.15)
+                u->crv_nref[CRV_PTS + 1 + k++] = cab_neigh_ref(q.cab, &g, f);
+            for (int i = 0; i <= CRV_PTS; i++)
+                u->crv_nref[i] = cab_neigh_ref(q.cab, &g,
+                                   exp(lo + (hi - lo) * i / (double)CRV_PTS));
+            u->crv_ncab = q.cab + 1;
+        }
+        /* each mic's curve: only when something but Blend, Width, Room or
+           Pre-dly moved */
+        const float msig[12] = { u->vals[67], u->vals[68], u->vals[69],
+                                 u->vals[70], u->vals[71], u->vals[73],
+                                 u->vals[74], u->vals[63], u->vals[96],
+                                 u->vals[97], u->vals[98], u->vals[102] };
+        CabParts qb = q;
+        qb.dist = q.bdist; qb.axis = q.baxis; qb.mic = q.bmic;
+        if (!u->crv_mvalid || memcmp(msig, u->crv_msig, sizeof msig) != 0) {
+            memcpy(u->crv_msig, msig, sizeof msig);
+            /* Levelled the way the DSP levels its IR: by mic A's midband. */
+            double lref = 0.0; int nref = 0;
+            for (double f = 150.0; f <= 2000.0; f *= 1.15, nref++)
+                lref += log(cab_mag_r(&q, &g, f,
+                                      multi ? u->crv_nref[CRV_PTS + 1 + nref] : -1.0));
+            u->crv_ref = exp(lref / nref);
+            for (int i = 0; i <= CRV_PTS; i++) {
+                const double f = exp(lo + (hi - lo) * i / (double)CRV_PTS);
+                const double rf = multi ? u->crv_nref[i] : -1.0;
+                u->crv_ma[i] = cab_mag_r(&q, &g, f, rf);
+                u->crv_mb[i] = cab_mag_r(&qb, &g, f, rf);
+            }
+            u->crv_mvalid = 1;
+        }
+        /* The bold curve is the two mics blended as they reach a mono mix
+           (Mic Width 0) -- the comb mic B puts in is the point of it. */
+        const double ref = u->crv_ref;
+        /* the DSP's per-channel blends (cab_rebuild) */
+        const double bl = q.bblend, w = q.width;
+        const double blL = bl * (1.0 - w), blR = bl + w * (1.0 - bl);
+        u->crv_mode = w > 1e-3 ? 2 : (bl > 1e-3 ? 1 : 0);
+        for (int i = 0; i <= CRV_PTS; i++) {
+            const double f = exp(lo + (hi - lo) * i / (double)CRV_PTS);
+            const double ma = u->crv_ma[i], mb = u->crv_mb[i];
+            double v[3] = { cab_mix2(&q, &g, f, ma, mb, bl), ma, mb };
+            if (u->crv_mode == 2) {
+                v[1] = cab_mix2(&q, &g, f, ma, mb, blL);
+                v[2] = cab_mix2(&q, &g, f, ma, mb, blR);
+            }
+            for (int k = 0; k < 3; k++) {
+                double db = 20.0 * log10(v[k] / ref);
+                if (db >  22.0) db =  22.0;
+                if (db < -34.0) db = -34.0;
+                v[k] = db;
+            }
+            u->crv[i] = v[0]; u->crvA[i] = v[1]; u->crvB[i] = v[2];
+        }
+        /* the room picture: only Room, Pre-dly and mic A's position */
+        const float rsig[4] = { u->vals[72], u->vals[100], u->vals[69], u->vals[70] };
+        if (!u->renv_valid || memcmp(rsig, u->renv_sig, sizeof rsig) != 0) {
+            memcpy(u->renv_sig, rsig, sizeof rsig);
+            cb_room_env(u, &q);
+            u->renv_valid = 1;
+        }
+        u->crv_valid = 1;
+    }
+
+    /* The grid, its labels and the curve are all functions of the same
+       signature, so they are rendered together into one surface and
+       blitted. Text is the expensive part -- a dozen cairo_show_text
+       calls -- and none of it changes when a knob elsewhere on the
+       panel moves. */
+    if (crv_stale) {
+        if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
+        u->crv_bg = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                               ui_px(ui_scale(u), CRV_W),
+                                               ui_px(ui_scale(u), CRV_H));
+        if (!u->crv_grid) {
+            u->crv_grid = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                                     ui_px(ui_scale(u), CRV_W),
+                                                     ui_px(ui_scale(u), CRV_H));
+            cairo_t* gc = ui_ctx(ui_scale(u), u->crv_grid);
+            cairo_translate(gc, -(double)CRV_X, -(double)CRV_Y);
+            cb_render_grid(gc, lo, hi);
+            cairo_destroy(gc);
+        }
+        cairo_t* cc = ui_ctx(ui_scale(u), u->crv_bg);
+        ui_src(ui_scale(u), cc, u->crv_grid, 0, 0);
+        cairo_set_operator(cc, CAIRO_OPERATOR_SOURCE);
+        cairo_paint(cc);
+        cairo_set_operator(cc, CAIRO_OPERATOR_OVER);
+        cairo_translate(cc, -(double)CRV_X, -(double)CRV_Y);
+        cb_render_curve(cc, u, lo, hi);
+        cairo_destroy(cc);
+    }
+    ui_src(ui_scale(u), cr, u->crv_bg, CRV_X, CRV_Y);
+    cairo_rectangle(cr, CRV_X, CRV_Y, CRV_W, CRV_H);
+    cairo_fill(cr);
+}
+
+/* The CAB / MIC / MIC B selectors. Its own function so draw_partial can
+   lay them back down: the ROOM and BLEND knobs' boxes take in their
+   right-hand edge, and a knob repaint used to erase a 2 px strip of it. */
+static void cb_selectors(cairo_t* cr, UI* u)
+{
+    const int hov = u->sel_hover;
+    cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 9.0);
+    cairo_set_source_rgba(cr, 0.50, 0.58, 0.52, 0.9);
+    cairo_move_to(cr, CRV_X + 2, SEL_CY + 14); cairo_show_text(cr, "CAB");
+    cairo_move_to(cr, CRV_X + 2, SEL_MY + 14); cairo_show_text(cr, "MIC");
+    cairo_move_to(cr, CRV_X + 2, SEL_BY + 14); cairo_show_text(cr, "MIC B");
+    const int cabi = (int)(u->vals[67] + 0.5f), mici = (int)(u->vals[68] + 0.5f);
+    const int mbi  = (int)(u->vals[98] + 0.5f);
+    for (int i = 0; i < 3; i++) {
+        const double x = CRV_X + 74 + i * (SEL_W + 8);
+        cb_seg(cr, x, SEL_CY, CAB_NAMES[i], i == cabi, hov == i, u->tolex_i);
+        cb_seg(cr, x, SEL_MY, MIC_NAMES[i], i == mici, hov == 10 + i, u->tolex_i);
+        cb_seg(cr, x, SEL_BY, MIC_NAMES[i], i == mbi,  hov == 20 + i, u->tolex_i);
+    }
 }
 
 static void draw_cabroom(cairo_t* cr, UI* u)
@@ -2968,95 +3223,10 @@ static void draw_cabroom(cairo_t* cr, UI* u)
     }
 
     /* ---- response curve -------------------------------------------- */
-    {
-        cairo_set_source_rgba(cr, 0, 0, 0, 0.45);
-        rrect(cr, CRV_X, CRV_Y, CRV_W, CRV_H, 5); cairo_fill(cr);
-
-        const double f0 = 40.0, f1 = 16000.0;
-        const double lo = log(f0), hi = log(f1);
-
-        /* Recompute only when the cabinet parameters have actually moved.
-           Everything else -- hover, a knob elsewhere on the panel, the host
-           asking for an expose -- reuses the cached curve. */
-        /* Mic B, the blend and Wood were missing from this, so moving mic
-           B (or Wood) changed the sound and left the curve where it was. */
-        const float sig[14] = { u->vals[67], u->vals[68], u->vals[69],
-                                u->vals[70], u->vals[71], u->vals[72],
-                                u->vals[73], u->vals[74], u->vals[63],
-                                u->vals[96], u->vals[97], u->vals[98],
-                                u->vals[99], u->vals[102] };
-        const int crv_stale = (!u->crv_valid || !u->crv_bg ||
-                               memcmp(sig, u->crv_sig, sizeof sig) != 0);
-        if (crv_stale) {
-            memcpy(u->crv_sig, sig, sizeof sig);
-            double lref = 0.0; int nref = 0;
-            for (double f = 150.0; f <= 2000.0; f *= 1.15) {
-                lref += log(cab_mag(&q, &g, f)); nref++;
-            }
-            /* Levelled the way the DSP levels its IR: by mic A's midband.
-               The bold curve is the two mics blended as they reach a mono
-               mix (Mic Width 0) -- the comb mic B puts in is the point of
-               it. The faint ones are each mic alone. */
-            const double ref = exp(lref / nref);
-            CabParts qb = q;
-            qb.dist = q.bdist; qb.axis = q.baxis; qb.mic = q.bmic;
-            for (int i = 0; i <= CRV_PTS; i++) {
-                const double f = exp(lo + (hi - lo) * i / (double)CRV_PTS);
-                const double ma = cab_mag(&q, &g, f), mb = cab_mag(&qb, &g, f);
-                double v[3] = { cab_mix2(&q, &g, f, ma, mb, q.bblend), ma, mb };
-                for (int k = 0; k < 3; k++) {
-                    double db = 20.0 * log10(v[k] / ref);
-                    if (db >  22.0) db =  22.0;
-                    if (db < -34.0) db = -34.0;
-                    v[k] = db;
-                }
-                u->crv[i] = v[0]; u->crvA[i] = v[1]; u->crvB[i] = v[2];
-            }
-            u->crv_valid = 1;
-        }
-
-        /* The grid, its labels and the curve are all functions of the same
-           signature, so they are rendered together into one surface and
-           blitted. Text is the expensive part -- a dozen cairo_show_text
-           calls -- and none of it changes when a knob elsewhere on the
-           panel moves. */
-        if (crv_stale) {
-            if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
-            u->crv_bg = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
-                                                   ui_px(ui_scale(u), CRV_W),
-                                                   ui_px(ui_scale(u), CRV_H));
-            cairo_t* cc = ui_ctx(ui_scale(u), u->crv_bg);
-            cairo_translate(cc, -(double)CRV_X, -(double)CRV_Y);
-            cairo_save(cc);
-            cairo_set_source_rgba(cc, 0, 0, 0, 0.45);
-            rrect(cc, CRV_X, CRV_Y, CRV_W, CRV_H, 5); cairo_fill(cc);
-            cairo_restore(cc);
-            cb_render_curve(cc, u, lo, hi);
-            cairo_destroy(cc);
-        }
-        ui_src(ui_scale(u), cr, u->crv_bg, CRV_X, CRV_Y);
-        cairo_rectangle(cr, CRV_X, CRV_Y, CRV_W, CRV_H);
-        cairo_fill(cr);
-    }
+    cb_curve_panel(cr, u);
 
     /* ---- selectors -------------------------------------------------- */
-    {
-        const int hov = u->sel_hover;
-        cairo_select_font_face(cr, "sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-        cairo_set_font_size(cr, 9.0);
-        cairo_set_source_rgba(cr, 0.50, 0.58, 0.52, 0.9);
-        cairo_move_to(cr, CRV_X + 2, SEL_CY + 14); cairo_show_text(cr, "CAB");
-        cairo_move_to(cr, CRV_X + 2, SEL_MY + 14); cairo_show_text(cr, "MIC");
-        cairo_move_to(cr, CRV_X + 2, SEL_BY + 14); cairo_show_text(cr, "MIC B");
-        const int cabi = (int)(u->vals[67] + 0.5f), mici = (int)(u->vals[68] + 0.5f);
-        const int mbi  = (int)(u->vals[98] + 0.5f);
-        for (int i = 0; i < 3; i++) {
-            const double x = CRV_X + 74 + i * (SEL_W + 8);
-            cb_seg(cr, x, SEL_CY, CAB_NAMES[i], i == cabi, hov == i, u->tolex_i);
-            cb_seg(cr, x, SEL_MY, MIC_NAMES[i], i == mici, hov == 10 + i, u->tolex_i);
-            cb_seg(cr, x, SEL_BY, MIC_NAMES[i], i == mbi,  hov == 20 + i, u->tolex_i);
-        }
-    }
+    cb_selectors(cr, u);
 
     for (int i = 0; i < NCTLS; i++)
         if (CTLS[i].panel == PANEL_CAB) draw_field(cr, u, i);
@@ -3087,7 +3257,7 @@ static void partial_ground(cairo_t* cr, UI* u)
 static void draw_partial(UI* u, const int* ids, int count)
 {
     if (!u->pixs || !u->bg || u->bg_h != win_h(u)) { u->redraw = 1; return; }
-    int bx[4], by[4], bw[4], bh[4], n = 0;
+    int bx[5], by[5], bw[5], bh[5], n = 0;    /* + the curve panel */
     for (int k = 0; k < count && n < 4; k++)
         if (ctl_visible(u, ids[k]))
             field_box(ids[k], &bx[n], &by[n], &bw[n], &bh[n]), n++;
@@ -3107,6 +3277,7 @@ static void draw_partial(UI* u, const int* ids, int count)
      * highlight wash, and drawing identical text over itself is invisible.
      * It is the VALUE changing that made it visible. */
     partial_ground(cr, u);
+    cb_selectors(cr, u);          /* under the clip: their edge is in some boxes */
     /* The ground covers EVERYTHING in the clip, including the edge of any
        neighbour the box overlaps -- the CLIPPER switch's box takes in the
        rim of the LEVEL knob beside it, and a click left a flat slice cut out
@@ -3128,6 +3299,34 @@ static void draw_partial(UI* u, const int* ids, int count)
         if (ctl_visible(u, ids[k]))
             draw_field(cr, u, ids[k]);
     cairo_destroy(cr);
+
+    /* A cab-panel control moves the response curve too. Repainting only
+       the control left the graph frozen until the button came up and the
+       full redraw caught it. The curve panel overlaps no field_box, so it
+       is its own clip: ground, then the panel, exactly as draw() lays it. */
+    int curve = 0;
+    for (int k = 0; k < count; k++)
+        if (ids[k] >= 0 && ids[k] < NCTLS && CTLS[ids[k]].panel == PANEL_CAB
+            && ctl_visible(u, ids[k])) curve = 1;
+    if (curve && n < 5) {
+        cairo_t* c2 = ui_ctx(ui_scale(u), u->pixs);
+        cairo_rectangle(c2, CRV_X, CRV_Y, CRV_W, CRV_H);
+        cairo_clip(c2);
+        partial_ground(c2, u);
+        cb_curve_panel(c2, u);
+        /* draw() lays the cab controls over the panel afterwards, and the
+           edge of one reaches into its right-hand column */
+        for (int j = 0; j < NCTLS; j++) {
+            if (!ctl_visible(u, j)) continue;
+            int jx, jy, jw, jh; field_box(j, &jx, &jy, &jw, &jh);
+            const int m = 12;                 /* ink past the box */
+            if (jx - m < CRV_X + CRV_W && CRV_X < jx + jw + m &&
+                jy - m < CRV_Y + CRV_H && CRV_Y < jy + jh + m)
+                draw_field(c2, u, j);
+        }
+        cairo_destroy(c2);
+        bx[n] = CRV_X; by[n] = CRV_Y; bw[n] = CRV_W; bh[n] = CRV_H; n++;
+    }
 
     cairo_surface_flush(u->pixs);
     cairo_t* wc = ui_ctx(ui_scale(u), u->surf);
@@ -3556,6 +3755,9 @@ static void ui_free_common(UI* u)
     for (int k = 0; k < 2; k++)
         if (u->mic_layer[k]) cairo_surface_destroy(u->mic_layer[k]);
     if (u->crv_bg) cairo_surface_destroy(u->crv_bg);
+    if (u->crv_grid) cairo_surface_destroy(u->crv_grid);
+    free(u->rcab); u->rcab = NULL;
+    free(u->rir);  u->rir = NULL;
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
         if (u->kbody[k]) cairo_surface_destroy(u->kbody[k]);
     for (unsigned k = 0; k < KN_BUCKETS; k++)
@@ -4195,6 +4397,7 @@ void otr_core_set_scale(OtrCore* c, double s)
     for (int k = 0; k < 2; k++)
         if (u->mic_layer[k]) { cairo_surface_destroy(u->mic_layer[k]); u->mic_layer[k] = NULL; }
     if (u->crv_bg)  { cairo_surface_destroy(u->crv_bg);  u->crv_bg = NULL; }
+    if (u->crv_grid) { cairo_surface_destroy(u->crv_grid); u->crv_grid = NULL; }
     for (unsigned k = 0; k < sizeof u->kbody / sizeof u->kbody[0]; k++)
         if (u->kbody[k]) { cairo_surface_destroy(u->kbody[k]); u->kbody[k] = NULL; }
     for (unsigned k = 0; k < KN_BUCKETS; k++)

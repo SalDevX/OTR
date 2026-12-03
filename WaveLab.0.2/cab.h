@@ -1066,6 +1066,35 @@ static inline void cab_tail(Cab* c, float x, float* outL, float* outR)
 /* The history is written at pos and at pos+NTAP, so the taps are always
    contiguous from a single base pointer and the dot product vectorises
    without a wrap test in the inner loop. */
+/* The room behind the direct sound: the three discrete reflections and the
+   diffuse tail, fed the cabinet's mono output. The room hears the CABINET,
+   not the amp, so it is fed the FIR's output and added behind it -- which
+   is also why it needs no colouring of its own beyond the absorption in the
+   combs. One shared buffer: the discrete reflections read taps out of it
+   and the diffuse tail is fed from the pre-delay point. */
+static inline void cab_room_step(Cab* c, float dir, float* room_out,
+                                 float* tl, float* tr)
+{
+    const int NB = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]);
+    c->pdbuf[c->pdpos] = dir;
+    float room = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        int r = c->pdpos - c->rfd[k];
+        if (r < 0) r += NB;
+        /* one-pole absorption: soft boundaries eat the top of every bounce,
+           which is why a reflection never sounds like the direct sound
+           arriving twice */
+        c->rflp[k] = c->pdbuf[r] * (1.0f - c->rfa[k]) + c->rflp[k] * c->rfa[k];
+        room += c->rfg[k] * c->rflp[k];
+    }
+    int t = c->pdpos - c->pdlen;
+    if (t < 0) t += NB;
+    const float tin = c->pdlen > 0 ? c->pdbuf[t] : dir;
+    if (++c->pdpos >= NB) c->pdpos = 0;
+    cab_tail(c, tin, tl, tr);
+    *room_out = room;
+}
+
 static inline void cab_step(Cab* c, float x, float* outL, float* outR)
 {
     c->hist[c->pos] = x;
@@ -1104,31 +1133,31 @@ static inline void cab_step(Cab* c, float x, float* outL, float* outR)
        instead, which is what gives the space width without smearing the
        direct sound's image. */
     const float dir = 0.5f * (d2[0] + d2[1]);
-    /* The room hears the CABINET, not the amp, so it is fed the FIR's output
-       and added behind it -- which is also why it needs no colouring of its
-       own beyond the absorption in the combs. */
-    /* One shared buffer: the discrete reflections read taps out of it and
-       the diffuse tail is fed from the pre-delay point. */
-    const int NB = (int)(sizeof c->pdbuf / sizeof c->pdbuf[0]);
-    c->pdbuf[c->pdpos] = dir;
-    float room = 0.0f;
-    for (int k = 0; k < 3; k++) {
-        int r = c->pdpos - c->rfd[k];
-        if (r < 0) r += NB;
-        /* one-pole absorption: soft boundaries eat the top of every bounce,
-           which is why a reflection never sounds like the direct sound
-           arriving twice */
-        c->rflp[k] = c->pdbuf[r] * (1.0f - c->rfa[k]) + c->rflp[k] * c->rfa[k];
-        room += c->rfg[k] * c->rflp[k];
-    }
-    int t = c->pdpos - c->pdlen;
-    if (t < 0) t += NB;
-    const float tin = c->pdlen > 0 ? c->pdbuf[t] : dir;
-    if (++c->pdpos >= NB) c->pdpos = 0;
-    float tl, tr;
-    cab_tail(c, tin, &tl, &tr);
+    float room, tl, tr;
+    cab_room_step(c, dir, &room, &tl, &tr);
     *outL = (d2[0] + room + tl) * c->mkup;
     *outR = (d2[1] + room + tr) * c->mkup;
+}
+
+/* The room's own impulse response, for the GUI's picture of it: what
+   cab_room_step adds behind a direct sound of 1. Runs the real code, so the
+   picture cannot drift from what is heard. It CLEARS the room state, so it
+   is only ever called on a Cab that is not processing audio. */
+static inline void cab_room_ir(Cab* c, float* out, int n)
+{
+    memset(c->pdbuf, 0, sizeof c->pdbuf);
+    memset(c->cbuf, 0, sizeof c->cbuf);
+    memset(c->abuf, 0, sizeof c->abuf);
+    memset(c->rflp, 0, sizeof c->rflp);
+    memset(c->clp, 0, sizeof c->clp);
+    memset(c->cpos, 0, sizeof c->cpos);
+    memset(c->apos, 0, sizeof c->apos);
+    c->pdpos = 0;
+    for (int i = 0; i < n; i++) {
+        float room, tl, tr;
+        cab_room_step(c, i == 0 ? 1.0f : 0.0f, &room, &tl, &tr);
+        out[i] = room + 0.5f * (tl + tr);
+    }
 }
 
 #endif /* OTR_CAB_H */
