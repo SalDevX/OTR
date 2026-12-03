@@ -1,7 +1,10 @@
-# Wave Lab 0.1 — the DK master. DO NOT REPLACE.
+# Wave Lab 0.2 — the shipping build (0.2.4)
 
-**URI** `urn:saldev:otrwavelab_v1` · **bundle** `OnTheRoadWaveLab_v1.lv2` ·
-shows in a host as **"On The Road Wave Lab 0.1"**
+**URI** `urn:saldev:otrwavelab_v2` · **bundle** `OnTheRoadWaveLab_v2.lv2` ·
+also CLAP, and on macOS AU, VST3 and AAX from `../OTR-macOS`.
+
+What changed in the 0.2.x line, and why: [`doc/handoff-2026-12-04.md`](doc/handoff-2026-12-04.md).
+The text below is carried over from 0.1, whose role this tree took over.
 
 This tree solves the circuit at run time — nodal DK, MNA assembly,
 trapezoidal discretisation, Newton with analytic Jacobians. It is slower
