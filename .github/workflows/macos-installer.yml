@@ -23,6 +23,8 @@ on:
       # Committing a built .pkg into dist/ is the RESULT of a run; it must not
       # start another one.
       - '!OTR-macOS/dist/**'
+      # Docs change nothing that is built.
+      - '!**/*.md'
 
 # A newer push to the same branch makes an in-flight build obsolete: cancel it
 # rather than queue behind it for a scarce arm64 runner.

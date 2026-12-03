@@ -8,6 +8,25 @@ build is reproducible from the repository alone, with **no network on the Mac**
 Read `README-macOS.md` for how to actually build. This file only explains what
 is in here and what is deliberately not.
 
+## No Apple Silicon Mac? The usual way now
+
+`.github/workflows/macos-installer.yml` does all of the below on a
+GitHub-hosted Apple Silicon Mac, on every push to `master` (or a `macos-*`
+branch) that touches `WaveLab.0.1/` or `OTR-macOS/` — Markdown and `dist/`
+excepted. It builds universal, installs the `.pkg` on the runner and runs
+`auval` natively **and under Rosetta**; only if all of that passes is the
+package uploaded. Get it from the run's page under **Actions →
+macOS installer → OTR-nodal-DK-pkg**, or:
+
+```sh
+gh run list --workflow "macOS installer" --limit 1
+gh run download <run-id> -n OTR-nodal-DK-pkg -D ~/Desktop/OTR-pkg
+gh workflow run "macOS installer" --ref master     # start one by hand
+```
+
+Free, because the repository is public. `dist/` is not updated by it: commit a
+downloaded package there by hand when it is the one being shipped.
+
 ## Use it
 
 ```sh
@@ -30,6 +49,11 @@ Mac cannot execute the arm64 one.
 
 ## What is here
 
+**The tarballs are force-added.** `.gitignore` has `*.tar.gz`, which is why
+`sdks.tar.gz` and the pixman/libpng tarballs were missing from the repository
+until 2026-12-03 and a fresh checkout could not build. Replacing one needs
+`git add -f`.
+
 | | |
 |---|---|
 | `sdks.tar.gz` | clap, clap-wrapper, vst3sdk, AudioUnitSDK, lv2, rtaudio, rtmidi — every version pinned; `VERSIONS.txt` inside says which and why |
@@ -40,7 +64,7 @@ Mac cannot execute the arm64 one.
 | `build-installer.sh` | the shipping `.pkg` |
 | `installer/` | the icon, and the installer's welcome/conclusion/background |
 | `include/` | LV2 headers (header-only; nothing links an LV2 runtime) |
-| `dist/` | the built installer package |
+| `dist/` | the shipped installer: universal, from the workflow run named in its commit |
 
 ## What is NOT here, and why
 
@@ -54,7 +78,7 @@ this folder 411 MB instead of 89 MB, and a diff unreadable.
 | `cairo-static/` | the same script |
 | `build-cmake/` (46 MB) | `build-au.sh` |
 | `build-cmake-x86_64/`, `build-cmake-arm64/`, `build-universal/`, `cairo-static-*/` | `build-universal.sh` |
-| `build-installer/` (62 MB) | `build-installer.sh` |
+| `build-installer/` | `build-installer.sh` |
 | `src/` | **the repo's own `WaveLab.0.1/`** — copy it in, see above |
 
 `src/` is the important one. The sources live in `WaveLab.0.1/` and are not
@@ -83,6 +107,12 @@ diff -rq WaveLab.0.1/installer OTR-macOS/installer   # should print nothing
 
 ## Size
 
-89 MB, of which 43 MB is the cairo/pixman/libpng sources and 29 MB is the built
-`.pkg`. Both are deliberate: the first is what makes the Mac build work with no
-network, and the second is the artefact being shipped.
+About 105 MB: 44 MB of cairo/pixman/libpng sources, 17 MB of SDKs, and the
+42 MB `.pkg` in `dist/`. The sources are what make an offline Mac build
+possible, and the package is the artefact being shipped.
+
+The `.pkg` was 370 MB in its first universal build: `skin/` is also the
+artwork's working folder (114 MB of SVG masters, `@2x` renders, references),
+and it was copied whole into all four bundles. The build scripts now copy only
+the files `wavelab_gui.c`'s `SKIN_FILE[]` names, 8.5 MB. A new skin image
+ships when the code names it, and not before.

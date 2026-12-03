@@ -53,9 +53,17 @@ are not code and will each bite:
 1. **Universal binaries.** The probe builds `-arch x86_64 -arch arm64` in one
    command. The DSP cannot: it takes `-mavx2 -mfma` on Intel and neither on
    arm64, so it must be compiled twice and joined with `lipo -create`.
+   **Done 2026-12-03:** `build-universal.sh` does exactly that, and must run
+   on Apple Silicon (the AU build helper executes per arch). With no such Mac
+   at hand, the GitHub workflow runs it — see `README.md`. The 0.1.0 package
+   first shipped was x86_64 only and did not open on an M-series Mac.
 2. **Gatekeeper.** An unsigned plugin downloaded by anyone else is blocked. A
    release needs a Developer ID signature and notarisation; locally you can
-   clear it with `xattr -dr com.apple.quarantine`.
+   clear it with `xattr -dr com.apple.quarantine`. On macOS 15 and later
+   right-click → Open no longer gets past it: the user opens the `.pkg` once,
+   then **System Settings → Privacy & Security → Open Anyway**. The signing
+   and notarisation commands are printed at the end of `build-installer.sh`;
+   they need a paid Apple Developer account.
 3. **LV2 reach on macOS is narrow.** REAPER loads LV2 there, but Logic and
    Ableton do not — they want AU and VST3. If distribution means more than
    REAPER users, the plugin format matters more than the GUI toolkit does.
