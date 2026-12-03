@@ -55,3 +55,6 @@ __pycache__/
 
 # Built installers go to GitHub Releases, not git (see OTR-macOS/dist/README.md)
 OTR-macOS/dist/*.pkg
+
+# Private notes and drafts, kept out of this public repo
+avid-signing-request-draft.md
