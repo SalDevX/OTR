@@ -13,11 +13,22 @@ name: macOS installer
 on:
   workflow_dispatch:
   push:
-    branches: [macos-universal]
+    # master: every push that touches the plugin or the kit gets a tested
+    # installer. macos-*: branches for macOS build work, like macos-universal.
+    branches: [master, 'macos-*']
     paths:
       - 'OTR-macOS/**'
       - 'WaveLab.0.1/**'
       - '.github/workflows/macos-installer.yml'
+      # Committing a built .pkg into dist/ is the RESULT of a run; it must not
+      # start another one.
+      - '!OTR-macOS/dist/**'
+
+# A newer push to the same branch makes an in-flight build obsolete: cancel it
+# rather than queue behind it for a scarce arm64 runner.
+concurrency:
+  group: macos-installer-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pkg:
