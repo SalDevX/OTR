@@ -172,10 +172,11 @@ say "== verify: every binary must be x86_64 + arm64 =="
 bad=0
 while IFS= read -r -d '' f; do
     archs="$(lipo -archs "$f" 2>/dev/null)" || continue
-    case " $archs " in
-        *" x86_64 "*" arm64 "*|*" arm64 "*" x86_64 "*) ;;
-        *) echo "  NOT UNIVERSAL: ${f#"$OUT/assets/"} ($archs)"; bad=1 ;;
-    esac
+    # Each name tested on its own. A single pattern like *" x86_64 "*" arm64 "*
+    # needs TWO spaces between them, and lipo prints one -- so it rejected
+    # every correct binary on its first run.
+    case " $archs " in *" x86_64 "*) ;; *) bad=1; echo "  NO x86_64: ${f#"$OUT/assets/"} ($archs)" ;; esac
+    case " $archs " in *" arm64 "*)  ;; *) bad=1; echo "  NO arm64:  ${f#"$OUT/assets/"} ($archs)" ;; esac
 done < <(find "$OUT/assets" -type f -perm -u+x -print0)
 [ "$bad" = 0 ] || fail "some binaries are not universal -- do not package this"
 echo "  all universal"
