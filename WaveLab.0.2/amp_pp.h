@@ -319,12 +319,16 @@ typedef struct {
     /* Inductors. Trapezoidal companion, same derivation as the capacitors
        above but the history current LEAVES node a rather than entering it:
            i(n+1) = GL v(n+1) + [ i(n) + GL v(n) ]      GL = 1/(2 fs L)
-       so the bracket is subtracted at a and added at b. There are exactly
-       two -- the voice coil and the motional tank -- and both live in the
-       speaker, so the list is empty when the load is the old resistor. */
-    struct { int a, b; double gl; } lnz[2];
+       so the bracket is subtracted at a and added at b. There are at most
+       three: the voice coil and the motional tank in the speaker, and the
+       OT leakage when lleak > 0. The list is empty when the load is the old
+       resistor and lleak is 0. Size every inductor array by A_NL: lnz[] sits
+       right before nlnz, so a third entry written into a [2] array lands on
+       the count itself and the per-sample loops then index x[] with garbage. */
+#define A_NL 3
+    struct { int a, b; double gl; } lnz[A_NL];
     int    nlnz;
-    double iL[2];
+    double iL[A_NL];
     double x[AN], w[AN];
 
     /* ---- structural sparsity of the per-sample linear algebra ----------
@@ -1263,7 +1267,7 @@ static inline double amp_step(AmpStage* s, double u)
         rhs[s->cnz[k].r] += s->cnz[k].v * s->x[s->cnz[k].c];
     /* inductor history: leaves a, enters b -- the opposite sign to the
        capacitors above, because i = GL v + hist rather than GL v - hist */
-    double hL[2];
+    double hL[A_NL];
     for (int k = 0; k < s->nlnz; k++) {
         const int a = s->lnz[k].a, b = s->lnz[k].b;
         hL[k] = s->iL[k] + s->lnz[k].gl * (s->x[a] - s->x[b]);
