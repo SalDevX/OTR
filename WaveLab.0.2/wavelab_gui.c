@@ -535,18 +535,18 @@ static const Ctl CTLS[] = {
  * ports stay automatable. Neither is written by any voicing. */
 
 /* the pedal */
-{ 7,TSX(0),TSX(0),KNOB_Y,K_KNOB, PANEL_GREEN,"OVERDRIVE","",NULL,NULL, 0.5f,0.f,1.f,0.01f},
-{59,TSX(1),TSX(1),KNOB_Y,K_KNOB, PANEL_GREEN,"TONE",  "",  NULL,NULL, 0.5f,0.f,1.f,0.01f},
+{ 7,TSX(0),TSX(0),KNOB_Y,K_KNOB, PANEL_GREEN,"OVERDRIVE","",NULL,NULL, 0.675f,0.f,1.f,0.01f},
+{59,TSX(1),TSX(1),KNOB_Y,K_KNOB, PANEL_GREEN,"TONE",  "",  NULL,NULL, 0.95f,0.f,1.f,0.01f},
 /* The pedal's own LEVEL pot (86), not the stack makeup that used to sit
    here. Port 5 is still the makeup and is still automatable; it lost this
    knob because a control inside the TUBE SCREAMER bracket has to be a
    control of the pedal, and that one went on working with the clipper
    switched out. */
-{86,TSX(2),TSX(2),KNOB_Y,K_KNOB, PANEL_GREEN,"LEVEL", "",  NULL,NULL, 1.f,0.f,1.f,0.01f},
+{86,TSX(2),TSX(2),KNOB_Y,K_KNOB, PANEL_GREEN,"LEVEL", "",  NULL,NULL, 0.895f,0.f,1.f,0.01f},
 /* The stack makeup, off the pedal plate at last. Small on purpose. */
 /* TRIM is a full knob now and stands in the gap the switch columns opened
    before MASTER. It was a small pot squeezed beside the pedal. */
-{ 5,AG_TRIM, AG_TRIM, KNOB_Y, K_KNOB, PANEL_GREEN,"TRIM", "dB",NULL,NULL,12.f,-24.f,24.f,0.5f},
+{ 5,AG_TRIM, AG_TRIM, KNOB_Y, K_KNOB, PANEL_GREEN,"TRIM", "dB",NULL,NULL,-6.f,-24.f,24.f,0.5f},
 /* No legend: the TUBE SCREAMER rule brackets this switch, which says what it
    belongs to more clearly than the word CLIPPER did. Same as BOOST below. */
 { 8,MINIX(0),MINIX(0),MINI_Y,K_MINI,PANEL_GREEN,"",       "","ON","OFF",   0.f,0.f,1.f,1.f},
@@ -558,9 +558,9 @@ static const Ctl CTLS[] = {
    switch row, and a bat assembly is 52. See BASS_SW_X. */
 
 /* the amp, each switch beside its knob */
-{ 3,AG_BASS, AG_BASS, KNOB_Y,K_KNOB, PANEL_GREEN,"BASS",  "", NULL,NULL, 0.5f,0.f,1.f,0.01f},
-{ 4,AG_MID,  AG_MID,  KNOB_Y,K_KNOB, PANEL_GREEN,"MID",   "", NULL,NULL, 0.5f,0.f,1.f,0.01f},
-{ 2,AG_TREB, AG_TREB, KNOB_Y,K_KNOB, PANEL_GREEN,"TREBLE","", NULL,NULL, 0.5f,0.f,1.f,0.01f},
+{ 3,AG_BASS, AG_BASS, KNOB_Y,K_KNOB, PANEL_GREEN,"BASS",  "", NULL,NULL, 0.605f,0.f,1.f,0.01f},
+{ 4,AG_MID,  AG_MID,  KNOB_Y,K_KNOB, PANEL_GREEN,"MID",   "", NULL,NULL, 0.71f,0.f,1.f,0.01f},
+{ 2,AG_TREB, AG_TREB, KNOB_Y,K_KNOB, PANEL_GREEN,"TREBLE","", NULL,NULL, 0.805f,0.f,1.f,0.01f},
 /* Both positions are blackface -- the switch only decides whether the mid
    leg is a pot or a fixed resistor, i.e. Super/Twin against Deluxe. An
    earlier legend of "TWEED" here was simply wrong. */
@@ -568,13 +568,13 @@ static const Ctl CTLS[] = {
    legends with the bat -- the caption says MID and the artwork says which
    way it is thrown, which is what the mockup draws. */
 {51,AG_SW1,AG_SW1,AG_SWR1,K_MINI2, PANEL_GREEN,"MID","",NULL,NULL, 0.f,0.f,1.f,1.f},
-{53,AG_VOL,  AG_VOL,  KNOB_Y,K_KNOB, PANEL_GREEN,"VOLUME","", NULL,NULL, 0.7f,0.f,1.f,0.01f},
-{44,AG_V1A,  AG_V1A,  KNOB_Y,K_KNOB, PANEL_GREEN,"V1a",  "dB",NULL,NULL, 0.f,-20.f,30.f,0.5f},
-{43,AG_SW2,AG_SW2,AG_SWR1,K_MINI2, PANEL_GREEN,"V1a","",NULL,NULL, 0.f,0.f,1.f,1.f},
-{33,AG_AMP,  AG_AMP,  KNOB_Y,K_KNOB, PANEL_GREEN,"AMP",  "dB",NULL,NULL,12.f,-20.f,40.f,0.5f},
+{53,AG_VOL,  AG_VOL,  KNOB_Y,K_KNOB, PANEL_GREEN,"VOLUME","", NULL,NULL, 0.705f,0.f,1.f,0.01f},
+{44,AG_V1A,  AG_V1A,  KNOB_Y,K_KNOB, PANEL_GREEN,"V1a",  "dB",NULL,NULL, 9.f,-20.f,30.f,0.5f},
+{43,AG_SW2,AG_SW2,AG_SWR1,K_MINI2, PANEL_GREEN,"V1a","",NULL,NULL, 1.f,0.f,1.f,1.f},
+{33,AG_AMP,  AG_AMP,  KNOB_Y,K_KNOB, PANEL_GREEN,"AMP",  "dB",NULL,NULL,20.4f,-20.f,40.f,0.5f},
 {32,AG_SW2,AG_SW2,AG_SWR0,K_MINI2, PANEL_GREEN,"AMP","",NULL,NULL, 1.f,0.f,1.f,1.f},
-{34,AG_MAST, AG_MAST, KNOB_Y,K_KNOB, PANEL_GREEN,"MASTER","dB",NULL,NULL,-34.f,-60.f,12.f,0.5f},
-{35,AG_BAL,  AG_BAL,  KNOB_Y,K_KNOB, PANEL_GREEN,"BALANCE","",NULL,NULL, 1.f,0.2f,3.f,0.01f},
+{34,AG_MAST, AG_MAST, KNOB_Y,K_KNOB, PANEL_GREEN,"MASTER","dB",NULL,NULL,-33.28f,-60.f,12.f,0.5f},
+{35,AG_BAL,  AG_BAL,  KNOB_Y,K_KNOB, PANEL_GREEN,"BALANCE","",NULL,NULL, 1.966f,0.2f,3.f,0.01f},
 
 /* --- cab room: mic and room, dragged in the panel below ------------- */
 {61,CBSW(0),CBSW(0),CBSW_Y,K_MINI,PANEL_CAB,"REACTIVE","","ON","OFF", 1.f,0.f,1.f,1.f},
@@ -585,18 +585,18 @@ static const Ctl CTLS[] = {
    makes about them ("two number boxes would carry the same information and
    be much harder to aim"), and the readout under the room prints the exact
    centimetres. That freed the only two slots BLEND and WIDTH could have. */
-{99,CBK(0),CBK(0),CBR0,K_KNOB,PANEL_CAB,"BLEND",   "", NULL,NULL, 0.25f,0.f,1.f,0.01f},
-{104,CBK(1),CBK(1),CBR0,K_KNOB,PANEL_CAB,"WIDTH",  "", NULL,NULL, 0.6f,0.f,1.f,0.01f},
-{71,CBK(2),CBK(2),CBR0,K_KNOB,PANEL_CAB,"ANGLE",  "deg",NULL,NULL, 0.0f,0.f,90.f,1.f},
-{72,CBK(0),CBK(0),CBR1,K_KNOB,PANEL_CAB,"ROOM",     "", NULL,NULL, 0.15f,0.f,1.f,0.01f},
-{73,CBK(1),CBK(1),CBR1,K_KNOB,PANEL_CAB,"LOW CUT", "Hz",NULL,NULL, 70.f,20.f,500.f,5.f},
-{74,CBK(2),CBK(2),CBR1,K_KNOB,PANEL_CAB,"HIGH CUT","Hz",NULL,NULL,12000.f,1000.f,20000.f,250.f},
+{99,CBK(0),CBK(0),CBR0,K_KNOB,PANEL_CAB,"BLEND",   "", NULL,NULL, 0.905f,0.f,1.f,0.01f},
+{104,CBK(1),CBK(1),CBR0,K_KNOB,PANEL_CAB,"WIDTH",  "", NULL,NULL, 0.75f,0.f,1.f,0.01f},
+{71,CBK(2),CBK(2),CBR0,K_KNOB,PANEL_CAB,"ANGLE",  "deg",NULL,NULL, 63.9f,0.f,90.f,1.f},
+{72,CBK(0),CBK(0),CBR1,K_KNOB,PANEL_CAB,"ROOM",     "", NULL,NULL, 0.775f,0.f,1.f,0.01f},
+{73,CBK(1),CBK(1),CBR1,K_KNOB,PANEL_CAB,"LOW CUT", "Hz",NULL,NULL, 252.8f,20.f,500.f,5.f},
+{74,CBK(2),CBK(2),CBR1,K_KNOB,PANEL_CAB,"HIGH CUT","Hz",NULL,NULL,12210.f,1000.f,20000.f,250.f},
 /* The spring tank, from OnTheRoad.4: one knob, as the amp it came off has.
    Decay, damping and dispersion stay host parameters, for voicing rather
    than playing. Its own column at the end of the cab block. */
-{115,CBK(3),CBK(3),CBR0,K_KNOB,PANEL_CAB,"REVERB",  "", NULL,NULL, 0.f,0.f,1.f,0.01f},
+{115,CBK(3),CBK(3),CBR0,K_KNOB,PANEL_CAB,"REVERB",  "", NULL,NULL, 0.08f,0.f,1.f,0.01f},
 /* How big the cab's room is: ROOM is how much of it, this is what kind. */
-{120,CBK(3),CBK(3),CBR1,K_KNOB,PANEL_CAB,"SIZE",    "x", NULL,NULL, 1.f,0.4f,2.5f,0.05f},
+{120,CBK(3),CBK(3),CBR1,K_KNOB,PANEL_CAB,"SIZE",    "x", NULL,NULL, 2.5f,0.4f,2.5f,0.05f},
 
 /* --- component plate ------------------------------------------------ */
 

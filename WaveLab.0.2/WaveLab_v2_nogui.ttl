@@ -46,22 +46,22 @@ lv2:port
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 2 ; lv2:symbol "treble" ; lv2:name "Treble" ;
-    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    lv2:default 0.805 ; lv2:minimum 0.0 ; lv2:maximum 1.0
 ] ,
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 3 ; lv2:symbol "bass" ; lv2:name "Bass" ;
-    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    lv2:default 0.605 ; lv2:minimum 0.0 ; lv2:maximum 1.0
 ] ,
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 4 ; lv2:symbol "mid" ; lv2:name "Mid" ;
-    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0
+    lv2:default 0.71 ; lv2:minimum 0.0 ; lv2:maximum 1.0
 ] ,
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 5 ; lv2:symbol "level" ; lv2:name "Level" ;
-    lv2:default 12.0 ; lv2:minimum -24.0 ; lv2:maximum 24.0 ;
+    lv2:default -5.999999 ; lv2:minimum -24.0 ; lv2:maximum 24.0 ;
     units:unit units:db ;
     rdfs:comment "Makeup gain. The stack is passive and loses about 6 dB wide open and over 20 dB in the mids, exactly as the real circuit does."
 ] ,
@@ -76,7 +76,7 @@ lv2:port
 [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 7 ; lv2:symbol "drive" ; lv2:name "Drive" ;
-    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.675 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "TS-808 drive pot, 500k in series with the 51k feedback resistor. Small-signal gain runs 21 dB to 41 dB above the 720 Hz corner."
 ] ,
 
@@ -296,16 +296,16 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 33 ; lv2:symbol "amp_drive" ; lv2:name "Amp Drive (dB)" ;
         units:unit units:db ;
-        lv2:default 12.0 ; lv2:minimum -20.0 ; lv2:maximum 40.0
+        lv2:default 20.4 ; lv2:minimum -20.0 ; lv2:maximum 40.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 34 ; lv2:symbol "amp_master" ; lv2:name "Amp Master (dB)" ;
         units:unit units:db ;
-        lv2:default -34.0 ; lv2:minimum -60.0 ; lv2:maximum 12.0
+        lv2:default -33.28 ; lv2:minimum -60.0 ; lv2:maximum 12.0
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 35 ; lv2:symbol "amp_balance" ; lv2:name "PI Balance" ;
-        lv2:default 1.0 ; lv2:minimum 0.2 ; lv2:maximum 3.0 ;
+        lv2:default 1.966 ; lv2:minimum 0.2 ; lv2:maximum 3.0 ;
         rdfs:comment "Phase inverter balance between the two halves of the pair. 1.0 is a matched pair, where the DC magnetomotive force cancels in the core and even harmonics cancel with it. Moving it off 1.0 is push-pull asymmetry -- the reason a real amp is not perfectly even-harmonic-free. This index carried the core air gap in 0.0; a push-pull primary is not gapped, so there is no gap to set."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -348,12 +348,12 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 43 ; lv2:symbol "pre_on" ; lv2:name "Preamp Triode" ;
         lv2:portProperty lv2:toggled ;
-        lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
+        lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
         rdfs:comment "12AX7 common-cathode gain stage, Deluxe Reverb V1a. Sits between the pedal and the tone stack, which is the real blackface order. Validated against ngspice on the same netlist: operating point identical to every digit ngspice prints, transient residual -74.8 dB."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 44 ; lv2:symbol "pre_drive" ; lv2:name "Preamp Drive (dB)" ;
-        lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 30.0 ;
+        lv2:default 9.0 ; lv2:minimum -20.0 ; lv2:maximum 30.0 ;
     units:unit units:db ;
         rdfs:comment "Level into the grid. The stage biases at -1.234 V, so drive past about +2 dBV starts pulling grid current and the bias shifts -- which is the real blocking behaviour, not a fault."
     ] , [
@@ -404,7 +404,7 @@ lv2:port
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 53 ; lv2:symbol "volume" ; lv2:name "Volume" ;
-        lv2:default 0.7 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+        lv2:default 0.705 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
         rdfs:comment "A real pot in the network, loading the tone stack, not a gain multiply. That is what lets the bright cap mean something."
     ] , [
         a lv2:InputPort , lv2:ControlPort ;
@@ -433,11 +433,11 @@ lv2:port
         a lv2:InputPort , lv2:ControlPort ;
         lv2:index 58 ; lv2:symbol "pre_os" ; lv2:name "V1a Oversample 4x" ;
         lv2:portProperty lv2:toggled ;
-        lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 1 ;
+        lv2:default 0 ; lv2:minimum 0 ; lv2:maximum 1 ;
         rdfs:comment "Triode oversampling: ON = 4x, OFF = 2x. Not a tone control -- the harmonic content is IDENTICAL at every ratio, and all this changes is the inharmonic fold-back. Measured alias relative to the fundamental (bin-centred unwindowed FFT, probe 3000.73 Hz), triode alone: at drive 1.0 both ratios give -154 dB; at 2.0 it is -131.8 dB at 4x against -79.3 at 2x; at 8.0, -67.0 against -44.2. So 2x is transparent for normal playing and degrades only when the stage is pushed hard, where -44.2 dB approaches the -39.8 dB that 1x produced -- the paper-tearing sound this stage was reported for. 1x is no longer offered for that reason. OFF costs 82.1% of a 256-frame block against 91.4% for ON, so it is the headroom setting; turn it ON when leaning on the preamp drive. The clipper is always 4x and is unaffected by this switch. Its own aliasing was finally measured on 2026-08-15, having only ever been recorded at 2x (-37 dB): at 4x, probe 3000.73 Hz at -6 dBFS, the worst alias line is -64.6 dB at drive 0.30 and -58.3 dB at 0.99 -- far outside what the rest of the plugin holds, and inharmonic, so on a chord it beats against the real partials and modulates as the note decays. Antiderivative anti-aliasing in ts.h is switched ON as of that date and takes it to -75.1 dB for 1.5% more CPU, against 60% for 8x. Diode clipping simply throws off far more high-frequency content than a triode does."] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 59 ; lv2:symbol "tone" ; lv2:name "TS Tone" ;
-    lv2:default 0.5 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.95 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "The TS-808 tone pot, 20K, transcribed from the factory schematic MP-D01201A: strung from IC1b's non-inverting input to its inverting input, with C106 0.22uF and R108 220 ohm from the wiper to ground. Moving the wiper slides that RC between shunting the input and shunting the feedback leg, which is the whole control -- a fixed RC cannot do it. Measured range about 9 dB, peaking at 1.6-3.2 kHz with C105 at 47nF, and a broader mid hump at 800-1600 Hz with C105 at its factory 0.22uF. Turning it UP is brighter, as on the pedal; the raw wiper position is the other way round and is inverted in ts.h so the port carries the same sense as the knob."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -485,7 +485,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 67 ; lv2:symbol "cab_type" ; lv2:name "Cabinet Type" ;
     lv2:portProperty lv2:integer ;
-    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 2 ;
+    lv2:default 2 ; lv2:minimum 0 ; lv2:maximum 2 ;
     lv2:scalePoint [ rdfs:label "1x12 Open" ; rdf:value 0 ] ;
     lv2:scalePoint [ rdfs:label "2x12 Open" ; rdf:value 1 ] ;
     lv2:scalePoint [ rdfs:label "4x12 Closed" ; rdf:value 2 ] ;
@@ -494,7 +494,7 @@ lv2:port
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 68 ; lv2:symbol "mic_type" ; lv2:name "Microphone" ;
     lv2:portProperty lv2:integer ;
-    lv2:default 2 ; lv2:minimum 0 ; lv2:maximum 2 ;
+    lv2:default 1 ; lv2:minimum 0 ; lv2:maximum 2 ;
     lv2:scalePoint [ rdfs:label "Dynamic" ; rdf:value 0 ] ;
     lv2:scalePoint [ rdfs:label "Ribbon" ; rdf:value 1 ] ;
     lv2:scalePoint [ rdfs:label "Condenser" ; rdf:value 2 ] ;
@@ -502,36 +502,36 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 69 ; lv2:symbol "mic_dist" ; lv2:name "Mic Distance (cm)" ;
-    lv2:default 2.5 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
+    lv2:default 42.99033 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
     units:unit units:cm ;
     rdfs:comment "Distance from the baffle. Two things happen as it grows: proximity bass falls away, and the response crosses from the driver's near field into its far field, where the rigid-piston directivity finally applies. That crossover is at the Rayleigh distance and so happens at a different distance for every frequency."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 70 ; lv2:symbol "mic_axis" ; lv2:name "Mic Offset (cm)" ;
-    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
+    lv2:default -11.89264 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
     units:unit units:cm ;
     rdfs:comment "Where across the cone the mic sits: 0 is the dust cap, 12.5 is the surround. This is the control that matters most and the reason the cabinet is modelled rather than sampled. Measured, dust cap to rim at one inch: 15 dB of swing at 1.6 kHz and 17 dB at 3.2 kHz, with less than 1 dB of change below 320 Hz. Bright and aggressive in the middle, dark and thick at the edge, continuously."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 71 ; lv2:symbol "mic_angle" ; lv2:name "Mic Angle (deg)" ;
-    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 90.0 ;
+    lv2:default 63.89999 ; lv2:minimum 0.0 ; lv2:maximum 90.0 ;
     units:unit units:degree ;
     rdfs:comment "Tilting the microphone off its own axis, which is separate from where it sits: the cabinet's directivity depends on the geometry, the capsule's on where it is pointed. Angling a bright mic away is the standard trick for taking the edge off without losing the close-mic weight."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 72 ; lv2:symbol "cab_room" ; lv2:name "Room" ;
-    lv2:default 0.15 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.775 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "Three early reflections -- floor, back wall, side -- each delayed by its true extra path length, attenuated by that path and low-passed by the absorption of the surface. The floor bounce is inverted, as a reflection off a rigid boundary is. It is the comb those delays make against the direct sound, not any reverb tail, that reads as a room."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 73 ; lv2:symbol "cab_lowcut" ; lv2:name "Cab Low Cut (Hz)" ;
-    lv2:default 70.0 ; lv2:minimum 20.0 ; lv2:maximum 500.0 ;
+    lv2:default 252.8 ; lv2:minimum 20.0 ; lv2:maximum 500.0 ;
     units:unit units:hz ;
     rdfs:comment "High-pass folded into the impulse response, so it costs nothing extra to run. Baked into the same curve as everything else rather than applied as a separate filter afterwards."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 74 ; lv2:symbol "cab_highcut" ; lv2:name "Cab High Cut (Hz)" ;
-    lv2:default 18000.0 ; lv2:minimum 1000.0 ; lv2:maximum 20000.0 ;
+    lv2:default 12210.0 ; lv2:minimum 1000.0 ; lv2:maximum 20000.0 ;
     units:unit units:hz ;
     rdfs:comment "Low-pass folded into the impulse response. The cone's own cliff above 5 kHz already does most of this; the control is here for taming a bright mic without moving it. Default raised 12000 -> 18000 on 2026-08-11: at 12k this was a second-order low-pass stacked on top of the driver cliff (4.8 kHz, order 3.2), the near-field cone loss and the mic's own top, and it was removing air that nothing else was going to put back."
 ] , [
@@ -558,7 +558,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 79 ; lv2:symbol "bass_boost" ; lv2:name "Bass Boost" ;
-    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     lv2:portProperty lv2:toggled ;
     rdfs:comment "A low shelf and a soft saturator at the very end of the chain, after the cabinet. The Tube Screamer is a bass-cut pedal by design -- C3 into the inverting leg high-passes the signal before the clipper sees it -- so the drive it adds arrives with the bottom already gone, which through a 1x12 reads as thin. This puts it back where it went missing rather than in front of the pedal. Fixed at a shelf reaching +10.68 dB, its midpoint at 125 Hz with slope S = 0.3, into a rational soft clip at k = 0.31. That slope is deliberately gentle: it is still returning +2 dB at 400 Hz and +0.7 dB at 800, so it lifts the whole bottom of the amp instead of a band of it. The saturator is mostly acting as a compressor at this setting -- 0.3 dB at a tenth of full scale, 1.3 dB at half -- which stops the boosted bottom swamping the transient it is meant to support, and it also lifts the level by 2.4 dB, which is not normalised away because a booster that is level-matched is a tone control. Oversampled 2x: at 1x the shaper measured -41 dB of aliasing on a full-scale 6 kHz sine, which the cabinet's own HF cliff would normally never let happen but CABINET is a switch. Costs nothing at all when off, which is how it ships."
 ] , [
@@ -585,7 +585,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 83 ; lv2:symbol "amp_tri" ; lv2:name "Triode Connection" ;
-    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     lv2:portProperty lv2:toggled ;
     rdfs:comment "Straps each screen to its own plate, which is what a triode/pentode switch does on a real amp and what Mesa, Marshall and Hiwatt put on a front panel. OFF is the beam pentode 0.2 models from the GE sheet: about three times the power, a harder edge, and a plate the current does not follow. ON is the 6V6's triode curve, which that sheet gives its own column for -- mu 9.8, plate resistance 1960 ohm, transconductance 5000 micromhos, 49.5 mA at 250 V and -12.5 V -- and which is exactly the tube Wave Lab 0.1 shipped. So this is not an approximation of the pentode with its screen tied down; it is the other validated device. Note the bias wants moving with it: 0.1 ran a 139 ohm cathode resistor, and 0.2 runs 330 because a pentode\'s standing current is set by its screen. Switch to triode without lowering amp_rk and the pair idles cold."
 ] , [
@@ -602,7 +602,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 86 ; lv2:symbol "ts_level" ; lv2:name "TS Level" ;
-    lv2:default 1.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.895 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "The Tube Screamer's OWN output pot, and until 2026-08-15 it did not exist. On the factory drawing MP-D01201A it is pin 7 through C107 (1uF) and R111 (1K) into a 100K linear pot whose wiper drives Q103, the output buffer. It was transcribed in a comment in ts.h and never built, so the panel knob marked LEVEL was actually the tone stack's makeup gain (port 5) -- which is why it went on working with the clipper switched out, as a user noticed. This one is inside the pedal, so it does nothing when the pedal is bypassed, which is the point. Modelled as a scalar rather than stamped into the network on purpose: the wiper drives an emitter follower we do not model, so in the real pedal the pot is unloaded, and stamping it would let our tone stack load it in exactly the way that buffer exists to prevent. R111 in series costs 0.086 dB and is included; C107 into 100K corners at 1.6 Hz and is not. Default 1.0 is the pot wide open, which is the voice 0.1 and 0.2 shipped, so this control only ever takes level away."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -669,13 +669,13 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 96 ; lv2:symbol "mic_b_dist" ; lv2:name "Mic B Distance (cm)" ;
-    lv2:default 15.0 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
+    lv2:default 202.5694 ; lv2:minimum 0.5 ; lv2:maximum 300.0 ;
     units:unit units:cm ;
     rdfs:comment "How far the second microphone sits from the baffle. Its DIFFERENCE from the first mic's distance is what matters: the extra path is a delay, and the delay is what combs the two together. That comb is the upper-mid scoop every commercial multi-mic IR has and a single close mic does not."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 97 ; lv2:symbol "mic_b_axis" ; lv2:name "Mic B Off Centre (cm)" ;
-    lv2:default 0.0 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
+    lv2:default 0.1726461 ; lv2:minimum -20.0 ; lv2:maximum 20.0 ;
     units:unit units:cm ;
     rdfs:comment "Lateral offset of the second mic from the cone centre. Off the cone the driver beams less and the capture is darker, which is exactly why engineers put the second mic there rather than beside the first."
 ] , [
@@ -690,7 +690,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 99 ; lv2:symbol "mic_blend" ; lv2:name "Mic Blend" ;
-    lv2:default 0.25 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.905 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "How much of the second microphone is in the sum. 0 is one mic and is bit-identical to not having this at all; 1 is mic B alone. The interesting settings are in the middle, where the two paths comb and put a broad scoop in the upper mids. Measured, one mic on axis sits 4-7 dB hotter than every mix in the Origin Effects library across 600 Hz to 4 kHz -- this is the mechanism that closes that gap, and it closes it the way the real recordings do rather than with an EQ curve."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -716,7 +716,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 104 ; lv2:symbol "mic_width" ; lv2:name "Mic Width" ;
-    lv2:default 0.6 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.75 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "How far apart the two microphones are panned. It does NOT simply pan one mic left and the other right: each output is its own coherent blend of the pair, weighted apart as width rises -- left toward mic A, right toward mic B -- so the path-length comb stays inside each channel where it belongs. At 0 both channels use the fitted mic_blend and are identical, which is the mono voicing the cabinet curves were fitted against and is bit-identical to the mono build. At 1 the left is mic A alone and the right is mic B alone. Summing to mono at high width will not give you the width-0 tone, because two microphones in different places genuinely do not sum to either of them -- that is a property of real multi-miking, not of this model."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -779,7 +779,7 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 115 ; lv2:symbol "rev_mix" ; lv2:name "Reverb" ;
-    lv2:default 0.0 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
+    lv2:default 0.08 ; lv2:minimum 0.0 ; lv2:maximum 1.0 ;
     rdfs:comment "The panel Reverb knob: how much recovered tank signal is mixed with the dry preamp signal at the driver stage. 0 is dry."
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
@@ -807,6 +807,6 @@ lv2:port
 ] , [
     a lv2:InputPort , lv2:ControlPort ;
     lv2:index 120 ; lv2:symbol "cab_room_size" ; lv2:name "Room Size" ;
-    lv2:default 1.0 ; lv2:minimum 0.4 ; lv2:maximum 2.5 ;
+    lv2:default 2.5 ; lv2:minimum 0.4 ; lv2:maximum 2.5 ;
     rdfs:comment "How big the room around the cabinet is, as a multiple of the reference room (1.0, which is the room every earlier version had). It moves the walls -- the reflections' extra paths scale with it -- and sets the tail's length with them: 0.45 s to die away at 1.0, 0.17 s at 0.4 (a small booth), 1.1 s at 2.5 (a big live room). Room sets how much of it you hear; this sets what kind of room it is."
 ] .
