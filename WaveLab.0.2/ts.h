@@ -837,6 +837,48 @@ opamp:;
     di[2][2] = (OP_ICLAMP / OP_VCLAMP) * (ep + en);
 }
 
+/* Runaway guard. No node of a pedal on a 9 V supply can sit anywhere near a
+   kilovolt; normal playing keeps every entry of x under ~20 V. With extreme
+   lab values (the JRC4558 macromodel with R8 at 1 ohm and C3 at 10 uF was
+   one found by fuzzing) the network itself goes unstable and x grows without
+   bound -- 2e16 within two seconds -- and since the state carries forward,
+   the stage never comes back. If a solve lands past TS_XMAX (or non-finite),
+   drop the stage to rest and output silence for that sample instead of
+   committing it. Never reached on normal signals, so it changes nothing
+   there; when it trips, the stage restarts from rest rather than staying
+   dead. */
+#define TS_XMAX 1.0e3
+static inline int ts_wild(TSStage* s, const double xn[TSN])
+{
+    for (int r = 0; r < TSN; r++)
+        if (!(fabs(xn[r]) < TS_XMAX)) {
+            s->nonconv++;
+            memset(s->x, 0, sizeof s->x);
+            memset(s->w, 0, sizeof s->w);
+            memset(s->v, 0, sizeof s->v);
+            memset(s->v2, 0, sizeof s->v2);
+            s->p_prev = 0.0; s->G_prev = 0.0; s->adaa_ok = 0;
+            return 1;
+        }
+    return 0;
+}
+
+/* Residual of the nullor's scalar fixed point v = p + K00 i(v), and the diode
+   current at v. Same device evaluation as the Newton loop in ts_step. */
+static inline double ts_f1(const TSStage* s, double v0, double p0, double* i0)
+{
+    double i = 0.0, d = 0.0;
+    if (s->p.diodes) {
+        double a = v0 / s->vth;
+        if (a >  s->expmax) a =  s->expmax;
+        if (a < -s->expmax) a = -s->expmax;
+        const double e = exp(a), ei = 1.0 / e;
+        ts_diode(&s->p, a, e, ei, s->vth, s->expmax, &i, &d);
+    }
+    *i0 = i;
+    return v0 - p0 - s->K[0][0] * i;
+}
+
 static inline double ts_step(TSStage* s, double u)
 {
     double rhs[TSN], t[TSN];
@@ -904,6 +946,7 @@ static inline double ts_step(TSStage* s, double u)
             double xn[TSN];
             for (int r = 0; r < TSN; r++)
                 xn[r] = t[r] - (s->Ainv[r][TS_OUT] - s->Ainv[r][TS_NINV]) * i0;
+            if (ts_wild(s, xn)) return 0.0;
             for (int r = 0; r < TSN; r++) s->w[r] = -s->w[r];
             for (int k = 0; k < s->ncnz; k++)
                 s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
@@ -938,7 +981,43 @@ static inline double ts_step(TSStage* s, double u)
             double sc = (fabs(dv) > TS_VSTEP) ? TS_VSTEP / fabs(dv) : 1.0;
             v0 += dv * sc;
         }
-        if (it >= TS_MAXIT) s->nonconv++;
+        if (it >= TS_MAXIT || !isfinite(v0)) {
+            /* Newton gave up. Committing its last iterate is what killed the
+               stage: v0 and i0 disagree with the fixed point, so the state
+               update writes an inconsistent current into w, the capacitor
+               history. Trapezoidal integration does not damp a sign-flipping
+               error, so it never decayed: p stayed outside the table on every
+               following sample, Newton failed every time, and the output
+               sat at 1e-8 until the plugin was reloaded. Measured: one
+               full-scale noise burst took |w| from 4e-5 to 169 for good.
+
+               f(v) = v - p - K00 i(v) is strictly increasing (K00 < 0, the
+               diode current is nondecreasing even under the exponent cap),
+               so bisection on a sign-change bracket always converges to the
+               consistent solution. The cap also bounds the root: |v| stays
+               within vth * expmax unless |p| exceeds |K00| times the capped
+               current, so that is the starting bracket. Reached only after
+               a Newton failure, so it costs nothing on normal signals. */
+            s->nonconv++;
+            double lo = -s->vth * s->expmax, hi = -lo, ilo = 0.0, ihi = 0.0;
+            double flo = ts_f1(s, lo, p[0], &ilo), fhi = ts_f1(s, hi, p[0], &ihi);
+            for (int k = 0; k < 64 && (flo > 0.0 || fhi < 0.0); k++) {
+                if (flo > 0.0) { lo = 2.0 * lo - 1.0; flo = ts_f1(s, lo, p[0], &ilo); }
+                if (fhi < 0.0) { hi = 2.0 * hi + 1.0; fhi = ts_f1(s, hi, p[0], &ihi); }
+            }
+            if (flo <= 0.0 && fhi >= 0.0 && isfinite(flo) && isfinite(fhi)) {
+                for (int k = 0; k < 200 && hi - lo > TS_TOL; k++) {
+                    const double mid = 0.5 * (lo + hi);
+                    double im;
+                    const double fm = ts_f1(s, mid, p[0], &im);
+                    if (fm > 0.0) hi = mid; else lo = mid;
+                }
+                v0 = 0.5 * (lo + hi);
+                ts_f1(s, v0, p[0], &i0);
+            } else {
+                v0 = NAN;        /* no bracket: fall through to the guard */
+            }
+        }
         if (!isfinite(v0)) { s->nonconv++; v0 = s->v[0]; i0 = 0.0; }
         else s->v[0] = v0;
 
@@ -948,6 +1027,7 @@ static inline double ts_step(TSStage* s, double u)
         for (int r = 0; r < TSN; r++)
             xn[r] = t[r] - (s->Ainv[r][TS_OUT] - s->Ainv[r][TS_NINV]) * i0;
 
+        if (ts_wild(s, xn)) return 0.0;
         for (int r = 0; r < TSN; r++) s->w[r] = -s->w[r];
         for (int k = 0; k < s->ncnz; k++)
             s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
@@ -1101,6 +1181,7 @@ static inline double ts_step(TSStage* s, double u)
         xn[r] = t[r] - (s->Ainv[r][TS_OUT] - s->Ainv[r][TS_NINV]) * i[0]
                      -  s->Ainv[r][TS_C] * ic;
 
+    if (ts_wild(s, xn)) return 0.0;
     for (int r = 0; r < TSN; r++) s->w[r] = -s->w[r];
     for (int k = 0; k < s->ncnz; k++)
         s->w[s->cnz[k].r] += s->cnz[k].v * (xn[s->cnz[k].c] - s->x[s->cnz[k].c]);
