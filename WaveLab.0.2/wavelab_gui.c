@@ -221,6 +221,16 @@
    its per-port mask are all sized from it, and presets_load() skips slots the
    saved file does not have, so an existing four-slot file still loads. */
 #define NPRESET     5
+/* Banks: one click selects (recalls) the bank. A double-click arms it --
+   the LED flashes orange for BANK_ARM_S -- and one more click while it
+   flashes stores the CURRENT settings, confirmed by BANK_OK_S of green.
+   The recall of a single click waits BANK_DBL_S, so the first half of a
+   double-click never recalls the bank over the sound you mean to store.
+   BANK_BLINK_S is each on and each off. */
+#define BANK_DBL_S   0.35
+#define BANK_ARM_S   3.0
+#define BANK_OK_S    1.0
+#define BANK_BLINK_S 0.25
 #define PRE_PITCH   40
 #define PRE_Y       MODE_Y
 /* Measured off the mockup: centres 1111 to 1271, 40 apart. PRE_SLOT_X is a
@@ -808,13 +818,46 @@ static int theme_of(int t) { return (t >= 0 && t < OTR_NTHEME) ? t : 0; }
 static const int THEME_CAB[OTR_NTHEME]   = { SKIN_CABINET, SKIN_CABINET_1, SKIN_CABINET_2 };
 static const int THEME_FACE[OTR_NTHEME]  = { 0 /*green*/,  1 /*red*/,      2 /*cobalt*/ };
 
-typedef struct { cairo_surface_t* s[SKIN_N]; } Skin;
+/* One slot past the files: SKIN_SW_ARM, the bank switch with its LED turned
+   orange, made from the red one at load time rather than shipped. */
+#define SKIN_SW_ARM SKIN_N
+typedef struct { cairo_surface_t* s[SKIN_N + 1]; } Skin;
+
+/* Red lens -> orange: raise green toward red on the pixels where red
+   dominates, leave the black body and its highlights alone. */
+static cairo_surface_t* skin_orange(cairo_surface_t* red)
+{
+    if (!red) return NULL;
+    const int w = cairo_image_surface_get_width(red);
+    const int h = cairo_image_surface_get_height(red);
+    cairo_surface_t* o = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cairo_t* cr = cairo_create(o);
+    cairo_set_source_surface(cr, red, 0, 0);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(o);
+    unsigned char* d = cairo_image_surface_get_data(o);
+    const int st = cairo_image_surface_get_stride(o);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t* px = (uint32_t*)(d + y * st) + x;
+            const uint32_t a = *px >> 24, r = (*px >> 16) & 255,
+                           g = (*px >> 8) & 255, b = *px & 255;
+            if (r > g + 30 && r > b + 30) {
+                const uint32_t g2 = g + (r - g) * 11 / 20;
+                *px = (a << 24) | (r << 16) | (g2 << 8) | b;
+            }
+        }
+    cairo_surface_mark_dirty(o);
+    return o;
+}
 
 /* `bundle` is the directory LV2 hands instantiate(); it may or may not
    carry a trailing slash, and the spec does not promise either way. */
 static void skin_load(Skin* sk, const char* bundle)
 {
-    for (int i = 0; i < SKIN_N; i++) sk->s[i] = NULL;
+    for (int i = 0; i <= SKIN_N; i++) sk->s[i] = NULL;
     if (!bundle || !*bundle) return;
 
     const size_t bl = strlen(bundle);
@@ -829,11 +872,12 @@ static void skin_load(Skin* sk, const char* bundle)
         if (cairo_surface_status(s) == CAIRO_STATUS_SUCCESS) sk->s[i] = s;
         else                                                 cairo_surface_destroy(s);
     }
+    sk->s[SKIN_SW_ARM] = skin_orange(sk->s[SKIN_SW_BANK]);
 }
 
 static void skin_free(Skin* sk)
 {
-    for (int i = 0; i < SKIN_N; i++) {
+    for (int i = 0; i <= SKIN_N; i++) {
         if (sk->s[i]) { cairo_surface_destroy(sk->s[i]); sk->s[i] = NULL; }
     }
 }
@@ -985,6 +1029,14 @@ typedef struct {
     unsigned char slot_has[NPRESET][N_PORTS]; /* which ports the slot holds */
     int   slot_active;          /* last stored or recalled, -1 for none    */
     int   slot_hover;
+    int   arm_slot;             /* bank flashing for a confirming click, or -1 */
+    double arm_t0;              /* when it started, otr_now_s()            */
+    int   arm_phase;            /* blink half-period last drawn            */
+    int   pend_slot;            /* single click waiting to become a recall */
+    double pend_t0;
+    int   ok_slot;              /* bank flashing green: just stored        */
+    double ok_t0;
+    int   ok_phase;
     Skin skin;                  /* photographic parts; any slot may be NULL */
 } UI;
 
@@ -1084,7 +1136,13 @@ static void preset_path(char* out, size_t n)
     if (xdg && *xdg) snprintf(out, n, "%s/wavelab", xdg);
     else if (home && *home) snprintf(out, n, "%s/.config/wavelab", home);
     else { snprintf(out, n, "."); return; }
-    mkdir(out, 0755);                       /* fine if it already exists */
+    /* Every component, not just the last: a single mkdir fails when the
+       parent is missing, and then fopen fails and presets_save returns
+       without a word. ~/.config does not exist on a stock Mac, so banks
+       never saved there at all. EEXIST is fine at every level. */
+    for (char* q = out + 1; *q; q++)
+        if (*q == '/') { *q = 0; mkdir(out, 0755); *q = '/'; }
+    mkdir(out, 0755);
     const size_t l = strlen(out);
     snprintf(out + l, n - l, "/presets-v1.txt");
 }
@@ -1112,6 +1170,9 @@ static void presets_load(UI* u)
     char path[1024]; preset_path(path, sizeof path);
     FILE* f = fopen(path, "r");
     if (!f) return;
+    /* The file is the truth: a bank cleared by another instance (or by
+       hand) must not survive in this one's memory and be written back. */
+    memset(u->slot_used, 0, sizeof u->slot_used);
     char line[1 << 15];
     while (fgets(line, sizeof line, f)) {
         char* s = line;
@@ -1135,6 +1196,10 @@ static void presets_load(UI* u)
 
 static void preset_store(UI* u, int k)
 {
+    /* Re-read first. Every open window holds the banks in memory and
+       presets_save writes ALL of them, so without this a store in one
+       instance put back whatever another had cleared or replaced. */
+    presets_load(u);
     for (int p = 0; p < N_PORTS; p++) {
         u->slot[k][p] = u->vals[p];
         u->slot_has[k][p] = (unsigned char)port_storable(p);
@@ -1163,6 +1228,7 @@ static void preset_recall(UI* u, int k)
 
 static void preset_clear(UI* u, int k)
 {
+    presets_load(u);                    /* see preset_store */
     u->slot_used[k] = 0;
     if (u->slot_active == k) u->slot_active = -1;
     presets_save(u);
@@ -1367,8 +1433,41 @@ static void repeat_start(UI* u, int i, int dir, int shift)
     u->rep_frac = 0.0;
 }
 
+/* Drives the bank's flashing LED. Called from repeat_tick, so it runs
+   wherever the spin buttons' timer does: the X11 idle and the core tick. */
+static void preset_recall(UI* u, int k);
+static void arm_tick(UI* u)
+{
+    if (u->pend_slot < 0 && u->arm_slot < 0 && u->ok_slot < 0) return;
+    const double now = otr_now_s();
+    if (u->pend_slot >= 0 && now - u->pend_t0 >= BANK_DBL_S) {
+        const int k = u->pend_slot;     /* no second click came: a select */
+        u->pend_slot = -1;
+        preset_recall(u, k);
+        u->slot_active = k;
+        u->redraw = 1;
+    }
+    if (u->arm_slot >= 0) {
+        const double el = now - u->arm_t0;
+        if (el >= BANK_ARM_S) { u->arm_slot = -1; u->redraw = 1; }
+        else {
+            const int ph = (int)(el / BANK_BLINK_S);
+            if (ph != u->arm_phase) { u->arm_phase = ph; u->redraw = 1; }
+        }
+    }
+    if (u->ok_slot >= 0) {
+        const double el = now - u->ok_t0;
+        if (el >= BANK_OK_S) { u->ok_slot = -1; u->redraw = 1; }
+        else {
+            const int ph = (int)(el / BANK_BLINK_S);
+            if (ph != u->ok_phase) { u->ok_phase = ph; u->redraw = 1; }
+        }
+    }
+}
+
 static void repeat_tick(UI* u)
 {
+    arm_tick(u);
     if (u->rep_i < 0) return;
     const double t = otr_now_s();
     const double held = t - u->rep_t0;
@@ -1927,8 +2026,9 @@ static void art_switch(cairo_t* cr, const Skin* sk, int id, double x, double y,
         cairo_set_source_rgba(cr, 0.055, 0.055, 0.055, 0.94);
         rrect(cr, x, y, SW_W, SW_H, 3.5); cairo_fill(cr);
         if (id != SKIN_SW_OFF) {
-            if (id == SKIN_SW_BANK) cairo_set_source_rgb(cr, 0.93, 0.16, 0.12);
-            else                    cairo_set_source_rgb(cr, 0.36, 0.95, 0.32);
+            if (id == SKIN_SW_BANK)     cairo_set_source_rgb(cr, 0.93, 0.16, 0.12);
+            else if (id == SKIN_SW_ARM) cairo_set_source_rgb(cr, 0.98, 0.55, 0.10);
+            else                        cairo_set_source_rgb(cr, 0.36, 0.95, 0.32);
             rrect(cr, x + SW_W * 0.52, y + SW_H * 0.20, SW_W * 0.30,
                   SW_H * 0.60, 2); cairo_fill(cr);
         }
@@ -1953,9 +2053,16 @@ static void preset_strap(cairo_t* cr, UI* u)
 
     for (int k = 0; k < NPRESET; k++) {
         const double sx = PRE_SLOT_X(k);
-        const int used = u->slot_used[k], sel = (u->slot_active == k);
+        const int used = u->slot_used[k];
+        /* Green blinking: just stored. Orange blinking: armed, waiting for
+           the confirming click. Otherwise red marks the bank last selected
+           or stored. Blinks are BANK_BLINK_S on, BANK_BLINK_S off. */
+        int id;
+        if (u->ok_slot == k)       id = (u->ok_phase & 1)  ? SKIN_SW_OFF : SKIN_SW_ON;
+        else if (u->arm_slot == k) id = (u->arm_phase & 1) ? SKIN_SW_OFF : SKIN_SW_ARM;
+        else                       id = (u->slot_active == k) ? SKIN_SW_BANK : SKIN_SW_OFF;
 
-        art_switch(cr, &u->skin, sel ? SKIN_SW_BANK : SKIN_SW_OFF,
+        art_switch(cr, &u->skin, id,
                    sx, PRE_Y, u->slot_hover == k);
 
         char nm[2] = { (char)('A' + k), 0 };
@@ -1984,8 +2091,11 @@ static void preset_strap(cairo_t* cr, UI* u)
         cairo_set_source_rgba(cr, 0.80, 0.83, 0.78, 0.52);
         cairo_move_to(cr, PRE_SLOT_X(NPRESET - 1) + SW_W + 12,
                       PRE_Y + SW_H / 2 + 3);
-        /* Shift and the LEFT button: see on_press. Right-click clears. */
-        cairo_show_text(cr, "Shift+Click to store");
+        /* Shift and the LEFT button: see on_press. Right-click clears. An
+           empty bank stores on a plain click, so say that instead. */
+        cairo_show_text(cr, u->ok_slot  == u->slot_hover ? "Stored"
+                          : u->arm_slot == u->slot_hover ? "Click to confirm store"
+                                                         : "Double-click to store");
     }
 }
 
@@ -3656,7 +3766,8 @@ static LV2UI_Handle instantiate(
        NULL and the procedural draw covers for them. */
     skin_load(&u->skin, bundle);
     u->sel_hover = -1;   /* 0 is a valid segment, so -1 must be the "none" */
-    u->slot_hover = -1; u->slot_active = -1;
+    u->slot_hover = -1; u->slot_active = -1; u->arm_slot = -1;
+    u->pend_slot = -1; u->ok_slot = -1;
     /* Slots are loaded here, but NOT recalled: opening the editor must never
        move the audio. The file only tells us what is on the shelf. */
     presets_load(u);
@@ -3960,13 +4071,36 @@ static void on_press(UI* u, int x, int y, unsigned button, int shift,
         u->settings->open(u->settings->handle);
         return;
     }
-    {   /* preset strap: recall / Shift-store / right-clear */
+    {   /* preset strap -- see BANK_DBL_S. Click: select (recall), after
+           BANK_DBL_S. Double-click: arm, LED flashing orange. Click while
+           orange: store the current settings, LED flashing green. Three
+           deliberate clicks, so a stray one never overwrites a bank.
+           Shift+Click stores at once; right-click clears. */
         const int ps = preset_hit(x, y);
         if (ps >= 0) {
-            if (button == 3)                   preset_clear(u, ps);
-            else if (button == 1 &&
-                     shift)      preset_store(u, ps);
-            else if (button == 1)              preset_recall(u, ps);
+            const double now = otr_now_s();
+            if (button == 3) {
+                preset_clear(u, ps);
+                u->arm_slot = u->pend_slot = u->ok_slot = -1;
+            } else if (button == 1) {
+                if (shift || (u->arm_slot == ps && now - u->arm_t0 < BANK_ARM_S)) {
+                    /* the confirming click (or Shift): store what is playing */
+                    preset_store(u, ps);
+                    u->arm_slot = u->pend_slot = -1;
+                    u->ok_slot = ps; u->ok_t0 = now; u->ok_phase = 0;
+                } else if (u->pend_slot == ps && now - u->pend_t0 < BANK_DBL_S) {
+                    /* double-click: arm. The pending select is dropped, so
+                       the bank was never recalled over the current sound. */
+                    u->pend_slot = -1;
+                    u->arm_slot = ps; u->arm_t0 = now; u->arm_phase = 0;
+                    u->ok_slot = -1;
+                } else {
+                    /* first click: becomes a select unless a second follows */
+                    u->pend_slot = ps; u->pend_t0 = now;
+                    u->arm_slot = -1; u->ok_slot = -1;
+                }
+                u->redraw = 1;
+            }
             return;
         }
     }
@@ -4325,7 +4459,8 @@ OtrCore* otr_core_create(const char* bundle, OtrCoreParamFn on_param,
     u->controller = (LV2UI_Controller)core;
     u->hover = -1; u->sel = -1; u->edit = -1; u->mode_hover = -1;
     u->drag = -1; u->last_click_i = -1; u->rep_i = -1;
-    u->sel_hover = -1; u->slot_hover = -1; u->slot_active = -1;
+    u->sel_hover = -1; u->slot_hover = -1; u->slot_active = -1; u->arm_slot = -1;
+    u->pend_slot = -1; u->ok_slot = -1;
     ui_seed_defaults(u);        /* same defaults the LV2 path seeds */
     skin_load(&u->skin, bundle ? bundle : ".");
     presets_load(u);
@@ -4494,7 +4629,8 @@ void otr_core_draw(OtrCore* c, cairo_t* cr)
     cairo_restore(cr);
 }
 
-void otr_core_mouse_down(OtrCore* c, double x, double y, int button, int clicks)
+void otr_core_mouse_down(OtrCore* c, double x, double y, int button, int clicks,
+                         int shift)
 {
     struct OtrCore* core = (struct OtrCore*)c;
     (void)clicks;
@@ -4506,7 +4642,7 @@ void otr_core_mouse_down(OtrCore* c, double x, double y, int button, int clicks)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const unsigned long ms =
         (unsigned long)(ts.tv_sec * 1000ull + ts.tv_nsec / 1000000ull);
-    on_press(&core->u, (int)x, (int)y, (unsigned)button, 0, ms);
+    on_press(&core->u, (int)x, (int)y, (unsigned)button, shift != 0, ms);
 }
 
 void otr_core_mouse_up(OtrCore* c, double x, double y, int button)
@@ -4516,11 +4652,12 @@ void otr_core_mouse_up(OtrCore* c, double x, double y, int button)
     if (core) on_release(&core->u);
 }
 
-void otr_core_mouse_move(OtrCore* c, double x, double y, int buttons_held)
+void otr_core_mouse_move(OtrCore* c, double x, double y, int buttons_held,
+                         int shift)
 {
     struct OtrCore* core = (struct OtrCore*)c;
     (void)buttons_held;
-    if (core) on_motion(&core->u, (int)x, (int)y, 0);
+    if (core) on_motion(&core->u, (int)x, (int)y, shift != 0);
 }
 
 void otr_core_scroll(OtrCore* c, double x, double y, double dx, double dy)

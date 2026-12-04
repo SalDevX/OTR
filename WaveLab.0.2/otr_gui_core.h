@@ -81,10 +81,14 @@ int      otr_core_dirty(OtrCore*);
    shell handles Retina by scaling the context, so this never sees pixels. */
 void     otr_core_draw(OtrCore*, cairo_t* cr);
 
-/* Input, in points, top-left origin. button: 1 left, 2 middle, 3 right. */
-void     otr_core_mouse_down(OtrCore*, double x, double y, int button, int clicks);
+/* Input, in points, top-left origin. button: 1 left, 2 middle, 3 right.
+   shift: 1 while Shift is held -- Shift+Click stores a preset bank and
+   Shift+drag is the fine adjust, as under X11. */
+void     otr_core_mouse_down(OtrCore*, double x, double y, int button, int clicks,
+                             int shift);
 void     otr_core_mouse_up(OtrCore*, double x, double y, int button);
-void     otr_core_mouse_move(OtrCore*, double x, double y, int buttons_held);
+void     otr_core_mouse_move(OtrCore*, double x, double y, int buttons_held,
+                             int shift);
 void     otr_core_scroll(OtrCore*, double x, double y, double dx, double dy);
 void     otr_core_key(OtrCore*, const char* utf8, int keycode, int shift);
 

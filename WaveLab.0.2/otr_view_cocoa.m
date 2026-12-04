@@ -353,13 +353,15 @@ static int otr_buttons_held(NSEvent* e)
         }
     }
     const NSPoint p = [self ptFor:e];
-    otr_core_mouse_down(self->core, p.x, p.y, 1, (int)e.clickCount);
+    otr_core_mouse_down(self->core, p.x, p.y, 1, (int)e.clickCount,
+                        (e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0);
     [self setNeedsDisplay:YES];
 }
 - (void)rightMouseDown:(NSEvent*)e
 {
     const NSPoint p = [self ptFor:e];
-    otr_core_mouse_down(self->core, p.x, p.y, 3, (int)e.clickCount);
+    otr_core_mouse_down(self->core, p.x, p.y, 3, (int)e.clickCount,
+                        (e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0);
     [self setNeedsDisplay:YES];
 }
 - (void)mouseUp:(NSEvent*)e
@@ -400,7 +402,8 @@ static int otr_buttons_held(NSEvent* e)
         return;
     }
     const NSPoint p = [self ptFor:e];
-    otr_core_mouse_move(self->core, p.x, p.y, otr_buttons_held(e));
+    otr_core_mouse_move(self->core, p.x, p.y, otr_buttons_held(e),
+                        (e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0);
     [self setNeedsDisplay:YES];
 }
 - (void)rightMouseDragged:(NSEvent*)e { [self mouseDragged:e]; }
@@ -422,7 +425,8 @@ static int otr_buttons_held(NSEvent* e)
         [[NSCursor arrowCursor] set];
     }
     const NSPoint p = [self ptFor:e];
-    otr_core_mouse_move(self->core, p.x, p.y, 0);
+    otr_core_mouse_move(self->core, p.x, p.y, 0,
+                        (e.modifierFlags & NSEventModifierFlagShift) ? 1 : 0);
     /* Hover highlights only; the core decides whether that is worth a repaint,
        and the panel's own partial-redraw path keeps it cheap. */
     if (otr_core_dirty(self->core)) [self setNeedsDisplay:YES];
@@ -695,7 +699,11 @@ void otr_view_idle(OtrView* v)
 {
     /* Cocoa runs its own event loop, so unlike X11 there is nothing to pump
        here -- the timer's only job is to turn a value change into a repaint. */
-    if (v && v->view && v->core && otr_core_dirty(v->core))
+    if (!v || !v->view || !v->core) return;
+    /* The core's clock: spin-button auto-repeat and the bank LED's flash.
+       Nothing on macOS called it, so both were frozen here. */
+    otr_core_tick(v->core);
+    if (otr_core_dirty(v->core))
         [v->view setNeedsDisplay:YES];
 }
 
