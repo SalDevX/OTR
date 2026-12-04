@@ -14,7 +14,7 @@ on:
   # By hand: Actions -> macOS installer -> Run workflow, on any branch.
   workflow_dispatch:
   push:
-    # ONLY a version tag (v0.2.4, ...) builds. It used to build on every push
+    # ONLY a version tag (v0.2.5, ...) builds. It used to build on every push
     # to master that touched the plugin; that is turned off (2026-12-04) --
     # a macOS runner per commit is slow and costly, and only releases need
     # an installer. A tag builds and, if every check passes, attaches the
@@ -31,7 +31,7 @@ concurrency:
 # kit copies WaveLab.0.2 in and build-installer.sh names the package from its
 # VERSION, so the three must move together.
 env:
-  PKG: OTR-macOS/dist/OTR-nodal-DK-0.2.4.pkg
+  PKG: OTR-macOS/dist/OTR-nodal-DK-0.2.5.pkg
 
 jobs:
   pkg:

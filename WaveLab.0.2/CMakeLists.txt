@@ -25,7 +25,7 @@
 # licensed GPLv3 or Steinberg's proprietary agreement. Building the VST3 target
 # links it. The CLAP and the AU carry no such condition.
 cmake_minimum_required(VERSION 3.21)
-project(WaveLab VERSION 0.2.4 LANGUAGES C CXX)
+project(WaveLab VERSION 0.2.5 LANGUAGES C CXX)
 
 # The AUv2 wrapper is Objective-C++, and clap-wrapper enables that language
 # from inside its own subdirectory. That is too late: CMake only emits the

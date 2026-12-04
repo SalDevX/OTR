@@ -18,7 +18,7 @@ ones. `WaveLab.0.1/` stays as it was, as the reference.
 ## No Apple Silicon Mac? The usual way now
 
 `.github/workflows/macos-installer.yml` does all of the below on a
-GitHub-hosted Apple Silicon Mac when a version tag (`v0.2.4`, …) is pushed,
+GitHub-hosted Apple Silicon Mac when a version tag (`v0.2.5`, …) is pushed,
 or when you start it by hand under **Actions → macOS installer → Run
 workflow**. Ordinary pushes to `master` do not build it. It builds universal, installs the `.pkg` on the runner and runs
 `auval` natively **and under Rosetta**; only if all of that passes is the
